@@ -203,7 +203,7 @@ describe("Claude Code's settings in the sandbox's home", () => {
 });
 
 /**
- * Sandcastle 0.12.0 resumes a session only for bind-mount providers, so this
+ * Sandcastle 0.14.1 resumes a session only for bind-mount providers, so this
  * one carries it from the run that wrote it to the next: kept on close, seeded
  * into the next sandbox, and copied to where Sandcastle looks on the host.
  */

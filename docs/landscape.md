@@ -40,7 +40,7 @@ So the survey has something to measure against. Sources are this repository's ow
 |---|---|
 | Trigger | **Label.** `agent:implement`, `agent:review`, `agent:fix`, `agent:update-branch`, `agent:merge`, `agent:follow-ups` (and `agent:setup-check` on the service), added by a human or by the loop itself |
 | Where it runs | **The adopter's GitHub Actions** (hosted or self-hosted runners), **or the self-hosted service orchestrator** (`service/`), which drives the same subcommands outside Actions from webhooks and scans across many repositories, with per-repo `mise.toml` toolchains |
-| Agent | **Claude Code through Sandcastle** (`0.12.0` pinned today). Not swappable yet; #367 keeps other agents possible, and Sandcastle `0.14.1` now ships adapters for seven agents |
+| Agent | **Claude Code through Sandcastle** (`0.14.1` pinned today). Not swappable yet; #367 keeps other agents possible, and Sandcastle `0.14.1` now ships adapters for seven agents |
 | Loop | **Closed, budgeted and human-armed.** Implement, review against the issue's acceptance criteria and brief drift, automatic fix rounds bounded by `AGENT_MAX_FIX_ROUNDS` (default 3) and an early stop when a round closes nothing, minor findings separated by `AGENT_FIX_MIN_SEVERITY`, human-armed `agent:merge` (carrying clean base merges and disarming on new code), and follow-up issues plus a post-merge checklist filed at merge. Interactive skills (`/conduct`, `/issues-to-prd`, `/merge-check`) drive the maintainer's side |
 | Planning | **Multi-issue.** A PRD parent's sub-issues are built one slice at a time on one PRD branch, each reviewed as a slice round of one PRD PR that a human decides to merge once |
 | Credentials | **Split.** The agent's job holds a read-only token and no write credential; a separate publish job on a fresh runner writes as the loop's GitHub App. On the service, each agent runs inside an isolated `bwrap` sandbox whose only egress is an allowlisted HTTP proxy. The **red check** runs the PR's tests over the merge base's source |
@@ -533,7 +533,7 @@ GitHub Agentic Workflows has [§3](#3-github-agentic-workflows-compared-directly
 
 #### Sandcastle (`mattpocock/sandcastle`, npm `@ai-hero/sandcastle`)
 
-The library this project runs on (currently pinned to `0.12.0`). Its README: "A TypeScript library
+The library this project runs on (currently pinned to `0.14.1`). Its README: "A TypeScript library
 for orchestrating AI coding agents in isolated sandboxes" ([README](https://github.com/mattpocock/sandcastle/blob/main/README.md)).
 
 | Dimension | Finding | Source |

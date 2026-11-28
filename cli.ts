@@ -49,6 +49,12 @@ export interface Subcommand {
    * *result* rather than a crash — the run did exactly what it was asked to.
    */
   readonly run: (args: readonly string[], io: CliIo) => Promise<number | void>;
+  /**
+   * Whether, given `args`, its stdout is one JSON document and nothing else,
+   * as `check-update --json`'s is: the version line then goes to stderr, so
+   * a script can parse stdout whole.
+   */
+  readonly jsonOutput?: (args: readonly string[]) => boolean;
 }
 
 /**
@@ -315,7 +321,34 @@ const serviceProcess = <P extends ServiceProcess>(
   },
 });
 
+/**
+ * The update check (#857): a subcommand of the service like the fleet check,
+ * with its settings read the same way, but one flag, `--json`, since a
+ * script reads its answer as well as a person. Any other argument is
+ * refused.
+ */
+const checkUpdate: Subcommand = {
+  kind: "service",
+  summary:
+    "Check the installed version against the latest GitHub Release, listing every Adopter-Action since (read-only, tokenless; `--json` for a script).",
+  jsonOutput: (args) => args.includes("--json"),
+  run: async (args, io) => {
+    const unknown = args.filter((arg) => arg !== "--json");
+    if (unknown.length > 0 || args.length > 1) {
+      throw new UsageError(`\`check-update\` takes only \`--json\`, but got: ${args.join(" ")}`);
+    }
+    const { runCheckUpdate } = await import("./service/check-update.js");
+    const settings = readInputs(SERVICE["check-update"].settings);
+    try {
+      return await runCheckUpdate(settings, { json: args.length === 1 }, io.stdout);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  },
+};
+
 export const SUBCOMMANDS: Readonly<Record<string, Subcommand>> = {
+  "check-update": checkUpdate,
   dispatcher: serviceProcess(
     "dispatcher",
     async () => (await import("./service/serve.js")).serveDispatcher,
@@ -570,7 +603,8 @@ const usage = (): string => {
 Runners and commands for a GitHub Actions agent loop, invoked one per workflow
 step, plus the install path \`init\` and \`doctor\`, which you run by hand,
 and the service orchestrator's \`dispatcher\` and \`worker\`, which you
-deploy, and its \`fleet-check\`, which you run beside the dispatcher.
+deploy, its \`fleet-check\`, which you run beside the dispatcher, and its
+\`check-update\`, which you run on any host.
 
 Subcommands:
 ${commands}
@@ -581,6 +615,12 @@ Exit codes:
   1  the run failed, or \`doctor\` or \`fleet-check\` found something; the reason is on
      stderr, and in OUTPUT_DIR/failure_reason.txt where OUTPUT_DIR is set
   2  bad usage
+
+  \`check-update\` exits 0 whenever the check was made, whatever it found: its
+  status, \`up-to-date\`, \`clean-update\` or \`action-required\`, is on its
+  \`Status:\` line, and is the \`status\` of its \`--json\` object. It exits 1 where
+  the latest release, or its release-manifest.json, could not be read, so a
+  failed check is never read as up to date.
 `;
 };
 
@@ -632,7 +672,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
     // Echoed for the reason the model id is (`shared/agent.ts`): "which version
     // produced this?" is the first question asked of output that looks wrong,
     // and the answer should not depend on reading the YAML as of that week.
-    io.stdout(`agent-workflows ${VERSION}: ${name}\n`);
+    (subcommand.jsonOutput?.(args) === true ? io.stderr : io.stdout)(`agent-workflows ${VERSION}: ${name}\n`);
     return (await subcommand.run(args, io)) ?? 0;
   } catch (error) {
     if (error instanceof UsageError) return refuse(io, error.message);

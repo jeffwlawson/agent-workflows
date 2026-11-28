@@ -842,6 +842,14 @@ the dispatcher with its settings, reads every served repository with read-only A
 on each that opted in with `doctor`'s own `diagnose`, fed from the App's API instead of a checkout
 and `gh`, plus the service's notes on `AGENT_SETUP` and `AGENT_VERIFY`. It is a second source of
 `doctor`'s facts, not a copy of its rules, and writes nothing.
+Before an upgrade, the **update check** (#857, `service/check-update.ts`, ADR 0013) says what one
+involves: `check-update`, a subcommand a person or a script runs on any host, with no token,
+compares the installed package's version with the tag the repository's `releases/latest` redirects
+to, never the REST API, and reads every `Adopter-Action` of each release after the installed one up
+to that tag from the latest release's cumulative `release-manifest.json` (#856). Its status is
+`up-to-date`, `clean-update` or `action-required`, in lines or `--json`; a check it could not make
+fails rather than reading as up to date. The repository is `PACKAGE_SOURCE`, or else the installed
+package's `repository` field. It writes nothing.
 
 The **worker** (#457) runs each job the way its workflow's reusable runs it, `review.yml` for a
 `review` job, `fix.yml` for a `fix` job, `update-branch.yml` for an `update-branch` job and

@@ -27,8 +27,8 @@ const MANIFEST = [
   .map((rel) => path.join(import.meta.dirname, rel))
   .find((file) => fs.existsSync(file));
 
-const manifest: { readonly name?: string; readonly version?: string } = MANIFEST
-  ? (JSON.parse(fs.readFileSync(MANIFEST, "utf8")) as { name?: string; version?: string })
+const manifest: { readonly name?: string; readonly version?: string; readonly repository?: unknown } = MANIFEST
+  ? (JSON.parse(fs.readFileSync(MANIFEST, "utf8")) as { name?: string; version?: string; repository?: unknown })
   : {};
 
 /** Exact `major.minor.patch`, or `"unknown"` if the manifest could not be found. */
@@ -36,3 +36,11 @@ export const VERSION: string = manifest.version ?? "unknown";
 
 /** The npm name — `@owner/repo`, which on GitHub is `owner/repo`. */
 export const PACKAGE_NAME: string = manifest.name ?? "unknown";
+
+/**
+ * The manifest's `repository` field as it is written, a string or
+ * `{ "url": ... }`, or `undefined` where it has none. Read by `check-update`
+ * (#857) for where the package is released from, where `PACKAGE_SOURCE` does
+ * not say.
+ */
+export const REPOSITORY: unknown = manifest.repository;

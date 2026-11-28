@@ -16,6 +16,7 @@ import {
   SERVICE_LABEL_SPECS,
   SERVICE_LABELS,
 } from "../service/dispatcher.js";
+import { runCheckUpdate } from "../service/check-update.js";
 import { runFleetCheck } from "../service/fleet-check.js";
 import { serveDispatcher, serveWorker } from "../service/serve.js";
 import { FLEET_DEFAULTS, REPOSITORY_ONLY, SERVICE } from "../service/settings.js";
@@ -91,6 +92,8 @@ vi.mock("../review/gate.js", () => ({ gate: vi.fn() }));
 vi.mock("../service/serve.js", () => ({ serveDispatcher: vi.fn(), serveWorker: vi.fn() }));
 // And the fleet check's, which would read the App's key and ask GitHub.
 vi.mock("../service/fleet-check.js", () => ({ runFleetCheck: vi.fn() }));
+// And the update check's, which would ask GitHub for its latest release.
+vi.mock("../service/check-update.js", () => ({ runCheckUpdate: vi.fn() }));
 
 /** Every write of a `failure_reason.txt` since the spy was last cleared. */
 const reasonsWritten = (): readonly unknown[] =>
@@ -458,11 +461,12 @@ describe("every subcommand is declared in the contract, as its kind", () => {
    * The install path, which a human types and which takes flags, and the
    * service orchestrator's processes (PRD #453), which are an orchestrator
    * rather than a step one runs, with its fleet check (#825), which a person
-   * runs beside the dispatcher: in neither map, and the only subcommands that
-   * are not. Another has to be added here on purpose.
+   * runs beside the dispatcher, and its update check (#857), which a person
+   * runs on any host: in neither map, and the only subcommands that are not.
+   * Another has to be added here on purpose.
    */
   const INSTALL_PATH = ["doctor", "init"];
-  const SERVICE_PROCESSES = ["dispatcher", "fleet-check", "worker"];
+  const SERVICE_PROCESSES = ["check-update", "dispatcher", "fleet-check", "worker"];
 
   const registered = (kind: string): string[] =>
     Object.entries(SUBCOMMANDS)
@@ -777,6 +781,92 @@ describe("the CLI runs the fleet check (#825)", () => {
   });
 });
 
+describe("the CLI runs the update check (#857)", () => {
+  class Exited extends Error {}
+  const check = vi.mocked(runCheckUpdate);
+  let exitCode: number | undefined;
+  let exit: MockInstance<typeof process.exit>;
+  let logged: MockInstance<typeof console.error>;
+
+  beforeEach(() => {
+    check.mockReset();
+    exitCode = undefined;
+    exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      exitCode = code;
+      throw new Exited();
+    }) as never);
+    logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    exit.mockRestore();
+    logged.mockRestore();
+  });
+
+  it("prints a person's report on stdout after the version line, and exits 0", async () => {
+    check.mockImplementation(async (_, __, stdout) => {
+      stdout("Status:    up-to-date: nothing to do.\n");
+      return 0;
+    });
+    const { code, out } = await invoke(["check-update"], { PACKAGE_SOURCE: "owner/repo" });
+
+    expect(code).toBe(0);
+    expect(out).toMatch(/^agent-workflows \S+: check-update\nStatus: {4}up-to-date/);
+    expect(check).toHaveBeenCalledWith({ PACKAGE_SOURCE: "owner/repo" }, { json: false }, expect.any(Function));
+  });
+
+  it("reads PACKAGE_SOURCE as empty where it is unset", async () => {
+    check.mockResolvedValue(0);
+    await invoke(["check-update"]);
+
+    expect(check).toHaveBeenCalledWith({ PACKAGE_SOURCE: "" }, { json: false }, expect.any(Function));
+  });
+
+  it("with --json, keeps stdout to the one JSON object, the version line going to stderr", async () => {
+    const report = { installedVersion: "0.9.18", latestVersion: "0.9.20", status: "clean-update", releaseUrl: "u", adopterActions: [] };
+    check.mockImplementation(async (_, __, stdout) => {
+      stdout(`${JSON.stringify(report)}\n`);
+      return 0;
+    });
+    const { code, out, err } = await invoke(["check-update", "--json"], { PACKAGE_SOURCE: "owner/repo" });
+
+    expect(code).toBe(0);
+    expect(JSON.parse(out)).toEqual(report);
+    expect(err).toContain(": check-update");
+    expect(check).toHaveBeenCalledWith({ PACKAGE_SOURCE: "owner/repo" }, { json: true }, expect.any(Function));
+  });
+
+  it.each([[["--yaml"]], [["--json", "owner/repo"]], [["--json", "--json"]], [["latest"]]])(
+    "refuses %j with 2, checking nothing",
+    async (args) => {
+      const { code, err } = await invoke(["check-update", ...args]);
+
+      expect(code).toBe(2);
+      expect(err).toContain("`check-update` takes only `--json`, but got:");
+      expect(check).not.toHaveBeenCalled();
+    },
+  );
+
+  it("turns a check that could not be made into fail(), exit 1, never a report", async () => {
+    check.mockRejectedValue(new Error("https://github.com/owner/repo/releases/latest answered 404 with no redirect to a release"));
+
+    await expect(invoke(["check-update", "--json"], { PACKAGE_SOURCE: "owner/repo" })).rejects.toThrow(Exited);
+
+    expect(exitCode).toBe(1);
+    expect(logged).toHaveBeenCalledWith(
+      "\nFAILED: https://github.com/owner/repo/releases/latest answered 404 with no redirect to a release",
+    );
+  });
+
+  it("documents its exit codes in help", async () => {
+    const { out } = await invoke(["help"]);
+
+    expect(out).toContain("check-update");
+    expect(out).toMatch(/`check-update` exits 0 whenever the check was made/);
+    expect(out).toContain("never read as up to date");
+  });
+});
+
 describe("the CLI starts the dispatcher", () => {
   class Exited extends Error {}
   const SETTINGS = {
@@ -1064,6 +1154,7 @@ describe("a test runs a subcommand with exactly the inputs it gives", () => {
     expect(declaredInputs("dispatcher")).toEqual(Object.keys(SERVICE.dispatcher.settings));
     expect(declaredInputs("worker")).toEqual(Object.keys(SERVICE.worker.settings));
     expect(declaredInputs("fleet-check")).toEqual(Object.keys(SERVICE["fleet-check"].settings));
+    expect(declaredInputs("check-update")).toEqual(Object.keys(SERVICE["check-update"].settings));
     expect(declaredInputs("review:publish")).toEqual(Object.keys(COMMANDS["review:publish"].inputs));
     expect(declaredInputs("implement")).toEqual(Object.keys(RUNNERS.implement.inputs));
   });

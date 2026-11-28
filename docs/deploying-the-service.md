@@ -1134,6 +1134,53 @@ holds this table equal to `FLEET_CHECK` in `service/settings.ts`.
 | `GITHUB_APP_PRIVATE_KEY_FILE` | required | | a path to the App's private key, in PEM, as the dispatcher's |
 | `EXTRA_OWNERS` | optional | `""` | the accounts, comma-separated, whose installations are checked besides the App owner's, as the dispatcher serves them |
 
+## The update check
+
+Before an upgrade, ask what it involves: the **update check** (#857, ADR 0013) compares the
+installed package's version with the latest GitHub Release of the repository it is released from,
+and lists every `Adopter-Action` of every release after the installed one up to and including the
+latest, so a jump over several releases misses none. Run it wherever the package is installed (on
+a host with no Node of its own, in the dispatcher's container), with no token:
+
+```bash
+agent-workflows check-update          # for a person
+agent-workflows check-update --json   # for a script
+```
+
+**How it asks.** Two tokenless HTTPS requests, neither to the REST API, whose unauthenticated limit
+is 60 requests an hour per address: a `HEAD` of `https://github.com/<owner>/<repo>/releases/latest`,
+whose redirect's `Location` names the latest tag, and, only where that is newer than the installed
+version, a download of that release's `release-manifest.json` (#856), which holds every release's
+actions, each with its scope. It reads and writes nothing else.
+
+**What it prints:** the installed and latest versions, the latest release's URL, and one status:
+
+- `up-to-date`: no release is newer than the installed version.
+- `clean-update`: a newer release, and no release after the installed one up to it carries an
+  `Adopter-Action`; upgrading is all there is to do.
+- `action-required`: a newer release, and one or more actions to read first, each under its
+  release's version and URL, with its scope (`Per box`, `Per App`, `Per repository`, or none) and
+  the commit and pull request it came from.
+
+With `--json` it prints one JSON object instead, and nothing else on stdout: `installedVersion`,
+`latestVersion`, `status`, `releaseUrl`, and `adopterActions`, oldest release first, each with its
+`version`, `scope` (`per-box`, `per-app`, `per-repository` or `unscoped`), `text`, `commit` and,
+where there is one, `pullRequest`.
+
+It **exits** `0` whenever the check was made, whatever the status, `1` where it could not be (the
+redirect named no `v<major>.<minor>.<patch>` release, the manifest is missing or not one, or GitHub
+could not be reached), so a failed check is never read as up to date, and `2` given any argument but
+`--json`.
+
+### Settings
+
+Read from the environment. `tests/service/settings.test.ts` holds this table equal to
+`CHECK_UPDATE` in `service/settings.ts`.
+
+| Setting | Kind | Default | Meaning |
+|---|---|---|---|
+| `PACKAGE_SOURCE` | optional | `""` | the `<owner>/<repo>` whose Releases are checked, as the deploy scripts' own; empty is the installed package's `repository` field, and where that names no github.com repository the check is refused |
+
 ## Restarts and outages
 
 - **A delivery that arrives while the dispatcher is down is redelivered by it** once it is back,

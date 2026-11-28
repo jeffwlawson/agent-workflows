@@ -222,11 +222,25 @@ export const FLEET_CHECK = {
 } as const satisfies Inputs;
 
 /**
+ * **The update check's settings** (#857): where the package is released
+ * from, on any host, with no token.
+ *
+ * - `PACKAGE_SOURCE`: the `<owner>/<repo>` whose GitHub Releases are
+ *   checked, as the deploy scripts' own. Empty is the installed package's
+ *   `repository` field, and where that names no github.com repository the
+ *   check is refused.
+ */
+export const CHECK_UPDATE = {
+  PACKAGE_SOURCE: UNSET,
+} as const satisfies Inputs;
+
+/**
  * Every subcommand of the service orchestrator, by its name, to its
- * settings: its two processes, and the fleet check, which a person runs
- * beside the dispatcher and which ends with an exit code.
+ * settings: its two processes, and the fleet check and the update check,
+ * which a person runs beside the dispatcher and which end with an exit code.
  */
 export const SERVICE = {
+  "check-update": { settings: CHECK_UPDATE },
   dispatcher: { settings: DISPATCHER },
   "fleet-check": { settings: FLEET_CHECK },
   worker: { settings: WORKER },

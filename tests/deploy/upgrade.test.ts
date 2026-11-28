@@ -371,6 +371,7 @@ const runScript = async (root: string, script: string, args: readonly string[], 
         env: {
           PATH: `${path.join(root, "bin")}:${process.env["PATH"] ?? ""}`,
           HOME: path.join(root, "home"),
+          TMPDIR: os.tmpdir(),
           FAKE: root,
           PROMPT_TTY: path.join(root, "tty"),
           ...env,

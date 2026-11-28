@@ -188,11 +188,6 @@ describe("copyFileOut", () => {
   });
 });
 
-/**
- * Sandcastle 0.12.0 resumes a session only for bind-mount providers, so this
- * one carries it from the run that wrote it to the next: kept on close, seeded
- * into the next sandbox, and copied to where Sandcastle looks on the host.
- */
 describe("Claude Code's settings in the sandbox's home", () => {
   it("blank its commit and pull-request attribution, and are the host's nothing", async () => {
     const h = await create();
@@ -207,6 +202,11 @@ describe("Claude Code's settings in the sandbox's home", () => {
   });
 });
 
+/**
+ * Sandcastle 0.12.0 resumes a session only for bind-mount providers, so this
+ * one carries it from the run that wrote it to the next: kept on close, seeded
+ * into the next sandbox, and copied to where Sandcastle looks on the host.
+ */
 describe("the session, between a runner's two passes", () => {
   it("is seeded into the next sandbox of the same provider, and copied where Sandcastle looks for it", async () => {
     const sessions = provider();

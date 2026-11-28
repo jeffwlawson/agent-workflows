@@ -183,19 +183,6 @@ const sessionsIn = (root: string): string => path.join(root, "home", ".claude", 
 const encodeProjectPath = (cwd: string): string => cwd.replace(/[\\/]+$/, "").replace(/[\\/]/g, "-");
 
 /**
- * The provider. One instance carries the agent's session from one run to the
- * next, so a runner's two passes have to share it, as the agent driver's do.
- *
- * Sandcastle 0.12.0 captures and restores agent sessions for bind-mount
- * providers only, so resuming fails against any isolated provider. The
- * runners depend on it: a structured result is extracted by resuming the work
- * session for a second, format-only pass. So this provider carries sessions
- * itself: on close it keeps the sandbox's `~/.claude/projects`, and seeds the
- * next sandbox with it. The sandbox's working directory is the same path every
- * time, so the session paths line up. It also writes the host-side copy
- * Sandcastle checks for before resuming.
- */
-/**
  * Claude Code's user settings in the sandbox's home, which starts empty. They
  * blank the attribution Claude adds by default, the `Co-Authored-By: Claude`
  * trailer on a commit and the "Generated with Claude Code" line on a pull
@@ -211,6 +198,19 @@ const writeClaudeSettings = async (root: string): Promise<void> => {
   await writeFile(path.join(dir, "settings.json"), `${JSON.stringify(CLAUDE_SETTINGS, null, 2)}\n`);
 };
 
+/**
+ * The provider. One instance carries the agent's session from one run to the
+ * next, so a runner's two passes have to share it, as the agent driver's do.
+ *
+ * Sandcastle 0.12.0 captures and restores agent sessions for bind-mount
+ * providers only, so resuming fails against any isolated provider. The
+ * runners depend on it: a structured result is extracted by resuming the work
+ * session for a second, format-only pass. So this provider carries sessions
+ * itself: on close it keeps the sandbox's `~/.claude/projects`, and seeds the
+ * next sandbox with it. The sandbox's working directory is the same path every
+ * time, so the session paths line up. It also writes the host-side copy
+ * Sandcastle checks for before resuming.
+ */
 export const bwrap = (settings: BwrapSettings) => {
   let sessionStore: string | undefined;
 

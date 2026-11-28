@@ -196,6 +196,30 @@ jobs:
           tar -xzf "$TARBALL" -C "$unpacked"
           node scripts/bundled-tree.ts "$unpacked/package"
 
+      # The service host's two assets (#856, ADR 0013), packed before anything is
+      # published or attached, so red here means nothing shipped. The deploy
+      # bundle is `deploy/` at the tagged commit, which the npm tarball leaves
+      # out (`ci.yml`), so a host updates its scripts from the Release with no
+      # token and no copy by hand; `scripts/deploy-bundle.ts` holds it to the
+      # tree and writes its `.sha256`. `release-manifest.json` is every release
+      # the tag's history holds with its scoped `Adopter-Action` trailers, read
+      # offline by `scripts/release-notes.ts` (the checkout's `fetch-depth: 0`
+      # has the tags), so a version check reads the actions of every release it
+      # skips from the latest Release in one fetch. Both are the same bytes on a
+      # re-run, so a digest already attached still names a bundle packed again.
+      - name: Pack the deploy bundle and the release manifest
+        id: service
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          assets="${RUNNER_TEMP}/service"
+          bundle=$(node scripts/deploy-bundle.ts "$VERSION" "$assets")
+          node scripts/release-notes.ts --manifest "$TAG" > "${assets}/release-manifest.json"
+          echo "bundle=${bundle}" >> "$GITHUB_OUTPUT"
+          echo "manifest=${assets}/release-manifest.json" >> "$GITHUB_OUTPUT"
+
       # Publishes the checked file as it is. `npm publish` of a tarball runs no
       # lifecycle script and packs nothing, so this is the file the Release gets.
       - name: Publish
@@ -208,8 +232,9 @@ jobs:
       # The tokenless route (#561): GitHub Packages' npm registry wants a token
       # even for a public package, and a public repository's Release assets do
       # not, so `npm install <asset URL>` needs none. Creates the tag's Release if
-      # it is absent and uploads the tarball and its `.sha256` only where the
-      # Release lacks them, so a re-run where both exist changes nothing and
+      # it is absent and uploads the tarball and its `.sha256`, the deploy bundle
+      # and its `.sha256`, and `release-manifest.json` (#856) only where the
+      # Release lacks them, so a re-run where all exist changes nothing and
       # never uploads a second copy. The repository and the tag are the run's
       # own, named by nothing here.
       #
@@ -219,12 +244,14 @@ jobs:
       # `fetch-depth: 0` is what has them). It is written only where the Release
       # is created: a re-run that finds the Release keeps its body, so a hand
       # edit of a wrong or missing action survives.
-      - name: Attach the tarball to the Release
+      - name: Attach the tarball and the service's assets to the Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
+          BUNDLE: ${{ steps.service.outputs.bundle }}
+          MANIFEST: ${{ steps.service.outputs.manifest }}
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" >/dev/null 2>&1; then
@@ -233,7 +260,7 @@ jobs:
             gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$notes"
           fi
           attached=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          for file in "$TARBALL" "${TARBALL}.sha256"; do
+          for file in "$TARBALL" "${TARBALL}.sha256" "$BUNDLE" "${BUNDLE}.sha256" "$MANIFEST"; do
             name=$(basename "$file")
             if grep -qxF "$name" <<< "$attached"; then
               echo "${name} is already attached to ${TAG}."

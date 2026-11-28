@@ -754,6 +754,11 @@ describe("the release hook stays out of what ships", () => {
     expect(compiled()).not.toContain(path.join("scripts", "release-notes.ts"));
   });
 
+  // The deploy bundle (#856): run from source by `publish.yml` and `ci.yml`.
+  it("leaves the deploy bundle's packer out of the build", () => {
+    expect(compiled()).not.toContain(path.join("scripts", "deploy-bundle.ts"));
+  });
+
   // And the golden-PR evals' runner (#617), with the cases it reads: run by
   // hand from a checkout, and nothing built reaches either.
   it("leaves the prompt evals out of the build", () => {

@@ -8063,6 +8063,39 @@ describe("the runner package is published from a tag push", () => {
   });
 
   /**
+   * The service host's assets (#856, ADR 0013): the deploy bundle and its
+   * digest, packed by the script `ci.yml` runs on every change, and the
+   * cumulative `release-manifest.json` the release-notes script writes in
+   * manifest mode. Packed before the publish, so a failure ships nothing, and
+   * ungated, so a re-run on a published tag still attaches them; the Release
+   * step uploads each only where it is missing, beside the npm tarball's two.
+   */
+  it("packs the deploy bundle and the release manifest, and attaches them beside the tarball", () => {
+    const steps = stepsOf(FILE);
+    const service = steps.findIndex((s) => s.id === "service");
+    const publish = steps.findIndex((s) => /npm publish/.test(s.run ?? ""));
+    const release = steps.findIndex((s) => /gh release upload/.test(s.run ?? ""));
+    const run = steps[service]?.run ?? "";
+    const upload = steps[release]?.run ?? "";
+
+    expect(service).toBeGreaterThan(steps.findIndex((s) => s.id === "version"));
+    expect(service).toBeLessThan(publish);
+    expect(steps[service]?.if).toBeUndefined();
+    expect(steps[service]?.env?.["VERSION"]).toBe("${{ steps.version.outputs.version }}");
+    expect(steps[service]?.env?.["TAG"]).toBe("${{ github.ref_name }}");
+    expect(run).toContain('bundle=$(node scripts/deploy-bundle.ts "$VERSION" "$assets")');
+    expect(run).toContain('node scripts/release-notes.ts --manifest "$TAG" > "${assets}/release-manifest.json"');
+    expect(run).toContain('"bundle=${bundle}"');
+    expect(run).toContain('"manifest=${assets}/release-manifest.json"');
+
+    expect(steps[release]?.env?.["BUNDLE"]).toBe("${{ steps.service.outputs.bundle }}");
+    expect(steps[release]?.env?.["MANIFEST"]).toBe("${{ steps.service.outputs.manifest }}");
+    expect(upload).toContain('for file in "$TARBALL" "${TARBALL}.sha256" "$BUNDLE" "${BUNDLE}.sha256" "$MANIFEST"; do');
+    expect(upload).toContain('if grep -qxF "$name" <<< "$attached"; then');
+    expect(upload.match(/gh release upload/g)).toHaveLength(1);
+  });
+
+  /**
    * The Release steps name no repository or owner: the repository and the tag
    * come from the run's own context, so the workflow reads the same in a fork.
    */
@@ -8175,6 +8208,37 @@ describe("the runner package is published from a tag push", () => {
     // on a truncated history answers confidently and wrongly.
     const checkout = stepsOf(FILE).find((s) => (s.uses ?? "").startsWith("actions/checkout"));
     expect(checkout?.with?.["fetch-depth"]).toBe(0);
+  });
+});
+
+/**
+ * `ci.yml`'s packaging guards (#856): the npm tarball still carries no test
+ * and no deploy script, and the deploy tree ships as the Release's deploy
+ * bundle instead, packed here by the script `publish.yml` packs it with, so a
+ * change that breaks the bundle is red before a tag.
+ */
+describe("CI guards both packages", () => {
+  const FILE = path.join(WORKFLOW_DIR, "ci.yml");
+
+  it("keeps tests and deploy scripts out of the npm tarball", () => {
+    const guard = stepsOf(FILE).find((s) => (s.run ?? "").includes("npm pack --dry-run"));
+    const run = guard?.run ?? "";
+
+    expect(run).toContain("/^deploy\\//.test(p)");
+    expect(run).toContain("/(^|\\/)tests?\\//.test(p)");
+    expect(run).toContain("exit 1");
+  });
+
+  it("packs the deploy bundle with publish.yml's script and checks its digest", () => {
+    const steps = stepsOf(FILE);
+    const bundle = steps.find((s) => (s.run ?? "").includes("scripts/deploy-bundle.ts"));
+    const run = bundle?.run ?? "";
+
+    expect(bundle?.if).toBeUndefined();
+    expect(run).toContain("set -euo pipefail");
+    expect(run).toContain('bundle=$(node scripts/deploy-bundle.ts "$version" "${RUNNER_TEMP}/service")');
+    expect(run).toContain("sha256sum -c");
+    expect(steps.findIndex((s) => s === bundle)).toBeGreaterThan(steps.findIndex((s) => s.run === "npm ci"));
   });
 });
 

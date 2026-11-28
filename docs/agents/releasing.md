@@ -110,6 +110,21 @@ pull request is what the release reads, not one in the pull request's descriptio
 only where `publish.yml` creates the Release, and a wrong or missing one is fixed by editing the
 Release by hand.
 
+The Release also carries the service host's two assets (#856, ADR 0013), attached on the same
+only-where-missing terms. `agent-service-<version>.tgz` and its `.sha256` are `deploy/` at the
+tagged commit, packed by `scripts/deploy-bundle.ts` (run from source, excluded from the build),
+which reads the tree from git rather than the working tree, writes the same bytes on a re-run, and
+fails where the archive does not hold that tree file for file; `ci.yml` runs it on every change,
+so a broken bundle is red before a tag, and keeps `deploy/` out of the npm tarball as before.
+`release-manifest.json` is `scripts/release-notes.ts --manifest <tag>`: every `v<semver>` tag the
+tag's history holds, keyed by version in semver order, each with the tag before it (`null` for the
+first release, which then has no actions) and its `Adopter-Action` trailers, read the way the body
+reads them, with the scope taken off the sentence (`per-box`, `per-app`, `per-repository`, or
+`unscoped`), the short SHA and the pull request. It is cumulative, so a version check reads the
+actions of every release it skips from the latest Release alone. Git history is its one source: a
+hand edit of a Release body does not reach it, so a wrong trailer in a tagged commit is corrected by
+the next release.
+
 **A trailer starts with its scope** (#825), so the release notes say whether the action is done
 once or once per repository: `Per box:` (on a machine the service runs on, once for every
 repository it serves), `Per App:` (once, in the service's GitHub App's settings) or

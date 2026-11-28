@@ -14,6 +14,12 @@ import { fileURLToPath } from "node:url";
  * merge puts each commit's message end to end, so a trailer of an early commit
  * sits mid-body rather than in the final paragraph.
  *
+ * The same trailers, scoped, are also written as `release-manifest.json`
+ * (#856, ADR 0013): every release the tag's history holds, so a version check
+ * reads the actions of every release it skips from one tokenless asset. Git
+ * history stays the one source: a mistyped trailer in a tagged commit is
+ * corrected by a later release, never by editing a Release body.
+ *
  * Release policy for this repository, not something an adopter's install runs:
  * run from source by `publish.yml` like `sync-version.ts`, and excluded from
  * the build. Nothing built may import it.
@@ -31,6 +37,42 @@ export const LOG_FORMAT = "%x1e%h%n%B";
 
 const TRAILER = /^adopter-action:(.*)$/i;
 const PULL_REQUEST = /\(#(\d+)\)\s*$/;
+const SCOPED = /^per (box|app|repository):\s*(.*)$/i;
+
+/** Where an action is done (#825): once per box, once in the App, in each repository, or unsaid. */
+export type Scope = "per-box" | "per-app" | "per-repository" | "unscoped";
+
+/** One `Adopter-Action:` trailer, as the manifest records it. */
+export interface AdopterAction {
+  readonly scope: Scope;
+  /** The sentence, its `Per …:` prefix taken off into `scope`. */
+  readonly text: string;
+  /** The short SHA of the commit whose message carries the trailer. */
+  readonly commit: string;
+  /** The pull request the commit's subject ends in, where it ends in one. */
+  readonly pullRequest?: number;
+}
+
+interface Trailer {
+  readonly sentence: string;
+  readonly sha: string;
+  readonly pr: string | undefined;
+}
+
+/** Every trailer in `git log --format=LOG_FORMAT` text, in log order. */
+const trailers = (log: string): readonly Trailer[] => {
+  const found: Trailer[] = [];
+  for (const record of log.split("\x1e")) {
+    const [sha = "", subject = "", ...rest] = record.replace(/\r/g, "").split("\n");
+    if (sha.trim() === "") continue;
+    const pr = PULL_REQUEST.exec(subject)?.[1];
+    for (const line of rest) {
+      const sentence = TRAILER.exec(line)?.[1]?.trim();
+      if (sentence) found.push({ sentence, sha: sha.trim(), pr });
+    }
+  }
+  return found;
+};
 
 /**
  * The section, from `git log --format=LOG_FORMAT` text, or from `undefined`
@@ -40,18 +82,80 @@ export const adopterActionSection = (log: string | undefined): string => {
   const heading = "## Adopter action\n\n";
   if (log === undefined) return `${heading}${NO_EARLIER_RELEASE}\n`;
 
-  const items: string[] = [];
-  for (const record of log.split("\x1e")) {
-    const [sha = "", subject = "", ...rest] = record.replace(/\r/g, "").split("\n");
-    if (sha.trim() === "") continue;
-    const pr = PULL_REQUEST.exec(subject)?.[1];
-    const where = pr === undefined ? sha.trim() : `${sha.trim()}, #${pr}`;
-    for (const line of rest) {
-      const action = TRAILER.exec(line)?.[1]?.trim();
-      if (action) items.push(`- ${action} (${where})`);
-    }
-  }
+  const items = trailers(log).map(({ sentence, sha, pr }) => `- ${sentence} (${pr === undefined ? sha : `${sha}, #${pr}`})`);
   return `${heading}${items.length === 0 ? NO_ACTION : items.join("\n")}\n`;
+};
+
+/**
+ * A release's actions, from the same log text the section reads. A trailer
+ * whose scope prefix has no sentence after it is skipped, as one with no
+ * sentence at all is.
+ */
+export const adopterActions = (log: string | undefined): readonly AdopterAction[] =>
+  log === undefined
+    ? []
+    : trailers(log).flatMap(({ sentence, sha, pr }) => {
+        const scoped = SCOPED.exec(sentence);
+        const scope: Scope = scoped === null ? "unscoped" : (`per-${scoped[1]?.toLowerCase()}` as Scope);
+        const text = scoped === null ? sentence : (scoped[2] ?? "").trim();
+        if (text === "") return [];
+        return [{ scope, text, commit: sha, ...(pr === undefined ? {} : { pullRequest: Number(pr) }) }];
+      });
+
+/** A `v<major>.<minor>.<patch>` tag's version, or `undefined` for any other name. */
+export const semverOf = (tag: string): string | undefined => /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
+
+const compareSemver = (a: string, b: string): number => {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 3; i++) {
+    const d = (x?.[i] ?? 0) - (y?.[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+};
+
+/** One release as the manifest's caller read it from git: its tag, the tag before it, and the log between. */
+export interface ReleaseRange {
+  readonly tag: string;
+  /** The nearest earlier `v*` tag, or `undefined` for a first release. */
+  readonly previous: string | undefined;
+  /** `git log --format=LOG_FORMAT previous..tag`, or `undefined` where `previous` is. */
+  readonly log: string | undefined;
+}
+
+/** A release's entry in the manifest. */
+export interface ManifestRelease {
+  readonly tag: string;
+  /** The range's start, or `null` for a first release, whose actions are then empty. */
+  readonly previous: string | null;
+  readonly adopterActions: readonly AdopterAction[];
+}
+
+/**
+ * `release-manifest.json` (#856): every release up to and including `version`,
+ * keyed by its version in ascending semver order, each with its scoped actions.
+ * Cumulative, so a version check reads every action across skipped releases
+ * from the latest release's one asset.
+ */
+export interface ReleaseManifest {
+  readonly schema: 1;
+  readonly version: string;
+  readonly releases: Readonly<Record<string, ManifestRelease>>;
+}
+
+/** The manifest, from each release's range. A range whose tag is not `v<semver>` is left out. */
+export const releaseManifest = (version: string, ranges: readonly ReleaseRange[]): ReleaseManifest => {
+  const entries = ranges
+    .flatMap((range) => {
+      const semver = semverOf(range.tag);
+      return semver === undefined ? [] : [{ semver, range }];
+    })
+    .sort((a, b) => compareSemver(a.semver, b.semver));
+  const releases: Record<string, ManifestRelease> = {};
+  for (const { semver, range } of entries) {
+    releases[semver] = { tag: range.tag, previous: range.previous ?? null, adopterActions: adopterActions(range.log) };
+  }
+  return { schema: 1, version, releases };
 };
 
 /** The whole Release body. */
@@ -79,17 +183,41 @@ const previousTag = (tag: string): string | undefined => {
   }
 };
 
+/** One release's range, read from this checkout's history. */
+const rangeOf = (tag: string): ReleaseRange => {
+  const previous = previousTag(tag);
+  const log = previous === undefined ? undefined : git(["log", `--format=${LOG_FORMAT}`, `${previous}..${tag}`]);
+  return { tag, previous, log };
+};
+
+/**
+ * The manifest for `tag`: every `v<semver>` tag its history holds, itself
+ * included, each read the way the Release body reads its own range. A tag
+ * pushed after `tag`, or on a branch it does not contain, is not in it.
+ */
+const manifestFor = (tag: string): ReleaseManifest => {
+  const version = semverOf(tag);
+  previousTag(tag); // refuses a tag that names no commit
+  if (version === undefined) {
+    console.error(`::error::${tag} is not a v<major>.<minor>.<patch> tag, so it has no version to key a manifest by.`);
+    process.exit(1);
+  }
+  const tags = git(["tag", "--merged", tag, "--list", "v*"]).split("\n").map((t) => t.trim()).filter((t) => semverOf(t) !== undefined);
+  return releaseManifest(version, tags.map(rangeOf));
+};
+
 // Run by `publish.yml`, not when imported by a test: the same realpath guard
 // `bundled-tree.ts` uses. The argument is the tag being released; the body is
 // written to stdout, which the workflow puts in a file for `gh release create`.
+// With `--manifest` first, stdout is `release-manifest.json` instead (#856).
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const [tag] = args;
-  if (tag === undefined || args.length !== 1) {
-    console.error(`Usage: release-notes.ts <tag>. Refusing: ${args.join(" ")}`);
+  const manifest = args[0] === "--manifest";
+  const rest = manifest ? args.slice(1) : args;
+  const [tag] = rest;
+  if (tag === undefined || rest.length !== 1 || tag.startsWith("-")) {
+    console.error(`Usage: release-notes.ts [--manifest] <tag>. Refusing: ${args.join(" ")}`);
     process.exit(1);
   }
-  const previous = previousTag(tag);
-  const log = previous === undefined ? undefined : git(["log", `--format=${LOG_FORMAT}`, `${previous}..${tag}`]);
-  process.stdout.write(releaseNotes(log));
+  process.stdout.write(manifest ? `${JSON.stringify(manifestFor(tag), null, 2)}\n` : releaseNotes(rangeOf(tag).log));
 }

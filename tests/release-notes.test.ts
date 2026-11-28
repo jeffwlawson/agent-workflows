@@ -1,5 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { adopterActionSection, NO_ACTION, NO_EARLIER_RELEASE, releaseNotes } from "../scripts/release-notes.js";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  adopterActions,
+  adopterActionSection,
+  NO_ACTION,
+  NO_EARLIER_RELEASE,
+  releaseManifest,
+  releaseNotes,
+} from "../scripts/release-notes.js";
+import { SUBPROCESS_TIMEOUT } from "../vitest.config.js";
 
 /**
  * The Release's *Adopter action* section (#621), read from `Adopter-Action:`
@@ -115,4 +127,167 @@ describe("the Release body", () => {
     expect(body).toContain(".sha256");
     expect(body.endsWith("\n\n## Adopter action\n\n- Real. (abc1234, #4)\n")).toBe(true);
   });
+});
+
+/**
+ * `release-manifest.json` (#856): the same trailers, scoped, for every release
+ * the tag's history holds, so a version check reads every action across the
+ * releases it skips from one asset.
+ */
+describe("a release's adopter actions, as the manifest records them", () => {
+  it("parses each scope off the sentence, and keeps the commit and pull request", () => {
+    const actions = adopterActions(
+      log(
+        commit(
+          "1111111",
+          "feat: x (#7)\n\nAdopter-Action: Per box: Run `sudo bash ~/install-box.sh` on the agent box.\nAdopter-Action: per app:Subscribe the App to `push`.",
+        ),
+        commit("2222222", "feat: y\n\nAdopter-Action: PER REPOSITORY: Re-copy the callers.\nAdopter-Action: Unscoped, as old ones are."),
+      ),
+    );
+
+    expect(actions).toEqual([
+      { scope: "per-box", text: "Run `sudo bash ~/install-box.sh` on the agent box.", commit: "1111111", pullRequest: 7 },
+      { scope: "per-app", text: "Subscribe the App to `push`.", commit: "1111111", pullRequest: 7 },
+      { scope: "per-repository", text: "Re-copy the callers.", commit: "2222222" },
+      { scope: "unscoped", text: "Unscoped, as old ones are.", commit: "2222222" },
+    ]);
+  });
+
+  it("reads a squash body and CRLF, and ignores the key mid-sentence or indented, and empty sentences", () => {
+    const actions = adopterActions(
+      log(
+        commit(
+          "abc1234",
+          "feat: x (#1) (#9)\r\n\r\n* first (#1)\r\n\r\nAdopter-Action: Per box: Real.\r\nCo-Authored-By: a <a@b>\r\n\r\n* second\r\n\r\nA change carries an Adopter-Action: trailer.\r\n  Adopter-Action: indented.\r\nAdopter-Action:   \r\nAdopter-Action: Per App:  \r\n",
+        ),
+      ),
+    );
+
+    expect(actions).toEqual([{ scope: "per-box", text: "Real.", commit: "abc1234", pullRequest: 9 }]);
+  });
+
+  it("has none for a first release, which has no range", () => {
+    expect(adopterActions(undefined)).toEqual([]);
+  });
+
+  it("leaves the Release body's sentence whole, scope prefix and all", () => {
+    expect(adopterActionSection(log(commit("abc1234", "feat: x (#4)\n\nAdopter-Action: Per box: Do it.")))).toBe(
+      "## Adopter action\n\n- Per box: Do it. (abc1234, #4)\n",
+    );
+  });
+});
+
+describe("the release manifest", () => {
+  it("keys every v<semver> release by its version in semver order, and leaves other tags out", () => {
+    const manifest = releaseManifest("0.10.0", [
+      { tag: "v0.10.0", previous: "v0.9.2", log: log(commit("ccccccc", "feat: c (#3)\n\nAdopter-Action: Per App: C.")) },
+      { tag: "v0.9.2", previous: "v0.9.1", log: "" },
+      { tag: "v0.9.1", previous: undefined, log: undefined },
+      { tag: "v1.0.0-rc.1", previous: "v0.10.0", log: "" },
+    ]);
+
+    expect(manifest).toEqual({
+      schema: 1,
+      version: "0.10.0",
+      releases: {
+        "0.9.1": { tag: "v0.9.1", previous: null, adopterActions: [] },
+        "0.9.2": { tag: "v0.9.2", previous: "v0.9.1", adopterActions: [] },
+        "0.10.0": {
+          tag: "v0.10.0",
+          previous: "v0.9.2",
+          adopterActions: [{ scope: "per-app", text: "C.", commit: "ccccccc", pullRequest: 3 }],
+        },
+      },
+    });
+    expect(Object.keys(manifest.releases)).toEqual(["0.9.1", "0.9.2", "0.10.0"]);
+  });
+});
+
+/**
+ * The script itself, in manifest mode, on a real history: three releases, a
+ * tag that is not a release, and a later tag the manifest's tag does not hold.
+ */
+describe("release-notes.ts --manifest on a git history", () => {
+  const SCRIPT = path.resolve("scripts", "release-notes.ts");
+  let repo = "";
+
+  const run = (cwd: string, command: string, args: readonly string[]): string =>
+    execFileSync(command, [...args], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: SUBPROCESS_TIMEOUT,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    });
+  const git = (...args: readonly string[]): string => run(repo, "git", args);
+  const commitOn = (message: string): void => {
+    git("commit", "--quiet", "--allow-empty", "-m", message);
+  };
+
+  beforeAll(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "release-manifest-"));
+    git("init", "--quiet", "--initial-branch=main");
+    git("config", "user.email", "scratch@example.invalid");
+    git("config", "user.name", "scratch");
+    git("config", "commit.gpgsign", "false");
+    commitOn("feat: first (#1)\n\nAdopter-Action: Per box: Before any release, so read by none.");
+    git("tag", "v0.1.0");
+    commitOn("feat: second (#2)\n\nAdopter-Action: Per box: Run install-box.sh.");
+    git("tag", "not-a-release");
+    commitOn("fix: third (#3)");
+    git("tag", "v0.2.0");
+    commitOn("feat: fourth (#4)\r\n\r\nadopter-action: per repository: Re-copy the callers.\r\nAdopter-Action: Unscoped.");
+    git("tag", "v0.10.0");
+    commitOn("feat: after (#5)\n\nAdopter-Action: Per App: Later.");
+    git("tag", "v0.11.0");
+  }, 16 * SUBPROCESS_TIMEOUT);
+
+  afterAll(() => {
+    if (repo !== "") fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("writes every release up to the tag, each with its own range's actions", () => {
+    const manifest = JSON.parse(run(repo, process.execPath, [SCRIPT, "--manifest", "v0.10.0"])) as ReturnType<typeof releaseManifest>;
+    const sha = (rev: string): string => git("rev-parse", "--short", rev).trim();
+
+    expect(manifest).toEqual({
+      schema: 1,
+      version: "0.10.0",
+      releases: {
+        "0.1.0": { tag: "v0.1.0", previous: null, adopterActions: [] },
+        "0.2.0": {
+          tag: "v0.2.0",
+          previous: "v0.1.0",
+          adopterActions: [{ scope: "per-box", text: "Run install-box.sh.", commit: sha("v0.2.0~1"), pullRequest: 2 }],
+        },
+        "0.10.0": {
+          tag: "v0.10.0",
+          previous: "v0.2.0",
+          adopterActions: [
+            { scope: "per-repository", text: "Re-copy the callers.", commit: sha("v0.10.0"), pullRequest: 4 },
+            { scope: "unscoped", text: "Unscoped.", commit: sha("v0.10.0"), pullRequest: 4 },
+          ],
+        },
+      },
+    });
+  }, 5 * SUBPROCESS_TIMEOUT);
+
+  it("writes the same bytes on a second run", () => {
+    expect(run(repo, process.execPath, [SCRIPT, "--manifest", "v0.11.0"])).toBe(
+      run(repo, process.execPath, [SCRIPT, "--manifest", "v0.11.0"]),
+    );
+  }, 2 * SUBPROCESS_TIMEOUT);
+
+  it("still writes the Release body, unchanged, without the flag", () => {
+    expect(run(repo, process.execPath, [SCRIPT, "v0.2.0"])).toBe(
+      releaseNotes(log(commit(git("rev-parse", "--short", "v0.2.0~1").trim(), "feat: second (#2)\n\nAdopter-Action: Per box: Run install-box.sh."))),
+    );
+  }, 2 * SUBPROCESS_TIMEOUT);
+
+  it("refuses a tag that is not a release, or that names no commit", () => {
+    expect(() => run(repo, process.execPath, [SCRIPT, "--manifest", "not-a-release"])).toThrow(/not a v<major>/);
+    expect(() => run(repo, process.execPath, [SCRIPT, "--manifest", "v9.9.9"])).toThrow(/names no commit/);
+    expect(() => run(repo, process.execPath, [SCRIPT, "--manifest"])).toThrow(/Usage/);
+  }, 3 * SUBPROCESS_TIMEOUT);
 });

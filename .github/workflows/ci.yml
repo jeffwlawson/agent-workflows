@@ -78,6 +78,19 @@ jobs:
           fi
           echo "Tarball carries no test files and no deploy scripts."
 
+      # The other half of that split (#856): deploy/ ships as the Release's
+      # deploy bundle instead, and this packs it the way publish.yml does, with
+      # the same script, which fails where the archive does not hold HEAD's
+      # deploy/ tree file for file. So a change that breaks the bundle is red
+      # here, before a tag rather than at it.
+      - name: The deploy bundle carries the deploy tree
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          bundle=$(node scripts/deploy-bundle.ts "$version" "${RUNNER_TEMP}/service")
+          (cd "$(dirname "$bundle")" && sha256sum -c "$(basename "$bundle").sha256")
+          tar -tzf "$bundle"
+
       # The scripts in deploy/ are run as root on someone's server, and most have
       # no tests of their own (tests/deploy/ covers the upgrade scripts):
       # shellcheck is the least they all get. The runner image carries it.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# upgrade.sh [--now] <version>: a compatibility shim (ADR 0013). It forwards to
+# upgrade.sh [--now] [--no-fleet-check] latest|<version>: a compatibility shim (ADR 0013). It forwards to
 # `agent-service.sh upgrade`, which runs the Unraid adapter's upgrade
 # (host/unraid.sh), so a command or User Script that names this path keeps
 # working while the deployment moves to agent-service.sh. Its arguments, output

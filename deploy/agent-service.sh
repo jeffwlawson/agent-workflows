@@ -6,8 +6,10 @@
 #
 #   check-update [--json]   the installed version against the latest release,
 #                           with every Adopter-Action since; read-only
-#   upgrade [--now] <version>
-#                           both machines to <version>, in lockstep
+#   upgrade [--now] [--no-fleet-check] latest|<version>
+#                           both machines to <version>, or the latest release,
+#                           in lockstep, on the release's own deploy scripts,
+#                           then the fleet check
 #   check                   the host's read-only checks
 #   status [<count>]        what the loop is running now; read-only
 #   fleet-check             doctor for every repository the service serves

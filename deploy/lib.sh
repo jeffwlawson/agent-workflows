@@ -36,3 +36,67 @@ digest_matches() {
   read -r _ named <"$dir/$file.sha256" || true
   [ "${named#\*}" = "$file" ] && (cd "$dir" && sha256sum -c --quiet "$file.sha256")
 }
+
+# fetch <file> <url>: download's https only, but printing the answer's HTTP
+# status rather than failing on it, so a caller can tell an asset the release
+# does not carry (404) from a download that failed (000 where nothing answered).
+fetch() { curl -sSL --proto '=https' --proto-redir '=https' -o "$1" -w '%{http_code}' "$2" || true; }
+
+# update_deploy_tree <dir> <url> <bundle>: brings this deploy tree to a
+# release's deploy bundle (ADR 0013), <bundle> at <url> with its .sha256 beside
+# it, downloaded, checked and unpacked in <dir> before any script is touched.
+# Only the files the bundle holds are written, each to a new file beside its
+# place and renamed onto it, so a script running now keeps reading the copy it
+# started with. agent-service.conf, known_hosts and BOX_SSH_KEY are never
+# written, whatever the bundle holds, and nothing is removed. Returns:
+#   0  scripts were updated: the caller runs the new ones
+#   1  nothing to update: the release predates the bundle (404), or its
+#      scripts are these already
+#   2  it could not be downloaded, checked or written; the reason is on stderr
+update_deploy_tree() {
+  local dir=$1 url=$2 bundle=$3 code listed file rel dest
+  local changed=()
+  code=$(fetch "$dir/$bundle" "$url")
+  if [ "$code" = 404 ]; then
+    echo "The release has no $bundle: it predates the deploy bundle, so this host's deploy scripts are kept as they are."
+    return 1
+  fi
+  if [ "$code" != 200 ] || ! download "$dir/$bundle.sha256" "$url.sha256"; then
+    echo "Could not download $url and its .sha256 (it answered ${code:-nothing})." >&2
+    return 2
+  fi
+  if ! digest_matches "$dir" "$bundle"; then
+    echo "The downloaded $bundle does not match its .sha256." >&2
+    return 2
+  fi
+  # Every entry is under deploy/, and none climbs out of it.
+  if ! listed=$(tar -tzf "$dir/$bundle") || grep -qvE '^deploy(/|$)' <<<"$listed" || grep -qE '(^|/)\.\.(/|$)' <<<"$listed"; then
+    echo "$bundle holds something other than a deploy/ tree, so none of it was used." >&2
+    return 2
+  fi
+  mkdir "$dir/bundle"
+  if ! tar -xzf "$dir/$bundle" -C "$dir/bundle" --no-same-owner || [ ! -f "$dir/bundle/deploy/agent-service.sh" ]; then
+    echo "$bundle could not be unpacked, or holds no deploy/agent-service.sh, so none of it was used." >&2
+    return 2
+  fi
+  while IFS= read -r -d '' file; do
+    rel=${file#"$dir/bundle/deploy/"}
+    dest=$AGENT_SERVICE_DIR/$rel
+    case "$dest" in "$AGENT_SERVICE_CONF" | "$AGENT_SERVICE_DIR/known_hosts" | "${BOX_SSH_KEY:-/}") continue ;; esac
+    if ! cmp -s "$file" "$dest"; then changed+=("$rel"); fi
+  done < <(find "$dir/bundle/deploy" -type f -print0 | sort -z)
+  if [ ${#changed[@]} -eq 0 ]; then
+    echo "The deploy scripts in $bundle are this host's already."
+    return 1
+  fi
+  for rel in "${changed[@]}"; do
+    dest=$AGENT_SERVICE_DIR/$rel
+    if ! mkdir -p "$(dirname "$dest")" || ! cp "$dir/bundle/deploy/$rel" "$dest.new" || ! mv -f "$dest.new" "$dest"; then
+      rm -f "$dest.new"
+      echo "Could not write $dest from $bundle, so the deploy tree may be partly updated: copy the release's deploy tree to $AGENT_SERVICE_DIR by hand." >&2
+      return 2
+    fi
+  done
+  echo "Updated ${#changed[@]} deploy script(s) from $bundle: ${changed[*]}."
+  return 0
+}

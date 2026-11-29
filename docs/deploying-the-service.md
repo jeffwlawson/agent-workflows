@@ -1377,12 +1377,29 @@ the Funnel.
 **Upgrading both** is one command, run as root on Unraid, and needs no token:
 
 ```bash
-bash /boot/config/agent-service/agent-service.sh upgrade [--now] <version>
+bash /boot/config/agent-service/agent-service.sh upgrade [--now] [--no-fleet-check] latest|<version>
 ```
 
-(`upgrade.sh [--now] <version>`, the compatibility shim, runs the same.)
+(`upgrade.sh`, the compatibility shim, takes the same and runs the same.)
 
-It downloads the release's tarball and its `.sha256` once, on Unraid (the tokenless install,
+`latest` is the version the update check names ([*The update check*](#the-update-check)), asked
+in the dispatcher's container as `agent-service.sh check-update` asks it; where a release since the
+installed one asks for an adopter action, it says so and goes on, so read them first. Where the
+dispatcher has the latest installed already, it installs and restarts nothing: it runs both checks
+and says both machines already run it, or fails naming the `upgrade <version>` that installs it on
+both.
+
+First it brings the host's deploy tree to the release's: it downloads `agent-service-<version>.tgz`
+and its `.sha256` (#856), checks the digest, and, where any script in it differs from the one
+here, writes each such file in place (a new file renamed onto the old) and starts again on the new
+scripts, once: the run it starts is given `--reexec`, which updates nothing again. Only the files
+the bundle holds are written, never `agent-service.conf`, `known_hosts` or `BOX_SSH_KEY`'s key. A
+bundle that does not match its digest, or holds anything outside `deploy/`, stops the run before a
+script or a service is touched. A release published before the bundle (its download answers `404`)
+keeps the scripts the host has, which then install that release's package, so a rollback across
+that line still runs.
+
+Then it downloads the release's tarball and its `.sha256` once, on Unraid (the tokenless install,
 above, from the repository `PACKAGE_SOURCE` names in `agent-service.conf`), checks it, and copies
 it to the box over ssh as `BOX_SSH_USER`, with the box's `upgrade-box.sh`, `check-box.sh`, the run
 index `runs.sh` and `install-box.sh`, each where it is beside it, and the conf, where the digest is
@@ -1391,6 +1408,9 @@ the proxy alone, and the copy makes a later `sudo bash ~/install-box.sh <version
 asks for one, run that release's script. Then it
 installs on both with neither service touched, waits for the worker to hold no job, restarts the
 worker and straight after it the dispatcher, and runs both check scripts, failing where their versions or the shared secret's fingerprints differ.
+Where they match, it runs the fleet check, read-only, as `agent-service.sh fleet-check` runs it
+([*The fleet check*](#the-fleet-check)), and ends with its exit code: a repository's finding is
+reported and the upgrade is kept. `--no-fleet-check` skips it.
 
 A run asks for the box's ssh password once (not at all with a key) and for its `sudo` password
 once, so run it from a terminal. It opens one ssh connection that every later ssh and scp of the
@@ -1432,9 +1452,9 @@ back to by script: none of these scripts installs a release without its tarball.
 **The upgrade routine** turns "every repository at once" into "every repository checked at once".
 After every upgrade of both:
 
-1. Upgrade: `bash /boot/config/agent-service/agent-service.sh upgrade <version>`, as above.
-2. Run the fleet check: `bash /boot/config/agent-service/agent-service.sh fleet-check`, as root on
-   Unraid. It
+1. Upgrade: `bash /boot/config/agent-service/agent-service.sh upgrade latest` (or `<version>`), as above.
+2. Read the fleet check the upgrade ends with, or, after `--no-fleet-check`, run it:
+   `bash /boot/config/agent-service/agent-service.sh fleet-check`, as root on Unraid. It
    runs `fleet-check` in the dispatcher's container with the settings already set there, so no
    secret is printed, written or put on a command line, and takes no argument
    ([*The fleet check*](#the-fleet-check)). Read each repository's line; a missing label is one

@@ -1,17 +1,28 @@
 #!/usr/bin/env bash
-# upgrade.sh [--now] <version>: move both machines of the Unraid deployment, the
-# dispatcher on Unraid and the worker on the agent box, to <version>, then
-# check both and compare them. Uses no registry and no token: the release's
-# tarball is downloaded once, here, checked against its .sha256 and copied to
-# the box, where it is checked again.
+# upgrade.sh [--now] [--no-fleet-check] latest|<version>: move both machines of
+# the Unraid deployment, the dispatcher on Unraid and the worker on the agent
+# box, to <version>, or to the latest release, then check both, compare them
+# and run the fleet check. Uses no registry and no token: the release's tarball
+# is downloaded once, here, checked against its .sha256 and copied to the box,
+# where it is checked again.
 #
 # The Unraid adapter's upgrade (host/unraid.sh): agent-service.sh upgrade runs
 # it, and so does the compatibility shim at unraid/upgrade.sh. upgrade-unraid.sh,
 # beside it, and box/upgrade-box.sh are its two halves, and each can still be
 # run alone to recover or roll back one machine. This script is the only one
 # that knows about ssh. In order:
-#   1. stage: download and check the tarball, copy it and the box's scripts to
-#      the box. No service is touched; a failure leaves both machines as they were.
+#   0. latest is the version agent-service.sh check-update names. Where the
+#      dispatcher has it installed already, steps 2 to 4 are skipped: the checks
+#      of step 5 say whether both machines run it, and nothing is restarted.
+#   1. stage: download and check the release's deploy bundle,
+#      agent-service-<version>.tgz, against its .sha256. Where its scripts
+#      differ from this tree's, they replace them (lib.sh's update_deploy_tree:
+#      agent-service.conf, known_hosts and the key are kept) and the run starts
+#      again on them, once: the new run is given --reexec, which updates
+#      nothing again. A release from before the bundle (404) keeps these
+#      scripts. Then download and check the tarball, copy it and the box's
+#      scripts to the box. No service is touched; a failure leaves both
+#      machines as they were.
 #   2. install on the box, then on Unraid. Services are still untouched.
 #   3. wait for the worker to hold nothing: no job running, none queued. Its
 #      queue is in memory, so a restart drops what it holds, and a running job
@@ -30,6 +41,8 @@
 #      Where the worker's fails, the dispatcher is left alone. A step that
 #      stops prints the commands that finish the job, or the way back.
 #   5. run both check scripts and compare their versions and fingerprints.
+#   6. where both match, run fleet-check.sh, read-only, and end with its exit
+#      code. --no-fleet-check skips it.
 #
 # The box is reached as BOX_SSH_USER@BOX_IP, with the key the operator has set
 # up for it (BOX_SSH_KEY, or ssh's default). Host keys are kept beside the
@@ -41,6 +54,7 @@
 #
 # Run as root on Unraid:  bash /boot/config/agent-service/agent-service.sh upgrade 0.8.6
 # Or, to restart at once: bash /boot/config/agent-service/agent-service.sh upgrade --now 0.8.6
+# Or, to the latest:      bash /boot/config/agent-service/agent-service.sh upgrade latest
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -76,27 +90,66 @@ refuse() {
   exit 2
 }
 
-now='' version=''
+# --reexec is the run's own: the run a deploy bundle's update starts again on
+# the new scripts is given it, and it updates nothing again, so it cannot loop.
+now='' version='' reexec='' no_fleet_check=''
 usage() {
-  echo "Usage: bash $0 [--now] <version>, for example: bash $0 0.8.6" >&2
+  echo "Usage: bash $0 [--now] [--no-fleet-check] latest|<version>, for example: bash $0 0.8.6" >&2
   exit 2
 }
 for arg in "$@"; do
   case "$arg" in
     --now) now=1 ;;
+    --no-fleet-check) no_fleet_check=1 ;;
+    --reexec) reexec=1 ;;
     -*) usage ;;
     *) if [ -n "$version" ]; then usage; fi; version=$arg ;;
   esac
 done
-if ! is_semver "$version"; then usage; fi
+if [ "$version" != latest ] && ! is_semver "$version"; then usage; fi
 if [ "$(id -u)" -ne 0 ]; then refuse "Run this as root on Unraid."; fi
-for script in "$here/upgrade-unraid.sh" "$here/dispatcher-container.sh" "$here/check-unraid.sh" "$box_dir/upgrade-box.sh" "$box_dir/check-box.sh"; do
+required=("$here/upgrade-unraid.sh" "$here/dispatcher-container.sh" "$here/check-unraid.sh" "$box_dir/upgrade-box.sh" "$box_dir/check-box.sh")
+if [ -z "$no_fleet_check" ]; then required+=("$here/fleet-check.sh"); fi
+for script in "${required[@]}"; do
   if [ ! -f "$script" ]; then refuse "$(basename "$script") is not in $(dirname "$script"): copy the release's deploy tree to $AGENT_SERVICE_DIR first."; fi
 done
 if [ -z "$BOX_SSH_USER" ]; then refuse "Set BOX_SSH_USER in $conf: the box's admin account, which ssh logs in as and which may sudo."; fi
 if [ -z "$BOX_IP" ]; then refuse "Set BOX_IP in $conf: the box's address on agentnet, which ssh reaches it at."; fi
 if [ -n "$BOX_SSH_KEY" ] && [ ! -f "$BOX_SSH_KEY" ]; then refuse "BOX_SSH_KEY names $BOX_SSH_KEY, which is not there."; fi
 if ! [[ $IDLE_WAIT_MINUTES =~ ^[0-9]+$ ]]; then refuse "IDLE_WAIT_MINUTES in $conf is $IDLE_WAIT_MINUTES: set it to a whole number of minutes."; fi
+
+# latest: the version the update check names, asked where the package is (the
+# adapter's check-update). current is set where the dispatcher has it already.
+current=''
+if [ "$version" = latest ]; then
+  echo "Asking agent-service.sh check-update for the latest release ..."
+  if ! report=$(bash "$AGENT_SERVICE_DIR/agent-service.sh" check-update --json); then
+    refuse "Could not tell the latest release: check-update said why, above."
+  fi
+  field() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" <<<"$report" | head -n1; }
+  latest=$(field latestVersion)
+  installed_now=$(field installedVersion)
+  update_status=$(field status)
+  if ! is_semver "$latest" || ! is_semver "$installed_now"; then
+    refuse "check-update's answer names no latest and installed version: $report"
+  fi
+  version=$latest
+  case "$update_status" in
+    up-to-date)
+      if [ "$installed_now" != "$latest" ]; then
+        echo "The dispatcher has $installed_now installed, newer than the latest release, $latest: there is nothing to upgrade to. Nothing was changed on either machine."
+        exit 0
+      fi
+      current=1
+      ;;
+    clean-update) echo "The latest release is $latest; the dispatcher has $installed_now, and no release since asks for an adopter action." ;;
+    action-required)
+      echo "The latest release is $latest; the dispatcher has $installed_now, and a release since asks for an adopter action."
+      echo "Read each with bash $AGENT_SERVICE_DIR/agent-service.sh check-update, and do it where it says."
+      ;;
+    *) refuse "check-update's answer has a status this script does not read, '$update_status': $report" ;;
+  esac
+fi
 
 # The installed package is the one the dispatcher's install prefix depends on,
 # unless PACKAGE_NAME names it.
@@ -162,7 +215,11 @@ way_back() {
   echo "A release published before its tarball was attached to it cannot be rolled back to by script." >&2
 }
 
-echo "Moving both machines to $version, from $url"
+if [ -n "$current" ]; then
+  echo "The dispatcher has $version, the latest release, installed already: checking that both machines run it, restarting neither."
+else
+  echo "Moving both machines to $version, from $url"
+fi
 
 echo
 echo "== Staging: no service is touched"
@@ -179,6 +236,28 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# The release's deploy scripts, before anything else is done with this run's.
+bundle="agent-service-$version.tgz"
+if [ -n "$reexec" ]; then
+  echo "--reexec: these are the scripts this upgrade updated, so they are not updated again."
+else
+  updated=0
+  update_deploy_tree "$stage" "https://github.com/$source/releases/download/v$version/$bundle" "$bundle" || updated=$?
+  case "$updated" in
+    0)
+      # exec runs no EXIT trap, and the new run stages again.
+      cleanup
+      trap - EXIT
+      echo "Starting again on the updated scripts: agent-service.sh upgrade --reexec $*"
+      exec bash "$AGENT_SERVICE_DIR/agent-service.sh" upgrade --reexec "$@"
+      ;;
+    1) ;;
+    *)
+      echo "Stopping: no package was installed and no service was touched on either machine." >&2
+      exit 2
+      ;;
+  esac
+fi
 # OpenSSH refuses a key whose file mode is open to others, which a key on /boot
 # may be: each ssh of this run uses a copy with mode 600 instead.
 if [ -n "$BOX_SSH_KEY" ]; then
@@ -204,15 +283,21 @@ on_box_sudo() {
   fi
   return "$status"
 }
-# https only (lib.sh's download): the .sha256 comes over the same kind of connection.
-if ! download "$stage/$tarball" "$url" || ! download "$stage/$tarball.sha256" "$url.sha256"; then
-  refuse "Could not download $url and its .sha256: is v$version released, with its tarball attached?"
+# https only (lib.sh's download): the .sha256 comes over the same kind of
+# connection. Where both machines may run the version already, nothing is
+# installed, so there is no tarball to fetch.
+to_copy=()
+if [ -z "$current" ]; then
+  if ! download "$stage/$tarball" "$url" || ! download "$stage/$tarball.sha256" "$url.sha256"; then
+    refuse "Could not download $url and its .sha256: is v$version released, with its tarball attached?"
+  fi
+  if ! digest_matches "$stage" "$tarball"; then
+    refuse "The downloaded $tarball does not match its .sha256."
+  fi
+  echo "Downloaded $tarball; it matches its .sha256."
+  to_copy+=("$stage/$tarball" "$stage/$tarball.sha256")
 fi
-if ! digest_matches "$stage" "$tarball"; then
-  refuse "The downloaded $tarball does not match its .sha256."
-fi
-echo "Downloaded $tarball; it matches its .sha256."
-to_copy=("$stage/$tarball" "$stage/$tarball.sha256" "$box_dir/upgrade-box.sh" "$box_dir/check-box.sh")
+to_copy+=("$box_dir/upgrade-box.sh" "$box_dir/check-box.sh")
 # The run index (#604), where it is in box/: copied for a person to
 # run on the box, and not required, so an upgrade from before it still runs.
 if [ -f "$box_dir/runs.sh" ]; then to_copy+=("$box_dir/runs.sh"); fi
@@ -245,6 +330,61 @@ if { exec 3<"$PROMPT_TTY"; } 2>/dev/null; then
 else
   no_terminal=1
 fi
+
+# Runs both check scripts, compares their versions and fingerprints, then runs
+# the fleet check where they match, and ends the run with its exit code.
+check_both() {
+  echo
+  echo "== Checking both"
+  # Each check's output is shown as it runs and kept to be compared.
+  unraid_out="$stage/check-unraid.out"
+  box_out="$stage/check-box.out"
+  bash "$here/check-unraid.sh" | tee "$unraid_out" || status=1
+  on_box_sudo "bash ~/check-box.sh" | tee "$box_out" || status=1
+  info() { sed -n "s/.*INFO  $2: \([^ ]*\).*/\1/p" "$1" | tail -n1; }
+  dispatcher_version=$(info "$unraid_out" "dispatcher version")
+  worker_version=$(info "$box_out" "worker version")
+  unraid_fingerprint=$(info "$unraid_out" "shared secret fingerprint")
+  box_fingerprint=$(info "$box_out" "shared secret fingerprint")
+
+  echo
+  echo "dispatcher version:        ${dispatcher_version:-unknown}"
+  echo "worker version:            ${worker_version:-unknown}"
+  echo "Unraid secret fingerprint: ${unraid_fingerprint:-unknown}"
+  echo "box secret fingerprint:    ${box_fingerprint:-unknown}"
+  problems=()
+  if [ "$dispatcher_version" != "$version" ] || [ "$worker_version" != "$version" ]; then
+    problems+=("the dispatcher runs ${dispatcher_version:-unknown} and the worker ${worker_version:-unknown}, not both $version")
+  fi
+  if [ -z "$unraid_fingerprint" ] || [ "$unraid_fingerprint" != "$box_fingerprint" ]; then
+    problems+=("the shared secret's fingerprints differ (${unraid_fingerprint:-unknown} on Unraid, ${box_fingerprint:-unknown} on the box)")
+  fi
+  if [ "$status" -ne 0 ]; then problems+=("a restart or a check failed: read its output above"); fi
+  if [ ${#problems[@]} -gt 0 ]; then
+    for problem in "${problems[@]}"; do echo "FAILED: $problem." >&2; done
+    if [ -n "$current" ]; then echo "To install $version on both and restart them: bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version" >&2; fi
+    exit 1
+  fi
+  if [ -n "$current" ]; then
+    echo "Both machines already run $version and share the secret: nothing to upgrade, and neither service was restarted."
+  else
+    echo "Both machines run $version and share the secret."
+  fi
+  if [ -n "$no_fleet_check" ]; then
+    echo "--no-fleet-check: not running the fleet check. bash $AGENT_SERVICE_DIR/agent-service.sh fleet-check runs it."
+    exit 0
+  fi
+  echo
+  echo "== The fleet check: every repository the service serves, read-only"
+  local code=0
+  bash "$here/fleet-check.sh" || code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "Both machines run $version, but the fleet check did not pass (it ended with $code): read its output above. The upgrade is kept." >&2
+  fi
+  exit "$code"
+}
+status=0
+if [ -n "$current" ]; then check_both; fi
 
 echo
 echo "== Installing: both machines keep running what they started with"
@@ -378,7 +518,6 @@ if [ -n "$now" ] || [ "$asked" = no-door ]; then
 else
   echo "A job queued on the worker since it held none is dropped by its restart; the dispatcher's scan dispatches it again."
 fi
-status=0
 if ! on_box_sudo "bash ~/upgrade-box.sh --restart $version"; then
   # Restarting the dispatcher now would leave the two on different versions
   # for as long as the worker is not fixed, with every job refused.
@@ -400,34 +539,4 @@ else
   echo "Fix the cause, then finish on Unraid: bash $here/upgrade-unraid.sh --restart $version" >&2
 fi
 
-echo
-echo "== Checking both"
-# Each check's output is shown as it runs and kept to be compared.
-unraid_out="$stage/check-unraid.out"
-box_out="$stage/check-box.out"
-bash "$here/check-unraid.sh" | tee "$unraid_out" || status=1
-on_box_sudo "bash ~/check-box.sh" | tee "$box_out" || status=1
-info() { sed -n "s/.*INFO  $2: \([^ ]*\).*/\1/p" "$1" | tail -n1; }
-dispatcher_version=$(info "$unraid_out" "dispatcher version")
-worker_version=$(info "$box_out" "worker version")
-unraid_fingerprint=$(info "$unraid_out" "shared secret fingerprint")
-box_fingerprint=$(info "$box_out" "shared secret fingerprint")
-
-echo
-echo "dispatcher version:        ${dispatcher_version:-unknown}"
-echo "worker version:            ${worker_version:-unknown}"
-echo "Unraid secret fingerprint: ${unraid_fingerprint:-unknown}"
-echo "box secret fingerprint:    ${box_fingerprint:-unknown}"
-problems=()
-if [ "$dispatcher_version" != "$version" ] || [ "$worker_version" != "$version" ]; then
-  problems+=("the dispatcher runs ${dispatcher_version:-unknown} and the worker ${worker_version:-unknown}, not both $version")
-fi
-if [ -z "$unraid_fingerprint" ] || [ "$unraid_fingerprint" != "$box_fingerprint" ]; then
-  problems+=("the shared secret's fingerprints differ (${unraid_fingerprint:-unknown} on Unraid, ${box_fingerprint:-unknown} on the box)")
-fi
-if [ "$status" -ne 0 ]; then problems+=("a restart or a check failed: read its output above"); fi
-if [ ${#problems[@]} -gt 0 ]; then
-  for problem in "${problems[@]}"; do echo "FAILED: $problem." >&2; done
-  exit 1
-fi
-echo "Both machines run $version and share the secret."
+check_both

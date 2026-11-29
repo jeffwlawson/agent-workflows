@@ -11,8 +11,8 @@
 # never printed, written or put on a command line, and every token it mints
 # reads and nothing else. It changes no file, container or setting.
 #
-# Run it after every upgrade, beside the setup check: see "The upgrade
-# routine" in docs/deploying-the-service.md.
+# An upgrade runs it at its end (unless given --no-fleet-check); run it beside
+# the setup check: see "The upgrade routine" in docs/deploying-the-service.md.
 #
 # Run as root on Unraid:  bash /boot/config/agent-service/agent-service.sh fleet-check
 # It takes no argument. Exits 0 where every repository was read and none has

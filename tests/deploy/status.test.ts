@@ -7,11 +7,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { type DispatcherState, serialiseState } from "../../service/dispatcher-state.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
+import { copyDeployTree } from "./tree.js";
 
 /**
- * `deploy/unraid/status.sh`, what the loop is running now (#778), run with
- * Unraid stubbed. The script is copied into a scratch directory beside an
- * `agent-service.conf` pointing `APPDATA` into it, so no setting of the
+ * `deploy/host/unraid/status.sh`, what the loop is running now (#778), run with
+ * Unraid stubbed, through the compatibility shim at `unraid/status.sh`. The
+ * deploy tree is copied into a scratch directory with an `agent-service.conf`
+ * pointing `APPDATA` into it, so no setting of the
  * checkout's is read. `id` answers root and `docker` answers `inspect` from
  * `FAKE_CONTAINER`; its `exec` runs the script status.sh hands the container
  * with the real `node`, the container's `WORKER_URL` and `WORKER_SECRET` set,
@@ -23,7 +25,6 @@ import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
  * format the script reads is the one the dispatcher writes.
  */
 
-const SCRIPT = path.join(import.meta.dirname, "..", "..", "deploy", "unraid", "status.sh");
 /** The dispatcher container's WORKER_SECRET, which no output or command line may carry. */
 const SECRET = "the-shared-secret-0123456789";
 
@@ -85,9 +86,9 @@ afterEach(() => {
 const setUp = (setup: Setup = {}): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-status-"));
   scratches.push(root);
-  for (const dir of ["unraid", "bin", "calls", "appdata/state"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
-  fs.copyFileSync(SCRIPT, path.join(root, "unraid", "status.sh"));
-  fs.writeFileSync(path.join(root, "unraid", "agent-service.conf"), `APPDATA=${root}/appdata\n`);
+  for (const dir of ["bin", "calls", "appdata/state"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  copyDeployTree(path.join(root, "svc"));
+  fs.writeFileSync(path.join(root, "svc", "agent-service.conf"), `APPDATA=${root}/appdata\n`);
   fs.writeFileSync(path.join(root, "appdata", "service.env"), [...(setup.env ?? ["WORKER_URL=http://box.example:8787/jobs", "STATE_FILE=/state/dispatcher.json"]), ""].join("\n"));
   const state = setup.state === undefined ? serialiseState(STATE) : setup.state;
   if (state !== null) fs.writeFileSync(path.join(root, "appdata", "state", "dispatcher.json"), state);
@@ -102,7 +103,7 @@ const setUp = (setup: Setup = {}): string => {
 };
 
 const status = (root: string, args: readonly string[] = [], env: Record<string, string> = {}) => {
-  const result = spawnSync("bash", [path.join(root, "unraid", "status.sh"), ...args], {
+  const result = spawnSync("bash", [path.join(root, "svc", "unraid", "status.sh"), ...args], {
     encoding: "utf8",
     input: "",
     timeout: SUBPROCESS_TIMEOUT,

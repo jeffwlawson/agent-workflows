@@ -1119,8 +1119,8 @@ describe("every reusable that starts the agent installs one pinned Claude Code",
    */
   it("is the version the service's worker installs by default", () => {
     const pinned = starting.map((file) => CLAUDE_CODE_INSTALL.exec(stepsOf(file).find((s) => (s.run ?? "").includes("@anthropic-ai/claude-code"))?.run?.trim() ?? "")?.[1]);
-    const defaulted = /^CLAUDE_CODE_VERSION=\$\{CLAUDE_CODE_VERSION:-([^}]+)\}$/m.exec(fs.readFileSync("deploy/unraid/install-box.sh", "utf8"))?.[1];
-    const example = /^#CLAUDE_CODE_VERSION=(.+)$/m.exec(fs.readFileSync("deploy/unraid/agent-service.conf.example", "utf8"))?.[1];
+    const defaulted = /^CLAUDE_CODE_VERSION=\$\{CLAUDE_CODE_VERSION:-([^}]+)\}$/m.exec(fs.readFileSync("deploy/box/install-box.sh", "utf8"))?.[1];
+    const example = /^#CLAUDE_CODE_VERSION=(.+)$/m.exec(fs.readFileSync("deploy/agent-service.conf.example", "utf8"))?.[1];
     expect(pinned[0]).toBeDefined();
     expect(defaulted, "install-box.sh's default").toBe(pinned[0]);
     expect(example, "agent-service.conf.example's").toBe(pinned[0]);
@@ -4393,7 +4393,7 @@ describe("the toolchain from mise.toml", () => {
   });
 
   it.each(toolchainJobs)("%s: pins mise to the box's MISE_VERSION", (_name, job) => {
-    const box = /^MISE_VERSION=\$\{MISE_VERSION:-([^}]+)\}$/m.exec(fs.readFileSync("deploy/unraid/install-box.sh", "utf8"))?.[1];
+    const box = /^MISE_VERSION=\$\{MISE_VERSION:-([^}]+)\}$/m.exec(fs.readFileSync("deploy/box/install-box.sh", "utf8"))?.[1];
 
     expect(box, "install-box.sh's default").toMatch(/^\d+\.\d+\.\d+$/);
     expect(String(named(job, INSTALL)?.with?.["version"])).toBe(box);
@@ -8255,6 +8255,69 @@ describe("CI guards both packages", () => {
     expect(run).toContain('bundle=$(node scripts/deploy-bundle.ts "$version" "${RUNNER_TEMP}/service")');
     expect(run).toContain("sha256sum -c");
     expect(steps.findIndex((s) => s === bundle)).toBeGreaterThan(steps.findIndex((s) => s.run === "npm ci"));
+  });
+
+  /**
+   * The shellcheck step (#858), run with a `shellcheck` that records what it
+   * is handed: every shell script of the deploy tree at any depth, the front
+   * door, `lib.sh`, the host adapters and their scripts, the box's scripts and
+   * the compatibility shims, and one with no `.sh` whose first line names
+   * bash, such as the box's root-run control helper; nothing else.
+   */
+  describe("runs shellcheck over every script of the deploy tree", () => {
+    const shellcheck = (cwd: string): string[] => {
+      const step = stepsOf(FILE).find((s) => s.name === "The deploy scripts pass shellcheck");
+      const bin = fs.mkdtempSync(path.join(os.tmpdir(), "ci-shellcheck-"));
+      try {
+        const handed = path.join(bin, "handed");
+        fs.writeFileSync(path.join(bin, "shellcheck"), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >"${handed}"\n`, { mode: 0o755 });
+        execFileSync("bash", ["-c", step?.run ?? "exit 1"], {
+          cwd,
+          stdio: "ignore",
+          timeout: SUBPROCESS_TIMEOUT,
+          env: { PATH: `${bin}:${process.env["PATH"] ?? ""}` },
+        });
+        return fs.readFileSync(handed, "utf8").split("\n").filter(Boolean);
+      } finally {
+        fs.rmSync(bin, { recursive: true, force: true });
+      }
+    };
+
+    it("hands it every .sh file under deploy/, as the tree holds them", () => {
+      const handed = shellcheck(process.cwd());
+      const tree = (fs.readdirSync("deploy", { recursive: true, withFileTypes: true }) as fs.Dirent[])
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".sh"))
+        .map((entry) => path.join(entry.parentPath, entry.name))
+        .sort();
+
+      expect(handed[0]).toBe("-S");
+      expect(handed.slice(2)).toEqual(tree);
+      for (const file of ["deploy/agent-service.sh", "deploy/lib.sh", "deploy/host/unraid.sh", "deploy/host/unraid/upgrade.sh", "deploy/box/install-box.sh", "deploy/unraid/upgrade.sh"]) {
+        expect(handed).toContain(file);
+      }
+    });
+
+    it("hands it a script with no .sh whose first line names bash, and leaves other files out", () => {
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ci-shellcheck-tree-"));
+      try {
+        const files: Record<string, string> = {
+          "deploy/agent-service.sh": "#!/usr/bin/env bash\n",
+          "deploy/box/agent-box-ctl": "#!/usr/bin/env bash\n",
+          "deploy/box/sbin-helper": "#!/bin/bash\n",
+          "deploy/unraid/README.md": "# Deploying\n",
+          "deploy/agent-service.conf.example": "#BOX_IP=\n",
+          "deploy/box/notes": "bash is mentioned here, not on a first line\n",
+        };
+        for (const [file, text] of Object.entries(files)) {
+          fs.mkdirSync(path.dirname(path.join(scratch, file)), { recursive: true });
+          fs.writeFileSync(path.join(scratch, file), text);
+        }
+
+        expect(shellcheck(scratch).slice(2)).toEqual(["deploy/agent-service.sh", "deploy/box/agent-box-ctl", "deploy/box/sbin-helper"]);
+      } finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+      }
+    });
   });
 });
 

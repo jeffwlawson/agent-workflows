@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+# upgrade.sh [--now] <version>: move both machines of the Unraid deployment, the
+# dispatcher on Unraid and the worker on the agent box, to <version>, then
+# check both and compare them. Uses no registry and no token: the release's
+# tarball is downloaded once, here, checked against its .sha256 and copied to
+# the box, where it is checked again.
+#
+# The Unraid adapter's upgrade (host/unraid.sh): agent-service.sh upgrade runs
+# it, and so does the compatibility shim at unraid/upgrade.sh. upgrade-unraid.sh,
+# beside it, and box/upgrade-box.sh are its two halves, and each can still be
+# run alone to recover or roll back one machine. This script is the only one
+# that knows about ssh. In order:
+#   1. stage: download and check the tarball, copy it and the box's scripts to
+#      the box. No service is touched; a failure leaves both machines as they were.
+#   2. install on the box, then on Unraid. Services are still untouched.
+#   3. wait for the worker to hold nothing: no job running, none queued. Its
+#      queue is in memory, so a restart drops what it holds, and a running job
+#      starts again from the beginning. The worker's held door is asked from
+#      inside the dispatcher's container, signed with the shared secret the
+#      dispatcher already has there, so the secret is never printed, written or
+#      put on a command line. While it waits it prints what it waits for. The
+#      wait is bounded by IDLE_WAIT_MINUTES (agent-service.conf): past it, or
+#      where the worker cannot be asked, it stops with both machines installed
+#      and neither restarted. A worker with no held door (a release before it)
+#      cannot tell, so it goes on. --now skips the wait and drops what is held.
+#      One window stays open: a webhook landing between the idle answer and the
+#      restart queues a job the restart drops; the dispatcher's scan dispatches
+#      it again.
+#   4. restart the worker, then straight after it the dispatcher, each waited for.
+#      Where the worker's fails, the dispatcher is left alone. A step that
+#      stops prints the commands that finish the job, or the way back.
+#   5. run both check scripts and compare their versions and fingerprints.
+#
+# The box is reached as BOX_SSH_USER@BOX_IP, with the key the operator has set
+# up for it (BOX_SSH_KEY, or ssh's default). Host keys are kept beside the
+# conf, never under ~/.ssh, which Unraid does not let ssh write. A run opens
+# one ssh connection and every later ssh and scp shares it, so ssh asks for the
+# box's password once (never with a key). The box's sudo password is read once,
+# from the terminal, and handed to each sudo on its stdin: never in an argument,
+# a printed line or a file. Both are the only prompts left.
+#
+# Run as root on Unraid:  bash /boot/config/agent-service/agent-service.sh upgrade 0.8.6
+# Or, to restart at once: bash /boot/config/agent-service/agent-service.sh upgrade --now 0.8.6
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+# Settings that differ from the defaults below go in agent-service.conf, at the
+# top of the deploy tree (agent-service.conf.example lists them), read by
+# lib.sh as shell.
+# shellcheck source=../../lib.sh
+. "$(dirname "$0")/../../lib.sh"
+load_conf
+conf=$AGENT_SERVICE_CONF
+# The box's scripts, copied to it at each upgrade.
+box_dir=$AGENT_SERVICE_DIR/box
+
+APPDATA=${APPDATA:-/mnt/user/appdata/agent-dispatcher}
+STAGE_DIR=${STAGE_DIR:-/root}
+BOX_SSH_USER=${BOX_SSH_USER:-}
+BOX_SSH_KEY=${BOX_SSH_KEY:-}
+BOX_IP=${BOX_IP:-}
+PACKAGE_SOURCE=${PACKAGE_SOURCE:-}
+PACKAGE_NAME=${PACKAGE_NAME:-}
+CONTAINER=${CONTAINER:-agent-dispatcher}
+# The terminal the box's sudo password is read from.
+PROMPT_TTY=${PROMPT_TTY:-/dev/tty}
+IDLE_WAIT_MINUTES=${IDLE_WAIT_MINUTES:-90}
+# How often the worker is asked while it holds a job, and how often a line says
+# the wait goes on where nothing held has changed.
+POLL_SECONDS=30
+HEARTBEAT_SECONDS=300
+
+refuse() {
+  echo "$*" >&2
+  echo "Nothing was changed on either machine." >&2
+  exit 2
+}
+
+now='' version=''
+usage() {
+  echo "Usage: bash $0 [--now] <version>, for example: bash $0 0.8.6" >&2
+  exit 2
+}
+for arg in "$@"; do
+  case "$arg" in
+    --now) now=1 ;;
+    -*) usage ;;
+    *) if [ -n "$version" ]; then usage; fi; version=$arg ;;
+  esac
+done
+if ! is_semver "$version"; then usage; fi
+if [ "$(id -u)" -ne 0 ]; then refuse "Run this as root on Unraid."; fi
+for script in "$here/upgrade-unraid.sh" "$here/dispatcher-container.sh" "$here/check-unraid.sh" "$box_dir/upgrade-box.sh" "$box_dir/check-box.sh"; do
+  if [ ! -f "$script" ]; then refuse "$(basename "$script") is not in $(dirname "$script"): copy the release's deploy tree to $AGENT_SERVICE_DIR first."; fi
+done
+if [ -z "$BOX_SSH_USER" ]; then refuse "Set BOX_SSH_USER in $conf: the box's admin account, which ssh logs in as and which may sudo."; fi
+if [ -z "$BOX_IP" ]; then refuse "Set BOX_IP in $conf: the box's address on agentnet, which ssh reaches it at."; fi
+if [ -n "$BOX_SSH_KEY" ] && [ ! -f "$BOX_SSH_KEY" ]; then refuse "BOX_SSH_KEY names $BOX_SSH_KEY, which is not there."; fi
+if ! [[ $IDLE_WAIT_MINUTES =~ ^[0-9]+$ ]]; then refuse "IDLE_WAIT_MINUTES in $conf is $IDLE_WAIT_MINUTES: set it to a whole number of minutes."; fi
+
+# The installed package is the one the dispatcher's install prefix depends on,
+# unless PACKAGE_NAME names it.
+# Neither file is there before the first install, which is not an error here:
+# the refusals below say what to set instead.
+if [ -z "$PACKAGE_NAME" ] && [ -f "$APPDATA/pkg/package.json" ]; then
+  PACKAGE_NAME=$(tr -d '\n' <"$APPDATA/pkg/package.json" | sed -n 's/.*"dependencies": *{ *"\([^"]*\)".*/\1/p' || true)
+fi
+PKG_JSON=${PKG_JSON:-$APPDATA/pkg/node_modules/$PACKAGE_NAME/package.json}
+
+# Where the release comes from: PACKAGE_SOURCE, or else the installed package's
+# repository field, a string or {"url": ...}, in a github.com form only.
+installed_json='' previous=''
+if [ -f "$PKG_JSON" ]; then
+  installed_json=$(tr -d '\n' <"$PKG_JSON")
+  # What the dispatcher has installed now: the way back, if this stops partway.
+  # Read as the halves read it.
+  previous=$(grep -m1 '"version"' "$PKG_JSON" | sed 's/.*"version": *"\([^"]*\)".*/\1/' || true)
+fi
+source=$PACKAGE_SOURCE
+if [ -z "$source" ]; then
+  repository=$(sed -n 's/.*"repository": *"\([^"]*\)".*/\1/p' <<<"$installed_json")
+  if [ -z "$repository" ]; then
+    repository=$(sed -n 's/.*"repository": *{[^}]*"url": *"\([^"]*\)".*/\1/p' <<<"$installed_json")
+  fi
+  repository=${repository#git+}
+  repository=${repository%.git}
+  case "$repository" in
+    github:*) source=${repository#github:} ;;
+    https://github.com/* | http://github.com/* | git://github.com/* | ssh://git@github.com/*) source=${repository#*github.com/} ;;
+    git@github.com:*) source=${repository#git@github.com:} ;;
+    */*) case "$repository" in *:*) ;; *) source=$repository ;; esac ;;
+  esac
+fi
+if ! [[ $source =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  refuse "Cannot tell which repository the release is downloaded from: set PACKAGE_SOURCE=<owner>/<repo> in $conf (no package is installed at $PKG_JSON, or it names no github.com repository)."
+fi
+name=$PACKAGE_NAME
+if ! [[ $name =~ ^(@[a-z0-9._~-]+/)?[a-z0-9._~-]+$ ]]; then
+  refuse "Cannot tell the package's name: set PACKAGE_NAME in $conf (no package is installed in $APPDATA/pkg to read it from)."
+fi
+# The asset's name: the package name with its @ dropped and / made -.
+tarball=${name#@}
+tarball="${tarball//\//-}-$version.tgz"
+url="https://github.com/$source/releases/download/v$version/$tarball"
+
+box="$BOX_SSH_USER@$BOX_IP"
+# Never under ~/.ssh: host keys go beside the conf, a first connect is
+# recorded and a later change of key is refused.
+ssh_opts=(-o "UserKnownHostsFile=$AGENT_SERVICE_DIR/known_hosts" -o StrictHostKeyChecking=accept-new)
+# The ssh spelt out for an operator to paste when a step stops: it runs after
+# this script has ended, so it shares no connection and keeps its terminal.
+pasted_opts=("${ssh_opts[@]}")
+if [ -n "$BOX_SSH_KEY" ]; then pasted_opts+=(-i "$BOX_SSH_KEY"); fi
+box_ssh=$(printf '%q ' ssh "${pasted_opts[@]}" -t "$box")
+# The way back, should a step stop partway: this script at the version the
+# dispatcher had, which installs it on the box first. It downloads that
+# release's tarball, which a release published before its tarball was attached
+# to it does not carry, and no script here installs a release without one.
+earlier=${previous:-<the version the dispatcher runs>}
+way_back() {
+  echo "To put the box back instead: bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $earlier. That needs v$earlier's Release to carry its tarball and .sha256, which an older release may not." >&2
+  echo "A release published before its tarball was attached to it cannot be rolled back to by script." >&2
+}
+
+echo "Moving both machines to $version, from $url"
+
+echo
+echo "== Staging: no service is touched"
+stage=$(mktemp -d "$STAGE_DIR/agent-workflows-upgrade.XXXXXX")
+# This run's private directory (mode 700), in the system temp directory: never
+# beside the conf, since /boot is FAT and can hold neither a socket nor a key
+# with a private mode. It holds the shared connection's socket and the key's copy.
+private=$(mktemp -d)
+master=
+cleanup() {
+  if [ -n "$master" ]; then ssh "${ssh_opts[@]}" -O exit "$box" >/dev/null 2>&1 || true; fi
+  rm -rf "$stage" "$private"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# OpenSSH refuses a key whose file mode is open to others, which a key on /boot
+# may be: each ssh of this run uses a copy with mode 600 instead.
+if [ -n "$BOX_SSH_KEY" ]; then
+  cp "$BOX_SSH_KEY" "$private/key"
+  chmod 600 "$private/key"
+  ssh_opts+=(-i "$private/key")
+fi
+ssh_opts+=(-o "ControlPath=$private/%C")
+# The command is run by the box's shell, so its home's ~ is left to it.
+on_box() { ssh "${ssh_opts[@]}" "$box" "$1"; }
+# Runs sudo on the box with the password read once below on its stdin. With no
+# terminal to read it from, sudo is given none: a sudo that wants one fails.
+no_terminal=
+on_box_sudo() {
+  local status=0
+  if [ -n "${sudo_password+set}" ]; then
+    { printf '%s\n' "$sudo_password" || true; } | ssh "${ssh_opts[@]}" "$box" "sudo -S -p '' $1" || status=$?
+  else
+    ssh "${ssh_opts[@]}" "$box" "sudo -S -p '' $1" </dev/null || status=$?
+  fi
+  if [ "$status" -ne 0 ] && [ -n "$no_terminal" ]; then
+    echo "There was no terminal to read the box's sudo password from, so sudo on the box was given none: run upgrade.sh from a terminal." >&2
+  fi
+  return "$status"
+}
+# https only (lib.sh's download): the .sha256 comes over the same kind of connection.
+if ! download "$stage/$tarball" "$url" || ! download "$stage/$tarball.sha256" "$url.sha256"; then
+  refuse "Could not download $url and its .sha256: is v$version released, with its tarball attached?"
+fi
+if ! digest_matches "$stage" "$tarball"; then
+  refuse "The downloaded $tarball does not match its .sha256."
+fi
+echo "Downloaded $tarball; it matches its .sha256."
+to_copy=("$stage/$tarball" "$stage/$tarball.sha256" "$box_dir/upgrade-box.sh" "$box_dir/check-box.sh")
+# The run index (#604), where it is in box/: copied for a person to
+# run on the box, and not required, so an upgrade from before it still runs.
+if [ -f "$box_dir/runs.sh" ]; then to_copy+=("$box_dir/runs.sh"); fi
+# The box's install script, where it is in box/: copied and never
+# run, so a later sudo bash ~/install-box.sh <version>, which a release's
+# Adopter-Action may ask for, runs this release's copy rather than a stale one.
+# Not required either, so an older set of scripts on Unraid still upgrades.
+if [ -f "$box_dir/install-box.sh" ]; then to_copy+=("$box_dir/install-box.sh"); fi
+if [ -f "$conf" ]; then to_copy+=("$conf"); fi
+copied=$(for file in "${to_copy[@]}"; do basename "$file"; done | paste -sd ' ')
+# The one connection every later ssh and scp shares. Where it cannot be set up,
+# each goes on with a connection of its own, as before, asking again.
+master=1
+if ! ssh "${ssh_opts[@]}" -M -N -f "$box"; then
+  echo "Could not open one shared connection to $box, so each step connects on its own and ssh may ask again at each." >&2
+fi
+if ! scp "${ssh_opts[@]}" "${to_copy[@]}" "$box:"; then
+  # scp copies one file at a time, so a failure can come after some of them.
+  echo "Could not copy all of $copied to $box's home: read scp's output above." >&2
+  echo "Some may already be there, replacing the copies the box had. Nothing was installed and no service was touched on either machine." >&2
+  exit 2
+fi
+echo "Copied $copied to $box's home."
+# Read once, with no echo, and kept in this shell only.
+if { exec 3<"$PROMPT_TTY"; } 2>/dev/null; then
+  printf "%s's sudo password: " "$box" >&2
+  IFS= read -rs sudo_password <&3 || true
+  exec 3<&-
+  echo >&2
+else
+  no_terminal=1
+fi
+
+echo
+echo "== Installing: both machines keep running what they started with"
+if ! on_box_sudo "bash ~/upgrade-box.sh --install $version ~/$tarball"; then
+  echo "The install on the box stopped: read its output above. Unraid was not changed, and neither service was restarted." >&2
+  echo "The box's install may have stopped partway. Fix the cause and run upgrade.sh $version again." >&2
+  way_back
+  exit 1
+fi
+if ! bash "$here/upgrade-unraid.sh" --install "$version" "$stage/$tarball"; then
+  echo "The install on Unraid stopped: read its output above. Neither service was restarted, so both still run what they ran." >&2
+  echo "The box has $version installed, which its worker would start on its next restart. Fix the cause and run upgrade.sh $version again." >&2
+  way_back
+  exit 1
+fi
+on_box "rm -f ~/$tarball ~/$tarball.sha256" || true
+
+# The worker's answer to which jobs it holds, asked at its held door from
+# inside the dispatcher's container, where WORKER_URL and WORKER_SECRET already
+# are: the secret stays there. The question is a read only: it names no
+# dispatcher instance, so the worker drops nothing for it. It prints one line,
+# "jobs", "no-door" or "failed <reason>", then each held job on a line.
+read -r -d '' ask_script <<'EOF' || true
+import { createHmac } from "node:crypto";
+const out = (...lines) => { process.stdout.write(lines.join("\n") + "\n"); };
+const { WORKER_URL: jobs, WORKER_SECRET: secret } = process.env;
+if (!jobs || !secret) {
+  out("failed the dispatcher's container has no WORKER_URL or no WORKER_SECRET to ask with");
+} else {
+  const url = new URL("held", jobs);
+  const body = JSON.stringify({ asked: new Date().toISOString() });
+  const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+  let reply;
+  try {
+    reply = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-signature-256": signature },
+      body,
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (error) {
+    reply = undefined;
+    out(`failed the worker could not be reached at ${url}: ${error?.cause?.message ?? error?.message ?? error}`);
+  }
+  if (reply !== undefined) {
+    const text = await reply.text().catch(() => "");
+    let said;
+    try { said = JSON.parse(text); } catch { said = undefined; }
+    const refusal = typeof said?.refusal === "string" ? `: ${said.refusal}` : "";
+    const list = said?.jobs;
+    const fine = (job) => typeof job?.workflow === "string" && typeof job?.repo === "string" && Number.isInteger(job?.number);
+    if (reply.status === 404) out("no-door");
+    else if (reply.status === 401) out(`failed the worker refused the question's signature (401${refusal}): the dispatcher's WORKER_SECRET is not the worker's`);
+    else if (reply.status !== 200) out(`failed the worker answered ${reply.status}${refusal}`);
+    else if (!Array.isArray(list) || !list.every(fine)) out("failed the worker's answer is not a list of jobs");
+    else out("jobs", ...list.map((job) => `${job.workflow} on ${job.repo}#${job.number}`));
+  }
+}
+EOF
+# Sets asked to jobs, no-door or failed, and held to the jobs, or the reason.
+ask_worker() {
+  local answer
+  if ! answer=$(docker exec -i "$CONTAINER" node --input-type=module - <<<"$ask_script" 2>&1); then
+    asked=failed held="the dispatcher's container, $CONTAINER, could not be asked to ask it: ${answer:-docker exec failed}"
+    return
+  fi
+  case "$answer" in
+    jobs*) asked=jobs held=$(tail -n +2 <<<"$answer") ;;
+    no-door) asked=no-door held= ;;
+    "failed "*) asked=failed held=${answer#failed } ;;
+    *) asked=failed held="the answer was not one this script reads: $answer" ;;
+  esac
+}
+count() { if [ -z "$1" ]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
+list() { sed 's/^/  /' <<<"$1"; }
+
+echo
+echo "== Waiting for the worker to hold no job"
+asked=
+if [ -n "$now" ]; then
+  echo "--now: not asking the worker, so whatever it holds is dropped by its restart."
+else
+  ask_worker
+  if [ "$asked" = no-door ]; then
+    echo "The worker has no held door (its release is older than the door), so whether it holds a job cannot be told. Going on without waiting."
+  elif [ "$asked" = failed ]; then
+    echo "Could not tell which jobs the worker holds: $held." >&2
+    echo "Both machines have $version installed, and neither service was restarted." >&2
+    echo "Fix the cause and run upgrade.sh $version again, or run upgrade.sh --now $version to restart without asking, dropping any job the worker holds." >&2
+    exit 1
+  elif [ -n "$held" ]; then
+    limit=$((IDLE_WAIT_MINUTES * 60)) waited=0
+    echo "The worker holds $(count "$held") job(s); waiting up to $IDLE_WAIT_MINUTES minutes for it to hold none:"
+    list "$held"
+    while [ -n "$held" ]; do
+      if [ "$waited" -ge "$limit" ]; then
+        echo "The worker still holds $(count "$held") job(s) after $IDLE_WAIT_MINUTES minutes:" >&2
+        list "$held" >&2
+        echo "Both machines have $version installed, and neither service was restarted." >&2
+        echo "Run upgrade.sh $version again later, or run upgrade.sh --now $version to restart now, dropping those jobs." >&2
+        exit 1
+      fi
+      sleep "$POLL_SECONDS"
+      waited=$((waited + POLL_SECONDS))
+      before=$held
+      ask_worker
+      if [ "$asked" != jobs ]; then
+        echo "Could not tell which jobs the worker holds, after waiting $((waited / 60)) minutes: $held." >&2
+        echo "Both machines have $version installed, and neither service was restarted." >&2
+        echo "Fix the cause and run upgrade.sh $version again, or run upgrade.sh --now $version to restart without asking, dropping any job the worker holds." >&2
+        exit 1
+      fi
+      if [ -z "$held" ]; then
+        echo "The worker holds no job now, after about $((waited / 60)) minutes."
+      elif [ "$held" != "$before" ]; then
+        echo "The worker now holds $(count "$held") job(s):"
+        list "$held"
+      elif [ $((waited % HEARTBEAT_SECONDS)) -eq 0 ]; then
+        echo "Still waiting, $((waited / 60)) of $IDLE_WAIT_MINUTES minutes: the worker holds the same $(count "$held") job(s)."
+      fi
+    done
+  else
+    echo "The worker holds no job."
+  fi
+fi
+
+echo
+echo "== Restarting: the worker, then the dispatcher"
+if [ -n "$now" ] || [ "$asked" = no-door ]; then
+  echo "Restarting the worker drops any job queued in it: its queue is in memory."
+else
+  echo "A job queued on the worker since it held none is dropped by its restart; the dispatcher's scan dispatches it again."
+fi
+status=0
+if ! on_box_sudo "bash ~/upgrade-box.sh --restart $version"; then
+  # Restarting the dispatcher now would leave the two on different versions
+  # for as long as the worker is not fixed, with every job refused.
+  echo "The worker's restart did not finish, so the dispatcher was not restarted: read its output above (a mistyped sudo password is enough)." >&2
+  echo "Both machines have $version installed. The dispatcher still runs what it ran; the worker may run either, and if it runs $version it refuses the dispatcher's jobs with 409." >&2
+  echo "Fix the cause, then finish on each side, in this order, both run on Unraid:" >&2
+  echo "  ${box_ssh}'sudo bash ~/upgrade-box.sh --restart $version'" >&2
+  echo "  bash $here/upgrade-unraid.sh --restart $version" >&2
+  echo "Then check both: bash $here/check-unraid.sh, and ${box_ssh}'sudo bash ~/check-box.sh'. Or run upgrade.sh $version again, which does all of it." >&2
+  exit 1
+fi
+worker_up=$SECONDS
+if bash "$here/upgrade-unraid.sh" --restart "$version"; then
+  window=$((SECONDS - worker_up))
+  echo "Between the two restarts the dispatcher got 409 from the worker, for about $window seconds: the two ran different versions."
+else
+  status=1
+  echo "The dispatcher's restart did not finish: read its output above. The worker runs $version, so until the dispatcher does too it refuses the dispatcher's jobs with 409." >&2
+  echo "Fix the cause, then finish on Unraid: bash $here/upgrade-unraid.sh --restart $version" >&2
+fi
+
+echo
+echo "== Checking both"
+# Each check's output is shown as it runs and kept to be compared.
+unraid_out="$stage/check-unraid.out"
+box_out="$stage/check-box.out"
+bash "$here/check-unraid.sh" | tee "$unraid_out" || status=1
+on_box_sudo "bash ~/check-box.sh" | tee "$box_out" || status=1
+info() { sed -n "s/.*INFO  $2: \([^ ]*\).*/\1/p" "$1" | tail -n1; }
+dispatcher_version=$(info "$unraid_out" "dispatcher version")
+worker_version=$(info "$box_out" "worker version")
+unraid_fingerprint=$(info "$unraid_out" "shared secret fingerprint")
+box_fingerprint=$(info "$box_out" "shared secret fingerprint")
+
+echo
+echo "dispatcher version:        ${dispatcher_version:-unknown}"
+echo "worker version:            ${worker_version:-unknown}"
+echo "Unraid secret fingerprint: ${unraid_fingerprint:-unknown}"
+echo "box secret fingerprint:    ${box_fingerprint:-unknown}"
+problems=()
+if [ "$dispatcher_version" != "$version" ] || [ "$worker_version" != "$version" ]; then
+  problems+=("the dispatcher runs ${dispatcher_version:-unknown} and the worker ${worker_version:-unknown}, not both $version")
+fi
+if [ -z "$unraid_fingerprint" ] || [ "$unraid_fingerprint" != "$box_fingerprint" ]; then
+  problems+=("the shared secret's fingerprints differ (${unraid_fingerprint:-unknown} on Unraid, ${box_fingerprint:-unknown} on the box)")
+fi
+if [ "$status" -ne 0 ]; then problems+=("a restart or a check failed: read its output above"); fi
+if [ ${#problems[@]} -gt 0 ]; then
+  for problem in "${problems[@]}"; do echo "FAILED: $problem." >&2; done
+  exit 1
+fi
+echo "Both machines run $version and share the secret."

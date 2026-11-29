@@ -137,8 +137,8 @@ trailers: past ones are not rewritten, and no code checks it.
 
 A trailer can also be per box, for an adopter running the service: v0.9.19's asks for
 `sudo bash ~/install-box.sh <version>` on the agent box after the upgrade. One naming
-`~/install-box.sh` relies on `deploy/unraid/upgrade.sh` having copied the release's
-`install-box.sh` to the box's home beside `upgrade-box.sh` (#839); the upgrade copies it and never
+`~/install-box.sh` relies on the upgrade (`deploy/host/unraid/upgrade.sh`) having copied the
+release's `box/install-box.sh` to the box's home beside `upgrade-box.sh` (#839); the upgrade copies it and never
 runs it, so without that copy the person would run whatever copy the box last had.
 
 The checks that made this a chore rather than a hazard are still the backstop, and are what a

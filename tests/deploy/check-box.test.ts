@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 
 /**
- * `deploy/unraid/check-box.sh` run with the box stubbed. The script is copied
+ * `deploy/box/check-box.sh` run with the box stubbed. The script is copied
  * into a scratch directory beside an `agent-service.conf` pointing its paths
  * into it, and every command that would read the real machine or the network
  * (`id`, `runuser`, `find`, `nft`, `systemctl`, `journalctl`, `curl`) answers
@@ -17,7 +17,7 @@ import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
  * `FAKE_INSTALLED`, for the operator's BOX_EXTRA_PACKAGES (#820).
  */
 
-const DEPLOY = path.join(import.meta.dirname, "..", "..", "deploy", "unraid");
+const DEPLOY = path.join(import.meta.dirname, "..", "..", "deploy", "box");
 
 const STUBS: Record<string, string> = {
   id: `echo 0`,
@@ -46,10 +46,10 @@ afterEach(() => {
 const setUp = (conf: readonly string[] = []): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-check-box-"));
   scratches.push(root);
-  for (const dir of ["unraid", "bin", "work"]) fs.mkdirSync(path.join(root, dir));
-  fs.copyFileSync(path.join(DEPLOY, "check-box.sh"), path.join(root, "unraid", "check-box.sh"));
+  for (const dir of ["box", "bin", "work"]) fs.mkdirSync(path.join(root, dir));
+  fs.copyFileSync(path.join(DEPLOY, "check-box.sh"), path.join(root, "box", "check-box.sh"));
   fs.writeFileSync(
-    path.join(root, "unraid", "agent-service.conf"),
+    path.join(root, "box", "agent-service.conf"),
     [`NODE=${process.execPath}`, `ENV_FILE=${root}/worker.env`, `WORK_DIR=${root}/work`, `PREFIX=${root}/opt`, `TINYPROXY_CONF=${root}/tinyproxy.conf`, ...conf, ""].join("\n"),
   );
   for (const [name, body] of Object.entries(STUBS)) {
@@ -61,7 +61,7 @@ const setUp = (conf: readonly string[] = []): string => {
 };
 
 const checkBox = (root: string, env: Record<string, string> = {}) => {
-  const result = spawnSync("bash", [path.join(root, "unraid", "check-box.sh")], {
+  const result = spawnSync("bash", [path.join(root, "box", "check-box.sh")], {
     encoding: "utf8",
     input: "",
     timeout: SUBPROCESS_TIMEOUT,
@@ -158,7 +158,7 @@ describe("check-box.sh's mise (#822)", () => {
     const mise = path.join(root, "mise");
     fs.writeFileSync(mise, `#!/usr/bin/env bash\necho '${version} linux-x64 (2026-10-23)'\n`);
     fs.chmodSync(mise, 0o755);
-    fs.appendFileSync(path.join(root, "unraid", "agent-service.conf"), `MISE=${mise}\n`);
+    fs.appendFileSync(path.join(root, "box", "agent-service.conf"), `MISE=${mise}\n`);
     return root;
   };
 

@@ -396,7 +396,7 @@ jobs:
       # `mise.toml` or `.mise.toml` at the checkout's root asks for it, and
       # *Setup Node.js* runs only where it did not. A repository without the
       # file runs exactly the steps it ran before. `version:` is the box's
-      # `MISE_VERSION` (`deploy/unraid/install-box.sh`), and
+      # `MISE_VERSION` (`deploy/box/install-box.sh`), and
       # `tests/workflows.test.ts` holds the two equal.
       #
       # The file is the pull request's code, as `setup:` is, so the steps hold

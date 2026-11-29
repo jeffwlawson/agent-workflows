@@ -7,8 +7,8 @@
 # and no log text: setting names, counts, and a fingerprint of the shared
 # secret to compare with check-unraid.sh's.
 #
-# Self-contained on purpose, as check-unraid.sh is: each is copied alone to the
-# machine it checks, so the helpers and shared addresses are repeated in both.
+# Self-contained on purpose: it is copied alone to the box, so its helpers and
+# shared addresses are repeated in the host's check (host/unraid/check-unraid.sh).
 #
 # Run on the box, as root:  sudo bash check-box.sh
 # Exits 1 when any check fails.

@@ -780,7 +780,7 @@ build, and an orchestrator other than Actions sets its environment in its own co
 >   frame, the link on the issue and the failure comment give where Actions links its workflow run.
 >   GitHub ignores the fragment, so the link opens the App's page; the id is the one the run's
 >   directory under `WORK_DIR/runs` is named for and its `summary.json` holds, and
->   `deploy/unraid/runs.sh <id>`, the run index, prints that run. The id is no credential. No
+>   `deploy/box/runs.sh <id>`, the run index, prints that run. The id is no credential. No
 >   command parses the link: it stays a required, free-form `RUN_URL`.
 > - **The time limits are the jobs'.** `implement:gate` gets the gate job's 10 minutes. The agent's
 >   job's steps share `AGENT_TIMEOUT_MINUTES` (30 where unset or not a positive integer), and one

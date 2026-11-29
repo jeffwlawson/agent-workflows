@@ -13,7 +13,7 @@ Then run the steps as separate commands, one per call, and read each result befo
 
 ## Checkpoint 4: restart the service
 
-Only where the repo runs on the self-hosted service, and only through the deployment's own upgrade script (the loop's Unraid deployment: `deploy/unraid/upgrade.sh <version>`, on the Unraid host). The maintainer runs it unless they hand you a way to: it runs on their machines, as root.
+Only where the repo runs on the self-hosted service, and only through the deployment's own upgrade script (the loop's Unraid deployment: `deploy/agent-service.sh upgrade <version>`, or its compatibility shim `deploy/unraid/upgrade.sh <version>`, on the Unraid host). The maintainer runs it unless they hand you a way to: it runs on their machines, as root.
 
 The script waits for the worker to hold no job before restarting it, and takes `--now` to skip that. Prepare, then ask once:
 

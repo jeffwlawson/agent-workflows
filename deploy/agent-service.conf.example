@@ -1,11 +1,19 @@
 # agent-service.conf: the settings of one deployment of the service on Unraid.
 #
-# Copy this file to agent-service.conf beside the scripts, on each machine they
-# run on (Unraid's /boot/config/agent-service/, and beside the box's copies),
-# and change what differs from the defaults. Every script reads it as shell
-# before its own defaults, so anything left out here keeps the default the
-# script names. agent-service.conf is git-ignored: it holds your network's
-# layout, not secrets. Secrets are typed at prompts or generated, never set here.
+# Copy this file to agent-service.conf beside agent-service.sh, at the top of
+# the deploy tree (Unraid's /boot/config/agent-service/), and beside the box's
+# copies of box/'s scripts, and change what differs from the defaults. Every
+# script reads it as shell before its own defaults, so anything left out here
+# keeps the default the script names. agent-service.conf is git-ignored: it
+# holds your network's layout, not secrets. Secrets are typed at prompts or
+# generated, never set here.
+
+# --- The host -----------------------------------------------------------------
+
+# The host adapter agent-service.sh hands its subcommands to: host/<name>.sh.
+# Unset, it is unraid on an Unraid server (one with /etc/unraid-version), and
+# refused on any other host.
+#HOST_ADAPTER=unraid
 
 # --- Unraid -------------------------------------------------------------------
 

@@ -3,9 +3,10 @@
 # upgrade-unraid.sh both build it (#691). Not run on its own: each of them reads
 # it with `.`, after agent-service.conf, so one drift check and one create step
 # serve both, and an upgrade recreates a container that has drifted from what
-# an install would make rather than restarting it as it is.
+# an install would make rather than restarting it as it is. The adapter
+# (host/unraid.sh) reads it too, for the container check-update runs in.
 #
-# Copy it beside them, to /boot/config/agent-service/, with the other *.sh files.
+# It stays beside them, in host/unraid/ of the deploy tree.
 
 APPDATA=${APPDATA:-/mnt/user/appdata/agent-dispatcher}
 ENV_FILE=${ENV_FILE:-$APPDATA/service.env}

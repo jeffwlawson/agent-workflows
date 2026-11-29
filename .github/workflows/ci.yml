@@ -94,8 +94,21 @@ jobs:
       # The scripts in deploy/ are run as root on someone's server, and most have
       # no tests of their own (tests/deploy/ covers the upgrade scripts):
       # shellcheck is the least they all get. The runner image carries it.
+      # Every one at any depth of the tree (#858): the front door and lib.sh at
+      # its top, the host adapters and their scripts, the box's scripts and the
+      # compatibility shims, and a script with no .sh whose first line names
+      # bash, so a root-run helper without the suffix is checked too.
       - name: The deploy scripts pass shellcheck
-        run: shellcheck -S warning deploy/*/*.sh
+        run: |
+          set -euo pipefail
+          mapfile -t scripts < <(find deploy -type f | sort | while IFS= read -r file; do
+            case "$file" in
+              *.sh) echo "$file" ;;
+              *) first=$(head -n1 "$file"); if [[ $first == '#!'*bash* ]]; then echo "$file"; fi ;;
+            esac
+          done)
+          printf '%s\n' "${scripts[@]}"
+          shellcheck -S warning "${scripts[@]}"
 
       # The regression guard for the 0.1.0 defect.
       #

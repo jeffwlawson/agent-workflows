@@ -8,7 +8,7 @@ import { REDACTED, serviceRunUrl, SUMMARY_FILE } from "../../service/worker.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 
 /**
- * `deploy/unraid/runs.sh`, the run index (#604), run against a `WORK_DIR` of
+ * `deploy/box/runs.sh`, the run index (#604), run against a `WORK_DIR` of
  * fixture runs. The script is copied alone into a scratch directory, as it
  * sits on the box, so no `agent-service.conf` of the checkout's is read, and
  * handed this test's `node` as `NODE`.
@@ -19,7 +19,7 @@ import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
  * is set, since that is when the run ended.
  */
 
-const SCRIPT = path.join(import.meta.dirname, "..", "..", "deploy", "unraid", "runs.sh");
+const SCRIPT = path.join(import.meta.dirname, "..", "..", "deploy", "box", "runs.sh");
 /** A token as a log would carry it, which the index must never print. */
 const TOKEN = "ghs_live0123456789abcdefghijklmnop";
 /** Text from a log, which the index must never print. */

@@ -5,20 +5,38 @@ The scripts behind the worked example in
 the dispatcher in a container on Unraid, the worker in a VM on it. They support that one setup, an
 Unraid host plus a VM, and no other.
 
-| Script | Runs on | Does |
-|---|---|---|
-| `install-unraid.sh <version>` | Unraid, as root | agentnet and its reservation, the firewall User Script, the dispatcher's settings, package, writable `state/` folder (its `STATE_FILE`) and container, the Funnel |
-| `install-box.sh <version>` | the box, as root | bubblewrap and its AppArmor profile, Node, tinyproxy, the egress rule, the `worker` user, the package and the worker's unit |
-| `upgrade.sh [--now] <version>` | Unraid, as root | both machines at another version: downloads the release's tarball, copies it to the box, installs on both, waits up to `IDLE_WAIT_MINUTES` (90) for the worker to hold no job, restarts the worker then the dispatcher, runs both checks and compares them. `--now` restarts without waiting, dropping what the worker holds |
-| `upgrade-unraid.sh [--install \| --restart] <version> [<tarball>]` / `upgrade-box.sh …` | each machine | the halves of `upgrade.sh`: install a tarball they are handed, restart (on Unraid, recreating a dispatcher container that has drifted), then the check. Run alone, to recover or roll back one machine, they do all three; `--install` and `--restart` do one phase each, as `upgrade.sh` calls them |
-| `dispatcher-container.sh` | read by `install-unraid.sh` and `upgrade-unraid.sh` | not run on its own: the dispatcher's container as the install makes it, its drift check and its create step, shared so an upgrade recreates a container that differs (one made before the state file, with no `/state` mount, among them) rather than restarting it. Where `service.env` has no `STATE_FILE`, the upgrade adds the install's line and makes `state/`; it asks for nothing |
-| `check-unraid.sh` / `check-box.sh` | each machine | read-only checks; each prints a fingerprint of the shared secret, which must match the other's |
-| `runs.sh [<count>] [<job-id>]` | the box, as root | the run index, read-only: the most recent runs under `WORK_DIR/runs` (20 by default), newest first, each with its start, job id, workflow, repository and number, how each phase ended, and duration; given a job id, that run's directory and phases in full. The id is the one the service's "Workflow run" link ends with, `https://github.com/apps/<slug>#job-<id>`. It reads only each run's `summary.json`, so it prints no log text and no token. `upgrade.sh` copies it to the box where it is beside it |
-| `status.sh [<count>]` | Unraid, as root | what the loop is running now, read-only: the dispatcher container's state, whether the worker answers and the jobs it holds in the order they arrived (asked at its held door from inside the container, naming no instance, so it drops nothing), and the jobs and the items at `SCAN_DISPATCH_LIMIT` that the dispatcher's state file records (20 of each by default). It prints a line for each part it cannot reach, so it still answers with the dispatcher stopped. It changes nothing and prints no secret |
-| `fleet-check.sh` | Unraid, as root | `doctor` for every repository the service serves, read-only (#825): runs the package's `fleet-check` in the dispatcher's container, with the settings already set there, so no secret is printed or put on a command line, and prints a line per repository, `ok` or its counts of errors and warnings with the findings below, "not on the service", or why it could not be read. Takes no argument. Exits 0 where every repository was read and none has an error, 1 otherwise. Run it after every upgrade, as the guide's *upgrade routine* says |
+They are laid out as ADR 0011's host-adapter seam (ADR 0013), and kept on Unraid as this tree is,
+in `/boot/config/agent-service/`:
+
+| Path | Is |
+|---|---|
+| `agent-service.sh` | the front door: `agent-service.sh <subcommand>`, below. It reads `agent-service.conf` beside it, picks the host adapter `HOST_ADAPTER` names (unraid on an Unraid server, where it is unset) and hands it the subcommand. An unknown subcommand, or none, prints the usage and exits 2 |
+| `lib.sh` | the helpers the host's scripts share: the conf, a semver check, the https download and the `.sha256` check. Read with `.`, never run |
+| `host/unraid.sh`, `host/unraid/` | the Unraid adapter and its scripts: the dispatcher's container, agentnet and its firewall, the VM, the Funnel, and `/boot`'s key copy and `known_hosts` |
+| `box/` | the box's scripts, portable: copied to the box's home by an upgrade, each run there alone with the conf beside it |
+| `unraid/` | compatibility shims at the old script names, each forwarding its arguments to the new layout, so a command or User Script that names one keeps working. Each finds the tree's top beside it or above it, so they work copied up beside `agent-service.sh` too. Retired once Unraid deployments are on `agent-service.sh` |
+
+To move a deployment kept the old way, every script flat in `/boot/config/agent-service/`, onto
+this layout: copy the release's `deploy/` tree (its deploy bundle, `agent-service-<version>.tgz`,
+holds it) into `/boot/config/agent-service/`, leaving `agent-service.conf` and `known_hosts` where
+they are, and copy `unraid/*.sh` up beside `agent-service.sh`, over the old scripts of the same
+names, so a command or User Script that names one keeps working.
+
+| Command | Old name (a shim) | Runs on | Does |
+|---|---|---|---|
+| `agent-service.sh install <version>` | `install-unraid.sh <version>` | Unraid, as root | agentnet and its reservation, the firewall User Script, the dispatcher's settings, package, writable `state/` folder (its `STATE_FILE`) and container, the Funnel |
+| `box/install-box.sh <version>` | | the box, as root | bubblewrap and its AppArmor profile, Node, tinyproxy, the egress rule, the `worker` user, the package and the worker's unit |
+| `agent-service.sh upgrade [--now] <version>` | `upgrade.sh [--now] <version>` | Unraid, as root | both machines at another version: downloads the release's tarball, copies it to the box, installs on both, waits up to `IDLE_WAIT_MINUTES` (90) for the worker to hold no job, restarts the worker then the dispatcher, runs both checks and compares them. `--now` restarts without waiting, dropping what the worker holds |
+| `host/unraid/upgrade-unraid.sh [--install \| --restart] <version> [<tarball>]` / `box/upgrade-box.sh …` | `upgrade-unraid.sh …` | each machine | the halves of the upgrade: install a tarball they are handed, restart (on Unraid, recreating a dispatcher container that has drifted), then the check. Run alone, to recover or roll back one machine, they do all three; `--install` and `--restart` do one phase each, as the upgrade calls them |
+| `host/unraid/dispatcher-container.sh` | | read by the install, `upgrade-unraid.sh` and the adapter | not run on its own: the dispatcher's container as the install makes it, its drift check and its create step, shared so an upgrade recreates a container that differs (one made before the state file, with no `/state` mount, among them) rather than restarting it. Where `service.env` has no `STATE_FILE`, the upgrade adds the install's line and makes `state/`; it asks for nothing |
+| `agent-service.sh check` / `box/check-box.sh` | `check-unraid.sh` | each machine | read-only checks; each prints a fingerprint of the shared secret, which must match the other's |
+| `agent-service.sh check-update [--json]` | | Unraid, as root | the installed version against the latest GitHub Release, with every `Adopter-Action` since, read-only and tokenless: the package's `check-update` (#857), run in the dispatcher's container while it runs, or else in a throwaway container of its image with the installed package mounted read-only and no settings in it. No secret is printed or put on a command line; its output and exit code are the subcommand's |
+| `box/runs.sh [<count>] [<job-id>]` | | the box, as root | the run index, read-only: the most recent runs under `WORK_DIR/runs` (20 by default), newest first, each with its start, job id, workflow, repository and number, how each phase ended, and duration; given a job id, that run's directory and phases in full. The id is the one the service's "Workflow run" link ends with, `https://github.com/apps/<slug>#job-<id>`. It reads only each run's `summary.json`, so it prints no log text and no token. The upgrade copies it to the box where it is in `box/` |
+| `agent-service.sh status [<count>]` | `status.sh [<count>]` | Unraid, as root | what the loop is running now, read-only: the dispatcher container's state, whether the worker answers and the jobs it holds in the order they arrived (asked at its held door from inside the container, naming no instance, so it drops nothing), and the jobs and the items at `SCAN_DISPATCH_LIMIT` that the dispatcher's state file records (20 of each by default). It prints a line for each part it cannot reach, so it still answers with the dispatcher stopped. It changes nothing and prints no secret |
+| `agent-service.sh fleet-check` | `fleet-check.sh` | Unraid, as root | `doctor` for every repository the service serves, read-only (#825): runs the package's `fleet-check` in the dispatcher's container, with the settings already set there, so no secret is printed or put on a command line, and prints a line per repository, `ok` or its counts of errors and warnings with the findings below, "not on the service", or why it could not be read. Takes no argument. Exits 0 where every repository was read and none has an error, 1 otherwise. Run it after every upgrade, as the guide's *upgrade routine* says |
 
 Each is safe to run again. Settings that differ from the scripts' defaults go in
-`agent-service.conf` beside them: copy [`agent-service.conf.example`](./agent-service.conf.example).
+`agent-service.conf` beside `agent-service.sh`: copy [`agent-service.conf.example`](../agent-service.conf.example).
 
 No script asks for a token to install the package. An install at a version that is not installed
 downloads that release's tarball and its `.sha256` from the repository `PACKAGE_SOURCE` names,
@@ -27,8 +45,11 @@ match, stops it with the URL named and the installed package as it was. An upgra
 on Unraid:
 
 ```bash
-bash /boot/config/agent-service/upgrade.sh <version>
+bash /boot/config/agent-service/agent-service.sh upgrade <version>
 ```
+
+The shim, `bash /boot/config/agent-service/upgrade.sh <version>`, still runs it, where the shims
+are copied up beside `agent-service.sh`.
 
 It needs, in `agent-service.conf`:
 
@@ -40,7 +61,7 @@ It needs, in `agent-service.conf`:
 - **`BOX_SSH_USER`**, the box's admin account, which may `sudo`, and **`BOX_IP`**, set even where
   it is the default. `BOX_SSH_KEY` names the key where ssh's default is not it.
 
-On ssh: Unraid's root `~/.ssh` cannot be written, so `upgrade.sh` keeps the box's host key in
+On ssh: Unraid's root `~/.ssh` cannot be written, so the upgrade keeps the box's host key in
 `known_hosts` beside the conf, recording it at the first connect and refusing a changed one after
 (`StrictHostKeyChecking=accept-new`). A run asks for the box's ssh password once (not at all with
 a key) and for its `sudo` password once: it opens one ssh connection, in a private directory under

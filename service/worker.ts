@@ -277,7 +277,7 @@ export const IMPLEMENT_PRD_POSTING_MINUTES = 15;
  * names the App that ran it, with a fragment naming the job, `#job-<id>`
  * (#604). GitHub ignores the fragment, so the link still opens; the id in it
  * is the one the run's directory under `WORK_DIR/runs` is named for and its
- * `SUMMARY_FILE` holds, which `deploy/unraid/runs.sh` finds the run by. The id
+ * `SUMMARY_FILE` holds, which `deploy/box/runs.sh` finds the run by. The id
  * is no credential: a token is minted only for a request signed with the
  * shared secret. The implement, implement-prd and follow-ups commands require
  * it, and link it from the start comment, the pull request's frame, the link

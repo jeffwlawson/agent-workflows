@@ -5,20 +5,23 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
+import { copyDeployTree, deployFile } from "./tree.js";
 
 /**
- * `deploy/unraid/fleet-check.sh`, doctor for every repository the service
+ * `deploy/host/unraid/fleet-check.sh`, doctor for every repository the service
  * serves (#825), run with Unraid stubbed, as `tests/deploy/status.test.ts`
- * runs `status.sh`. The script is copied into a scratch directory beside an
- * `agent-service.conf` naming the container. `id` answers root, and `docker`
+ * runs `status.sh`. The deploy tree is copied into a scratch directory with an
+ * `agent-service.conf` naming the container, and the check is run through the
+ * compatibility shim at `unraid/fleet-check.sh`, which forwards to
+ * `agent-service.sh fleet-check`. `id` answers root, and `docker`
  * answers `inspect` from `FAKE_CONTAINER` and `exec` with the check's lines
  * and `FAKE_CODE`, as the subcommand in the container would. Every stub call
  * is logged to `calls`. The container's environment holds the App's key and
  * the shared secret, and nothing the script prints or runs may carry them.
  */
 
-const SCRIPT = path.join(import.meta.dirname, "..", "..", "deploy", "unraid", "fleet-check.sh");
-const CONTAINER_SCRIPT = path.join(import.meta.dirname, "..", "..", "deploy", "unraid", "dispatcher-container.sh");
+const SCRIPT = deployFile("host/unraid/fleet-check.sh");
+const CONTAINER_SCRIPT = deployFile("host/unraid/dispatcher-container.sh");
 const SECRET = "the-shared-secret-0123456789";
 
 const STUBS: Record<string, string> = {
@@ -47,9 +50,9 @@ afterEach(() => {
 const setUp = (): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-fleet-check-"));
   scratches.push(root);
-  for (const dir of ["unraid", "bin", "appdata"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
-  fs.copyFileSync(SCRIPT, path.join(root, "unraid", "fleet-check.sh"));
-  fs.writeFileSync(path.join(root, "unraid", "agent-service.conf"), `APPDATA=${root}/appdata\nCONTAINER=the-dispatcher\n`);
+  for (const dir of ["bin", "appdata"]) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  copyDeployTree(path.join(root, "svc"));
+  fs.writeFileSync(path.join(root, "svc", "agent-service.conf"), `APPDATA=${root}/appdata\nCONTAINER=the-dispatcher\n`);
   fs.writeFileSync(path.join(root, "appdata", "service.env"), `GITHUB_APP_PRIVATE_KEY_FILE=/app/app.pem\nWORKER_SECRET=${SECRET}\n`);
   for (const [name, body] of Object.entries(STUBS)) {
     const stub = path.join(root, "bin", name);
@@ -60,7 +63,7 @@ const setUp = (): string => {
 };
 
 const check = (root: string, args: readonly string[] = [], env: Record<string, string> = {}) => {
-  const result = spawnSync("bash", [path.join(root, "unraid", "fleet-check.sh"), ...args], {
+  const result = spawnSync("bash", [path.join(root, "svc", "unraid", "fleet-check.sh"), ...args], {
     encoding: "utf8",
     input: "",
     timeout: SUBPROCESS_TIMEOUT,

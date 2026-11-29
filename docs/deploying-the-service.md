@@ -56,7 +56,7 @@ Whatever the machine, the service needs:
 
 **The box's packages serve every repository on it.** One box runs every repository's setup and
 agent, so what is installed on it is one set, installed once, not one per repository. The base
-`deploy/unraid/install-box.sh` installs includes `python3-venv`, so a Python repository's setup can
+`deploy/box/install-box.sh` installs includes `python3-venv`, so a Python repository's setup can
 build a virtualenv in the checkout (`python3 -m venv .venv`; the system Python refuses installs, and
 has no `pip`); `check-box.sh` fails on a box without it. The base includes **mise** too, at
 `/usr/local/bin/mise`, pinned by `MISE_VERSION` in `agent-service.conf` (default in
@@ -880,7 +880,7 @@ App's page; the id is the one the run's directory is named for and its `summary.
 Review, fix and update-branch post no run link on the service. The id is no credential: a token is
 minted only for a request signed with the shared secret.
 
-The run index, `deploy/unraid/runs.sh`, lists the runs on the worker's machine from their
+The run index, `deploy/box/runs.sh`, lists the runs on the worker's machine from their
 summaries. Run it there as root, as `check-box.sh` is, since `WORK_DIR` is the worker user's alone:
 `sudo bash runs.sh` prints the 20 most recent runs, newest first, one line each: when it started,
 its job id, its workflow, the repository and number, `ok` or `FAILED` and how each phase ended,
@@ -890,10 +890,10 @@ the id. A run with no `summary.json`, or one that does not parse, is listed as s
 died before it wrote its summary is the one you are most likely looking for. It reads only the
 summaries, so it prints no log text and no token, and nothing outside `WORK_DIR/runs`.
 
-What the loop is running now is `deploy/unraid/status.sh`, run on Unraid as root, beside
-`check-unraid.sh`: `bash /boot/config/agent-service/status.sh` prints the dispatcher container's
+What the loop is running now is `agent-service.sh status` (`deploy/host/unraid/status.sh`), run on
+Unraid as root, beside the check: `bash /boot/config/agent-service/agent-service.sh status` prints the dispatcher container's
 state, whether the worker answers and the jobs it holds in the order they arrived, and the jobs and
-the items at `SCAN_DISPATCH_LIMIT` that the dispatcher's state file records. `status.sh 50` lists
+the items at `SCAN_DISPATCH_LIMIT` that the dispatcher's state file records. `agent-service.sh status 50` lists
 50 of each rather than 20. The worker is asked at its held door from inside the dispatcher's
 container, as `upgrade.sh` asks it: the question names no dispatcher instance, so the worker drops
 nothing for it, and the shared secret stays in the container. Each part it cannot reach (the
@@ -1093,8 +1093,8 @@ argument:
 agent-workflows fleet-check
 ```
 
-On the worked example's Unraid server that is `deploy/unraid/fleet-check.sh`, which runs it in the
-dispatcher's container (*A worked example*, below).
+On the worked example's Unraid server that is `agent-service.sh fleet-check`
+(`deploy/host/unraid/fleet-check.sh`), which runs it in the dispatcher's container (*A worked example*, below).
 
 **What it checks:** every repository of every installation the dispatcher serves, the App owner's
 and the ones `EXTRA_OWNERS` lists. One whose `AGENT_ORCHESTRATOR` is `service` gets `doctor`'s own
@@ -1146,6 +1146,11 @@ a host with no Node of its own, in the dispatcher's container), with no token:
 agent-workflows check-update          # for a person
 agent-workflows check-update --json   # for a script
 ```
+
+On the worked example's Unraid server that is `agent-service.sh check-update [--json]`, which runs
+it in the dispatcher's container while it runs, and otherwise in a throwaway container of the
+dispatcher's image with the installed package mounted read-only and no settings in it; either way
+no secret is printed or put on a command line, and its output and exit code are the subcommand's.
 
 **How it asks.** Two tokenless HTTPS requests, neither to the REST API, whose unauthenticated limit
 is 60 requests an hour per address: a `HEAD` of `https://github.com/<owner>/<repo>/releases/latest`,
@@ -1229,9 +1234,11 @@ Read from the environment. `tests/service/settings.test.ts` holds this table equ
 One deployment, recorded so it can be rebuilt; nothing in it is in the package's code. The
 dispatcher runs on an Unraid server; the worker runs in a VM on it, the *agent box*, which is the
 wall between the agents and the NAS (#364). GitHub reaches the dispatcher through Tailscale Funnel.
-The scripts that build, upgrade and check it are in [`deploy/unraid/`](../deploy/unraid/README.md),
-with this deployment's own values in an `agent-service.conf` beside them; they are not part of the
-package.
+The scripts that build, upgrade and check it are the deploy tree, [`deploy/`](../deploy/unraid/README.md)
+(ADR 0011, ADR 0013): the front door `agent-service.sh`, run as `agent-service.sh <subcommand>`, with
+`lib.sh` beside it, the Unraid adapter in `host/`, the box's scripts in `box/`, and, in `unraid/`,
+compatibility shims at the old script names that forward to it. This deployment's own values are in
+an `agent-service.conf` beside `agent-service.sh`; none of it is part of the package.
 
 ```text
 GitHub ─► Funnel :10000 ─► Unraid 127.0.0.1:8790/github   dispatcher (container, host network)
@@ -1370,8 +1377,10 @@ the Funnel.
 **Upgrading both** is one command, run as root on Unraid, and needs no token:
 
 ```bash
-bash /boot/config/agent-service/upgrade.sh [--now] <version>
+bash /boot/config/agent-service/agent-service.sh upgrade [--now] <version>
 ```
+
+(`upgrade.sh [--now] <version>`, the compatibility shim, runs the same.)
 
 It downloads the release's tarball and its `.sha256` once, on Unraid (the tokenless install,
 above, from the repository `PACKAGE_SOURCE` names in `agent-service.conf`), checks it, and copies
@@ -1414,8 +1423,8 @@ Between the two restarts the dispatcher gets 409 from the worker, its scan's dis
 the script says for how many seconds. The
 restarted dispatcher's own scan dispatches the dropped jobs again. Where the worker's restart fails, it
 stops before restarting the dispatcher, and where any step stops it prints the commands that
-finish the job, or the way back: `upgrade.sh` at the earlier version, which installs it on the box
-first. Its halves, `upgrade-unraid.sh` and
+finish the job, or the way back: `agent-service.sh upgrade` at the earlier version, which installs
+it on the box first. Its halves, `upgrade-unraid.sh` and
 `upgrade-box.sh`, each install a tarball they are handed and can still be run alone, to recover or
 roll back one machine. A release published before its tarball was attached to it cannot be rolled
 back to by script: none of these scripts installs a release without its tarball.
@@ -1423,8 +1432,9 @@ back to by script: none of these scripts installs a release without its tarball.
 **The upgrade routine** turns "every repository at once" into "every repository checked at once".
 After every upgrade of both:
 
-1. Upgrade: `bash /boot/config/agent-service/upgrade.sh <version>`, as above.
-2. Run the fleet check: `bash /boot/config/agent-service/fleet-check.sh`, as root on Unraid. It
+1. Upgrade: `bash /boot/config/agent-service/agent-service.sh upgrade <version>`, as above.
+2. Run the fleet check: `bash /boot/config/agent-service/agent-service.sh fleet-check`, as root on
+   Unraid. It
    runs `fleet-check` in the dispatcher's container with the settings already set there, so no
    secret is printed, written or put on a command line, and takes no argument
    ([*The fleet check*](#the-fleet-check)). Read each repository's line; a missing label is one
@@ -1433,7 +1443,7 @@ After every upgrade of both:
 3. Add `agent:setup-check` to an open issue in each repository on the service, and read each
    report ([*The setup check*](#the-setup-check)): it runs the repository's setup and its verify
    command on the box, as a real job would.
-4. On a failure, roll back, `bash /boot/config/agent-service/upgrade.sh <earlier version>`, and
+4. On a failure, roll back, `bash /boot/config/agent-service/agent-service.sh upgrade <earlier version>`, and
    file an issue naming the release, the repository and what broke.
 
 The routine starts no setup check by itself; each is a label a person adds.

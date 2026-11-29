@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 
 /**
- * `deploy/unraid/install-box.sh` and the operator's settings for every
+ * `deploy/box/install-box.sh` and the operator's settings for every
  * repository on the box (#820): BOX_EXTRA_PACKAGES, EGRESS_PRESETS and
  * EGRESS_EXTRA_HOSTS.
  *
@@ -21,7 +21,7 @@ import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
  * `systemctl` are stubs that log their argv to one calls file.
  */
 
-const DEPLOY = path.join(import.meta.dirname, "..", "..", "deploy", "unraid");
+const DEPLOY = path.join(import.meta.dirname, "..", "..", "deploy", "box");
 const SCRIPT = fs.readFileSync(path.join(DEPLOY, "install-box.sh"), "utf8");
 
 const STUBS: Record<string, string> = { id: "echo 0", "apt-get": "", chown: "", systemctl: "" };
@@ -57,9 +57,9 @@ afterEach(() => {
 const setUp = (conf: readonly string[]): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-install-box-"));
   scratches.push(root);
-  for (const dir of ["unraid", "bin", "state"]) fs.mkdirSync(path.join(root, dir));
-  fs.writeFileSync(path.join(root, "unraid", "check-box.sh"), "exit 0\n");
-  fs.writeFileSync(path.join(root, "unraid", "agent-service.conf"), ["PACKAGE_SOURCE=owner/repo", ...conf, ""].join("\n"));
+  for (const dir of ["box", "bin", "state"]) fs.mkdirSync(path.join(root, dir));
+  fs.writeFileSync(path.join(root, "box", "check-box.sh"), "exit 0\n");
+  fs.writeFileSync(path.join(root, "box", "agent-service.conf"), ["PACKAGE_SOURCE=owner/repo", ...conf, ""].join("\n"));
   for (const [name, body] of Object.entries(STUBS)) {
     const stub = path.join(root, "bin", name);
     fs.writeFileSync(stub, `#!/usr/bin/env bash\necho "${name} $*" >>"$FAKE/state/calls"\n${body}\n`);
@@ -69,7 +69,7 @@ const setUp = (conf: readonly string[]): string => {
 };
 
 const run = (root: string, script: string) => {
-  const file = path.join(root, "unraid", "install-box.sh");
+  const file = path.join(root, "box", "install-box.sh");
   fs.writeFileSync(file, script);
   const result = spawnSync("bash", [file, "1.2.3"], {
     encoding: "utf8",
@@ -280,7 +280,7 @@ describe("install-box.sh's mise (#822)", () => {
 
 describe("the operator's settings for every repository, in the operator's docs", () => {
   it("are listed in agent-service.conf.example and the guide's What a host needs, with how a change is applied", () => {
-    const example = fs.readFileSync(path.join(DEPLOY, "agent-service.conf.example"), "utf8");
+    const example = fs.readFileSync(path.join(DEPLOY, "..", "agent-service.conf.example"), "utf8");
     const guide = fs.readFileSync(path.join(DEPLOY, "..", "..", "docs", "deploying-the-service.md"), "utf8");
     const [start, end] = between(guide, "## What a host needs", "### Installing the package");
     const hostNeeds = guide.slice(start, end);

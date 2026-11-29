@@ -4,8 +4,9 @@
 # the Unraid deployment, the dispatcher on Unraid and the worker on the agent
 # box, to <version>, or to the latest release, then check both, compare them
 # and run the fleet check. Uses no registry and no token: the release's tarball
-# is downloaded once, here, checked against its .sha256 and copied to the box,
-# where it is checked again.
+# is downloaded here and checked against its .sha256. A box with its control
+# helper, agent-box-ctl, downloads and checks it again itself, and is copied
+# nothing; a box without it is copied the tarball, which it checks again.
 #
 # The Unraid adapter's upgrade (host/unraid.sh): agent-service.sh upgrade runs
 # it, and so does the compatibility shim at unraid/upgrade.sh. upgrade-unraid.sh,
@@ -77,10 +78,15 @@
 #   - a release since asks for any Adopter-Action, of any scope: changes
 #     nothing, tells a warning listing them, and exits 0. A person upgrades.
 #   - the worker holds a job: changes nothing and exits 0; the next tick tries
-#     again. It never waits IDLE_WAIT_MINUTES for it.
+#     again. It never waits IDLE_WAIT_MINUTES for it. It is asked again once
+#     both machines have the version installed: where it took a job since, the
+#     version the dispatcher had is installed again on both, which still run
+#     it, neither is restarted, and it exits 0 telling nothing. Where it cannot
+#     be asked then, the same, as a refusal.
 #   - once a package is installed, a step that fails (an install, a restart,
 #     either check, the versions or the fingerprints) rolls both machines back
-#     to the version the dispatcher had, tells an alert naming the failure and
+#     to the version the dispatcher had (before a restart, by installing it
+#     again, restarting neither and waiting for nothing), tells an alert naming the failure and
 #     whether the rollback worked, and exits 1. Later ticks do not try that
 #     version again: a person does, with upgrade <version>.
 #   - both match: runs the fleet check and tells normal where it passes, or
@@ -98,7 +104,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$(dirname "$0")/../../lib.sh"
 load_conf
 conf=$AGENT_SERVICE_CONF
-# The box's scripts, copied to it at each upgrade.
+# The box's scripts, copied to it at each upgrade of a box without agent-box-ctl.
 box_dir=$AGENT_SERVICE_DIR/box
 
 APPDATA=${APPDATA:-/mnt/user/appdata/agent-dispatcher}
@@ -256,9 +262,22 @@ list() { sed 's/^/  /' <<<"$1"; }
 # latest: the version the update check names, asked where the package is (the
 # adapter's check-update). current is set where the dispatcher has it already.
 if [ "$version" = latest ]; then
-  if [ -z "$auto" ]; then echo "Asking agent-service.sh check-update for the latest release ..."; fi
-  if ! report=$(bash "$AGENT_SERVICE_DIR/agent-service.sh" check-update --json); then
-    refuse "Could not tell the latest release: check-update said why, above."
+  if [ -z "$auto" ]; then
+    echo "Asking agent-service.sh check-update for the latest release ..."
+    if ! report=$(bash "$AGENT_SERVICE_DIR/agent-service.sh" check-update --json); then
+      refuse "Could not tell the latest release: check-update said why, above."
+    fi
+  else
+    # --auto is silent where it is up to date, and check-update --json writes
+    # lines on stderr even then (the CLI's version line, and the adapter's line
+    # for a throwaway container): they are kept, and shown only where it fails.
+    said=$(mktemp)
+    if ! report=$(bash "$AGENT_SERVICE_DIR/agent-service.sh" check-update --json 2>"$said"); then
+      why=$(cat "$said")
+      rm -f "$said"
+      refuse "Could not tell the latest release, check-update said: ${why:-nothing}"
+    fi
+    rm -f "$said"
   fi
   field() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" <<<"$report" | head -n1; }
   latest=$(field latestVersion)
@@ -389,23 +408,77 @@ way_back() {
   echo "A release published before its tarball was attached to it cannot be rolled back to by script." >&2
 }
 
-# --auto's rollback, once a package is installed and a step fails: this script
-# at the version the dispatcher had, which installs it on both and restarts
-# both. It is given --reexec, so this tree's scripts, the release's now, are
-# kept rather than brought back to that version's, which may know no --auto;
-# --no-fleet-check, since what failed is not the repositories; and, where a
-# service was restarted already (<restarted> set), --now, since a worker that
-# fails its checks may not answer its held door. Before a restart, it waits for
-# the worker as an upgrade does. Then it tells an alert naming <reason> and how
-# the rollback went, remembered against this version so later ticks do not try
-# it again, and ends the run with 1.
+# --auto, before either service is restarted: the version the dispatcher had,
+# installed again on both machines, and neither restarted, so nothing waits for
+# the worker. Both still run that version, so with it installed again neither
+# machine is changed. The box's helper downloads and checks it itself (--auto
+# runs only where the box has it); Unraid's is downloaded and checked here.
+put_back() {
+  local back=${name#@}
+  back="${back//\//-}-$previous.tgz"
+  local back_url="https://github.com/$source/releases/download/v$previous/$back"
+  echo
+  echo "== --auto: installing $previous again on both machines, restarting neither"
+  if ! download "$stage/$back" "$back_url" || ! download "$stage/$back.sha256" "$back_url.sha256" || ! digest_matches "$stage" "$back"; then
+    echo "Could not download $back_url and its .sha256, or they do not match." >&2
+    return 1
+  fi
+  box_do install "$previous" && bash "$here/upgrade-unraid.sh" --install "$previous" "$stage/$back"
+}
+
+# --auto, once both machines have the version installed and the worker holds a
+# job (or cannot be asked whether it does): it waits for nothing. The version
+# before is installed again, as it was, and the run ends with 0 where the
+# worker holds a job, the next tick trying again, or as a refusal where it
+# could not be asked. Where the version before cannot be installed again, it
+# tells an alert and ends with 1.
+auto_held() {
+  local why
+  if [ "$asked" = failed ]; then
+    why="could not tell which jobs the worker holds once $version was installed: $held"
+  else
+    why="the worker took $(count "$held") job(s) while $version was being installed"
+    echo "The worker holds $(count "$held") job(s), so --auto does not wait for them:"
+    list "$held"
+  fi
+  if ! is_semver "$previous" || ! put_back; then
+    notify alert putback "$version" "agent-service: --auto installed $version, and could not install ${previous:-the version before} again" \
+      "--auto installed $version on both machines, then stopped before restarting either: $why. It could not install ${previous:-the version before} again, so both still run what they ran, with $version installed, which a restart starts. Run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version from a terminal to finish, or upgrade ${previous:-<the version before>} to go back." || true
+    exit 1
+  fi
+  notify_forget putback
+  if [ "$asked" = failed ]; then
+    refuse "--auto stopped: $why. $previous is installed again on both machines, which still run it."
+  fi
+  echo "$previous is installed again on both machines, and neither service was restarted; the next tick tries $version again."
+  exit 0
+}
+
+# --auto's rollback, once a package is installed and a step fails. Before a
+# restart (<restarted> unset), it is put_back, which restarts nothing and so
+# waits for nothing. After one, it is this script at the version the
+# dispatcher had, which installs it on both and restarts both, with --now,
+# since a worker that fails its checks may not answer its held door. That run
+# is given --reexec, so this tree's scripts, the release's now, are kept rather
+# than brought back to that version's, which may know no --auto, and
+# --no-fleet-check, since what failed is not the repositories. Then it tells an
+# alert naming <reason> and how the rollback went, remembered against this
+# version so later ticks do not try it again, and ends the run with 1.
 auto_rollback() {
   local reason=$1 restarted=${2:-} code=0 subject outcome
-  local back=(--reexec --no-fleet-check)
-  if [ -n "$restarted" ]; then back+=(--now); fi
+  local back=(--reexec --no-fleet-check --now)
   if ! is_semver "$previous"; then
     subject="agent-service: the upgrade to $version failed, with no version to roll back to"
     outcome="No package was installed before, so there is nothing to roll back to: run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version from a terminal and read its output."
+  elif [ -z "$restarted" ]; then
+    if put_back; then
+      subject="agent-service: the upgrade to $version failed and was rolled back to $previous"
+      outcome="Rolled back before either service was restarted: both machines have $previous installed again and still run it. Later --auto runs do not try $version again; upgrade to it by hand with bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version, or wait for a later release."
+    else
+      subject="agent-service: the upgrade to $version failed, and so did the rollback to $previous"
+      outcome="Neither service was restarted, so both still run $previous, but installing $previous again failed: a restart may start $version. Run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $previous from a terminal and read its output."
+    fi
+    echo "$outcome" >&2
   else
     echo
     echo "== --auto: rolling both machines back to $previous"
@@ -703,6 +776,9 @@ if [ -n "$now" ]; then
   echo "--now: not asking the worker, so whatever it holds is dropped by its restart."
 else
   ask_worker
+  # --auto waits for nothing: a job the worker took since it was asked first
+  # puts the version before back, and the next tick tries again.
+  if [ -n "$auto" ] && { [ "$asked" = failed ] || [ -n "$held" ]; }; then auto_held; fi
   if [ "$asked" = no-door ]; then
     echo "The worker has no held door (its release is older than the door), so whether it holds a job cannot be told. Going on without waiting."
   elif [ "$asked" = failed ]; then

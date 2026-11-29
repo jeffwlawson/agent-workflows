@@ -189,13 +189,34 @@ describe("agent-box-ctl's arguments", () => {
     expect(boxTree(root)).toEqual(before);
   });
 
+  it.each([
+    ["box.conf", "boxroot/etc/box.conf"],
+    ["box.conf's folder", "boxroot/etc"],
+  ])("refuses a %s owned by an account other than root, though no mode lets others write it, changing nothing", (_, owned) => {
+    const root = setUp();
+    // The tests cannot chown a file, so stat answers as root would see it: root
+    // owns everything but the one named, which BOX_SSH_USER (1000) owns.
+    fs.writeFileSync(path.join(root, "ctl"), relocatedBoxCtl(path.join(root, "boxroot"), path.join(root, "bin"), 0));
+    fs.writeFileSync(
+      path.join(root, "bin", "stat"),
+      `#!/usr/bin/env bash\nif [ "\${@: -1}" = "$FAKE/${owned}" ]; then echo 1000; else echo 0; fi\n`,
+      { mode: 0o755 },
+    );
+    const { status, output, calls } = run(root, ["install", "1.2.3"]);
+
+    expect(status).toBe(2);
+    expect(output).toContain(`${path.join(root, owned)} may be written by others than root, so`);
+    expect(touches(calls)).toEqual([]);
+    expect(calls.filter((call) => call.startsWith("curl "))).toEqual([]);
+  });
+
   it("refuses a box.conf others than root may write, changing nothing", () => {
     const root = setUp();
     fs.chmodSync(path.join(root, "boxroot", "etc", "box.conf"), 0o664);
     const { status, output, calls } = run(root, ["install", "1.2.3"]);
 
     expect(status).toBe(2);
-    expect(output).toContain("may be written by others than root, so it is not read");
+    expect(output).toContain("box.conf may be written by others than root, so");
     expect(touches(calls)).toEqual([]);
     expect(calls.filter((call) => call.startsWith("curl "))).toEqual([]);
   });

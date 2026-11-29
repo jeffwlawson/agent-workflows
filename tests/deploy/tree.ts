@@ -37,10 +37,13 @@ export const copyDeployTree = (dest: string, without: readonly string[] = []): v
  * it never reads from the environment: its box.conf, its own path and the
  * box's scripts moved under `boxRoot` (`etc/box.conf`, `sbin/agent-box-ctl`,
  * `lib`), its PATH led by `bin`, and FAKE and TMPDIR kept through the env -i
- * that drops the caller's environment (#860).
+ * that drops the caller's environment (#860). The owner box.conf and its
+ * folder must have is the account the tests run as, since they cannot chown a
+ * file to root, unless `rootUid` names another.
  */
-export const relocatedBoxCtl = (boxRoot: string, bin: string): string => {
+export const relocatedBoxCtl = (boxRoot: string, bin: string, rootUid: number = process.getuid?.() ?? 0): string => {
   const lines: [string, string][] = [
+    ["ROOT_UID=0", `ROOT_UID=${rootUid}`],
     ["BOX_CONF=/etc/agent-service/box.conf", `BOX_CONF=${boxRoot}/etc/box.conf`],
     ["BOX_CTL=/usr/local/sbin/agent-box-ctl", `BOX_CTL=${boxRoot}/sbin/agent-box-ctl`],
     ["BOX_LIB=/usr/local/lib/agent-service", `BOX_LIB=${boxRoot}/lib`],

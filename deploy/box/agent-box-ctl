@@ -35,6 +35,8 @@ BOX_CONF=/etc/agent-service/box.conf
 BOX_CTL=/usr/local/sbin/agent-box-ctl
 BOX_LIB=/usr/local/lib/agent-service
 SAFE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The owner box.conf and its folder must have: root.
+ROOT_UID=0
 # The caller's environment is dropped whole, whatever sudo keeps of it, so no
 # setting the box's scripts read comes from anywhere but box.conf.
 if [ "${AGENT_BOX_CTL_ENV:-}" != clean ]; then
@@ -74,15 +76,19 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 2
 fi
 
-# The settings, root's: refused where anyone else may write them.
+# The settings, root's: refused where anyone else may write them, which is
+# where the file or its folder is owned by another account, whose owner may
+# change its mode or replace it, or where its mode lets others write it.
 if [ ! -f "$BOX_CONF" ]; then
   echo "There is no $BOX_CONF: run install-box.sh on this box, which writes it. Nothing was changed." >&2
   exit 2
 fi
-if [ -n "$(find "$BOX_CONF" -perm /022)" ]; then
-  echo "$BOX_CONF may be written by others than root, so it is not read: chmod 644 it. Nothing was changed." >&2
-  exit 2
-fi
+for owned in "$BOX_CONF" "$(dirname "$BOX_CONF")"; do
+  if [ "$(stat -c %u "$owned")" != "$ROOT_UID" ] || [ -n "$(find "$owned" -maxdepth 0 -perm /022)" ]; then
+    echo "$owned may be written by others than root, so $BOX_CONF is not read: chown root:root it, and chmod go-w it. Nothing was changed." >&2
+    exit 2
+  fi
+done
 # shellcheck source=/dev/null
 . "$BOX_CONF"
 PACKAGE_SOURCE=${PACKAGE_SOURCE:-}

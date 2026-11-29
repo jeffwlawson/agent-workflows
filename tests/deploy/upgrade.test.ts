@@ -151,16 +151,19 @@ case "$1" in
       esac
     done
     if [ -n "\${FAKE_UNRAID_INSTALL_FAIL:-}" ]; then exit 1; fi
+    # FAKE_UNRAID_INSTALL_FAIL_ON fails the install of the one tarball it names.
+    if [ "$(basename "$tgz")" = "\${FAKE_UNRAID_INSTALL_FAIL_ON:-}" ]; then exit 1; fi
     name=$(sed -n 's/.*"name": *"\\([^"]*\\)".*/\\1/p' "$tgz")
     mkdir -p "$pkg/node_modules/$name" && cp "$tgz" "$pkg/node_modules/$name/package.json" ;;
   restart)
     if [ -n "\${FAKE_DISPATCHER_RESTART_FAIL:-}" ]; then exit 1; fi
     installed >"$FAKE/state/dispatcher-running" ;;
   exec)
-    # The adapter's check-update answers from check-update.json, and the fleet
-    # check with FAKE_FLEET_STATUS.
+    # The adapter's check-update answers from check-update.json, with the
+    # CLI's version line on stderr as --json writes it, and the fleet check
+    # with FAKE_FLEET_STATUS.
     case " $* " in
-      *" check-update --json "*) cat "$FAKE/check-update.json"; exit "\${FAKE_CHECK_UPDATE_STATUS:-0}" ;;
+      *" check-update --json "*) echo "agent-workflows 1.2.3: check-update" >&2; cat "$FAKE/check-update.json"; exit "\${FAKE_CHECK_UPDATE_STATUS:-0}" ;;
       *" check-update "*) cat "$FAKE/check-update.txt"; exit "\${FAKE_CHECK_UPDATE_STATUS:-0}" ;;
       *" fleet-check "*) echo "fleet-check: every repository ok"; exit "\${FAKE_FLEET_STATUS:-0}" ;;
     esac
@@ -1952,6 +1955,76 @@ describe("upgrade --auto (#862)", { concurrent: true }, () => {
     expect(touches(calls)).toEqual([]);
     expect(calls.filter((call) => /^(curl|ssh|scp|sudo) /.test(call))).toEqual([]);
     expect(notifications(root)).toEqual([]);
+  });
+
+  it("waits for nothing where the worker takes a job while the version is installed, putting the version before back on both and restarting neither (#872)", async () => {
+    const root = autoSetUp({ held: [heldJobs(), heldJobs(["review", "owner/app", 9])] });
+    const { status, output, calls } = await auto(root);
+
+    expect(status).toBe(0);
+    expect(output).toContain("The worker holds 1 job(s), so --auto does not wait for them:\n  review on owner/app#9");
+    expect(output).toContain("1.2.2 is installed again on both machines, and neither service was restarted; the next tick tries 1.2.3 again.");
+    expect(calls.filter((call) => call.startsWith("sleep"))).toEqual([]);
+    expect(calls.filter((call) => /^(systemctl|docker) restart/.test(call))).toEqual([]);
+    expect([installed(root, "appdata/pkg"), installed(root, "opt")]).toEqual(["1.2.2", "1.2.2"]);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.2", "1.2.2"]);
+    expect(notifications(root)).toEqual([]);
+    // Nothing is remembered against 1.2.3, so the next tick tries it again.
+    expect(dedup(root)).toBe("");
+  });
+
+  it("refuses with an alert where the worker cannot be asked once the version is installed, putting the version before back and waiting for nothing (#872)", async () => {
+    const root = autoSetUp({ held: [heldJobs(), "unreachable"] });
+    const { status, output, calls } = await auto(root);
+
+    expect(status).toBe(2);
+    expect(output).toContain("Nothing was changed on either machine.");
+    expect(calls.filter((call) => call.startsWith("sleep"))).toEqual([]);
+    expect(calls.filter((call) => /^(systemctl|docker) restart/.test(call))).toEqual([]);
+    expect([installed(root, "appdata/pkg"), installed(root, "opt")]).toEqual(["1.2.2", "1.2.2"]);
+    const told = notifications(root);
+    expect(told.map((note) => note.severity)).toEqual(["alert"]);
+    expect(told[0]?.body).toContain("could not tell which jobs the worker holds once 1.2.3 was installed: the worker could not be reached");
+    expect(dedup(root)).not.toContain("failed 1.2.3");
+  });
+
+  it("alerts where the version before cannot be installed again after the worker takes a job (#872)", async () => {
+    const root = autoSetUp({ held: [heldJobs(), heldJobs(["review", "owner/app", 9])] });
+    for (const file of fs.readdirSync(path.join(root, "release")).filter((name) => name.includes("1.2.2"))) fs.rmSync(path.join(root, "release", file));
+    const { status, calls } = await auto(root);
+
+    expect(status).toBe(1);
+    expect(calls.filter((call) => /^(systemctl|docker) restart/.test(call))).toEqual([]);
+    const told = notifications(root);
+    expect(told.map((note) => [note.severity, note.subject])).toEqual([["alert", "agent-service: --auto installed 1.2.3, and could not install 1.2.2 again"]]);
+    expect(told[0]?.body).toContain("the worker took 1 job(s) while 1.2.3 was being installed");
+  });
+
+  it("rolls back an install that fails before a restart by installing the version before again, waiting for nothing and restarting neither (#872)", async () => {
+    const root = autoSetUp({ held: [heldJobs(), heldJobs(["review", "owner/app", 9])] });
+    const { status, output, calls } = await auto(root, { FAKE_UNRAID_INSTALL_FAIL_ON: TARBALL });
+
+    expect(status).toBe(1);
+    expect(output).not.toContain("== --auto: rolling both machines back");
+    expect(calls.filter((call) => call.startsWith("sleep"))).toEqual([]);
+    expect(calls.filter((call) => /^(systemctl|docker) restart/.test(call))).toEqual([]);
+    expect([installed(root, "appdata/pkg"), installed(root, "opt")]).toEqual(["1.2.2", "1.2.2"]);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.2", "1.2.2"]);
+    const told = notifications(root);
+    expect(told.map((note) => [note.severity, note.subject])).toEqual([["alert", "agent-service: the upgrade to 1.2.3 failed and was rolled back to 1.2.2"]]);
+    expect(told[0]?.body).toContain("the install on Unraid stopped, before either service was restarted.");
+    expect(told[0]?.body).toContain("Rolled back before either service was restarted");
+    expect(dedup(root)).toBe("failed 1.2.3\n");
+  });
+
+  it("puts what check-update said on stderr into its alert where it cannot tell the latest release (#872)", async () => {
+    const root = autoSetUp();
+    const { status } = await auto(root, { FAKE_CHECK_UPDATE_STATUS: "1" });
+
+    expect(status).toBe(2);
+    const told = notifications(root);
+    expect(told.map((note) => note.severity)).toEqual(["alert"]);
+    expect(told[0]?.body).toContain("Could not tell the latest release, check-update said: agent-workflows 1.2.3: check-update");
   });
 
   it("refuses with an alert, asking for no password, on a box without agent-box-ctl", async () => {

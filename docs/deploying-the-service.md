@@ -1540,11 +1540,16 @@ an alert, never a password prompt. Each run, in order:
   does each action and upgrades by hand (`--sync-box` for a `Per box:` one); a box's base is never
   changed unattended.
 - **The worker holds a job** on its held door: it changes nothing and exits `0`, without waiting
-  `IDLE_WAIT_MINUTES`; the next run tries again. An interactive upgrade still waits.
+  `IDLE_WAIT_MINUTES`; the next run tries again. An interactive upgrade still waits. It asks
+  again once both machines have the release installed, before restarting either; where the
+  worker took a job meanwhile, it installs the version the dispatcher had again on both, which
+  both still run, restarts neither and exits `0`, telling nothing and leaving the release for the
+  next run. Where it cannot ask then, it does the same and refuses, as below.
 - **A step fails once a package is installed** (an install, a restart, either check, the
   versions or the shared secret's fingerprints): it rolls both machines back to the version the
-  dispatcher had, by the same upgrade at that version, keeping this tree's scripts and, where a
-  service was restarted already, restarting without waiting; then tells an `alert` naming the
+  dispatcher had. Before either service is restarted, that is installing it again on both,
+  restarting neither, so it waits for nothing. After a restart, it is the same upgrade at that
+  version, keeping this tree's scripts and restarting without waiting. Then it tells an `alert` naming the
   failure and whether the rollback worked, and exits `1`. Later runs do not try that version
   again; upgrade to it by hand, or wait for the next release. A rollback needs the earlier
   release's tarball, as any rollback does.

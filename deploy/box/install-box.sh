@@ -567,5 +567,5 @@ echo
 bash "$check_script" || status=${status:-$?}
 echo
 echo "The dispatcher's checks are on Unraid:"
-echo "bash /boot/config/agent-service/check-unraid.sh"
+echo "bash /boot/config/agent-service/agent-service.sh check"
 exit "${status:-0}"

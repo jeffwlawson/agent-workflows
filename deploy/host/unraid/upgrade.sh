@@ -98,13 +98,21 @@ HEARTBEAT_SECONDS=300
 
 refuse() {
   echo "$*" >&2
-  echo "Nothing was changed on either machine." >&2
+  # The run a bundle's update started again: the scripts here are the
+  # release's now, which is a change, though nothing else is.
+  if [ -n "$reexec" ]; then
+    echo "The deploy scripts here were updated to $version's; no package was installed and no service was touched on either machine." >&2
+  else
+    echo "Nothing was changed on either machine." >&2
+  fi
   exit 2
 }
 
 # --reexec is the run's own: the run a deploy bundle's update starts again on
 # the new scripts is given it, and it updates nothing again, so it cannot loop.
-now='' version='' reexec='' no_fleet_check='' sync_box=''
+# It is given the version the first run resolved, never latest, and --current
+# where that run found the dispatcher has it already.
+now='' version='' reexec='' no_fleet_check='' sync_box='' current=''
 usage() {
   echo "Usage: bash $0 [--now] [--sync-box] [--no-fleet-check] latest|<version>, for example: bash $0 0.8.6" >&2
   exit 2
@@ -115,11 +123,13 @@ for arg in "$@"; do
     --no-fleet-check) no_fleet_check=1 ;;
     --sync-box) sync_box=1 ;;
     --reexec) reexec=1 ;;
+    --current) current=1 ;;
     -*) usage ;;
     *) if [ -n "$version" ]; then usage; fi; version=$arg ;;
   esac
 done
 if [ "$version" != latest ] && ! is_semver "$version"; then usage; fi
+if [ -n "$current" ] && { [ -z "$reexec" ] || [ "$version" = latest ]; }; then usage; fi
 if [ "$(id -u)" -ne 0 ]; then refuse "Run this as root on Unraid."; fi
 required=("$here/upgrade-unraid.sh" "$here/dispatcher-container.sh" "$here/check-unraid.sh" "$box_dir/upgrade-box.sh" "$box_dir/check-box.sh")
 if [ -z "$no_fleet_check" ]; then required+=("$here/fleet-check.sh"); fi
@@ -136,7 +146,6 @@ if ! [[ $IDLE_WAIT_MINUTES =~ ^[0-9]+$ ]]; then refuse "IDLE_WAIT_MINUTES in $co
 
 # latest: the version the update check names, asked where the package is (the
 # adapter's check-update). current is set where the dispatcher has it already.
-current=''
 if [ "$version" = latest ]; then
   echo "Asking agent-service.sh check-update for the latest release ..."
   if ! report=$(bash "$AGENT_SERVICE_DIR/agent-service.sh" check-update --json); then
@@ -264,8 +273,16 @@ else
       # exec runs no EXIT trap, and the new run stages again.
       cleanup
       trap - EXIT
-      echo "Starting again on the updated scripts: agent-service.sh upgrade --reexec $*"
-      exec bash "$AGENT_SERVICE_DIR/agent-service.sh" upgrade --reexec "$@"
+      # The version this run resolved, never latest again: a release published
+      # since would be installed with the scripts of the one before it.
+      again=(--reexec)
+      if [ -n "$current" ]; then again+=(--current); fi
+      if [ -n "$now" ]; then again+=(--now); fi
+      if [ -n "$sync_box" ]; then again+=(--sync-box); fi
+      if [ -n "$no_fleet_check" ]; then again+=(--no-fleet-check); fi
+      again+=("$version")
+      echo "Starting again on the updated scripts: agent-service.sh upgrade ${again[*]}"
+      exec bash "$AGENT_SERVICE_DIR/agent-service.sh" upgrade "${again[@]}"
       ;;
     1) ;;
     *)
@@ -318,9 +335,10 @@ to_copy+=("$box_dir/upgrade-box.sh" "$box_dir/check-box.sh")
 # run on the box, and not required, so an upgrade from before it still runs.
 if [ -f "$box_dir/runs.sh" ]; then to_copy+=("$box_dir/runs.sh"); fi
 # The box's install script, where it is in box/, with the helper it installs:
-# copied, and run only for --sync-box, so a later sudo bash ~/install-box.sh
-# <version>, which a release's Adopter-Action may ask for, runs this release's
-# copy rather than a stale one. Not required either, so an older set of
+# copied for --sync-box, which runs it on a box without the helper and so
+# installs the helper. A box with the helper is copied nothing, so its
+# ~/install-box.sh is not refreshed: a release's per-box step is --sync-box,
+# never a sudo bash ~/install-box.sh. Not required either, so an older set of
 # scripts on Unraid still upgrades.
 if [ -f "$box_dir/install-box.sh" ]; then
   to_copy+=("$box_dir/install-box.sh")

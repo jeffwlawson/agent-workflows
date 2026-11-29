@@ -80,8 +80,10 @@ serving every repository on the box:
 - **`EGRESS_EXTRA_HOSTS`**: host names let through as exact matches, for what no preset covers. A
   value that is not a plain host name (a scheme, a port, a path, a wildcard) is refused.
 
-To apply a change, edit `agent-service.conf` and re-run `install-box.sh` (after an upgrade, the
-copy in the box's home is the release's own, which `upgrade.sh` put there): it refuses a bad value
+To apply a change, edit `agent-service.conf` and re-run `install-box.sh`, through
+`agent-service.sh upgrade --sync-box <version>` on Unraid, which runs the release's own copy (on a
+box with the control helper the upgrade copies nothing to the box's home, so `~/install-box.sh`
+there may be stale): it refuses a bad value
 before it changes anything, writes the proxy's allowlist (`/etc/tinyproxy/allowlist`) whole as
 the base plus what the settings ask for, and restarts `tinyproxy` only when the list changed.
 `upgrade-box.sh` touches neither packages nor the proxy. `check-box.sh` fails for a package or
@@ -1396,7 +1398,10 @@ both.
 First it brings the host's deploy tree to the release's: it downloads `agent-service-<version>.tgz`
 and its `.sha256` (#856), checks the digest, and, where any script in it differs from the one
 here, writes each such file in place (a new file renamed onto the old) and starts again on the new
-scripts, once: the run it starts is given `--reexec`, which updates nothing again. Only the files
+scripts, once: the run it starts is given `--reexec`, which updates nothing again, and the version
+this run resolved, so a `latest` is not asked again and a release published in between is not
+installed with the scripts of the one before it. A refusal after that says the deploy scripts were
+updated, not that nothing changed. Only the files
 the bundle holds are written, never `agent-service.conf`, `known_hosts` or `BOX_SSH_KEY`'s key. A
 bundle that does not match its digest, or holds anything outside `deploy/`, stops the run before a
 script or a service is touched. A release published before the bundle (its download answers `404`)
@@ -1424,10 +1429,12 @@ at all: `install-box.sh` refuses a `BOX_SSH_USER` that is it, or root.
 
 On a box from before the helper, the upgrade says so in one line, naming `--sync-box`, and goes
 on as before: it copies the tarball to the box over ssh as `BOX_SSH_USER`, with the box's `upgrade-box.sh`, `check-box.sh`, the run
-index `runs.sh` and `install-box.sh`, each where it is beside it, and the conf, where the digest is
-checked again. `install-box.sh` is copied and not run: the upgrade installs no packages and leaves
-the proxy alone, and the copy makes a later `sudo bash ~/install-box.sh <version>`, where a release
-asks for one, run that release's script; the helper is copied beside it, since it installs it.
+index `runs.sh` and `install-box.sh`, each where it is in `box/`, and the conf, where the digest is
+checked again. `install-box.sh` is run only with `--sync-box`, below: without it the upgrade
+installs no packages and leaves the proxy alone. The helper is copied beside it, since it installs
+it. A step a release asks for on the box is `agent-service.sh upgrade --sync-box <version>`, not a
+`sudo bash ~/install-box.sh` of its own: on a box with the helper nothing is copied to its home,
+so that copy is whatever the box last had.
 
 With `--sync-box`, the worker's restart is the box's whole install instead: `install-box.sh` at
 the version (the helper's `sync-box`, which runs the verified bundle's copy, or the copied one

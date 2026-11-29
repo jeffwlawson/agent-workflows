@@ -135,11 +135,14 @@ settings.` On the service one box upgrade upgrades every repository at once (ADR
 converge itself, as it does the labels, is made there instead. This is a rule for writing new
 trailers: past ones are not rewritten, and no code checks it.
 
-A trailer can also be per box, for an adopter running the service: v0.9.19's asks for
-`sudo bash ~/install-box.sh <version>` on the agent box after the upgrade. One naming
-`~/install-box.sh` relies on the upgrade (`deploy/host/unraid/upgrade.sh`) having copied the
-release's `box/install-box.sh` to the box's home beside `upgrade-box.sh` (#839); the upgrade copies it and never
-runs it, so without that copy the person would run whatever copy the box last had.
+A trailer can also be per box, for an adopter running the service: v0.9.19's asked for
+`sudo bash ~/install-box.sh <version>` on the agent box after the upgrade. Do not write one that
+way now. A box with the control helper (#860, ADR 0013) is given no copy of `install-box.sh` by
+the upgrade, so `~/install-box.sh` there is whatever copy the box last had, the stale script #839
+was about. A per-box step is written as `bash /boot/config/agent-service/agent-service.sh upgrade
+--sync-box <version>` on Unraid instead: it runs the release's own `install-box.sh` on the box,
+the verified bundle's copy through the helper, or on a box without it a copy made in the same run,
+and installs the helper there.
 
 The checks that made this a chore rather than a hazard are still the backstop, and are what a
 rewrite gone wrong lands on: `PIN` in `tests/workflows.test.ts` is derived from `package.json` and

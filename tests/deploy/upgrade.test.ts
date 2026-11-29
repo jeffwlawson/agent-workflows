@@ -517,7 +517,7 @@ describe("upgrade.sh", { concurrent: true }, () => {
     expect(touches(calls)).toEqual([]);
   });
 
-  it("copies the run index to the box where it is beside the script", async () => {
+  it("copies the run index to the box where it is in box/", async () => {
     const root = setUp();
     fs.copyFileSync(deployFile("box/runs.sh"), path.join(root, "svc", "box", "runs.sh"));
     const { status, output } = await run(root);
@@ -527,7 +527,7 @@ describe("upgrade.sh", { concurrent: true }, () => {
     expect(fs.readFileSync(path.join(root, "box-home", "runs.sh"), "utf8")).toBe(fs.readFileSync(deployFile("box/runs.sh"), "utf8"));
   });
 
-  it("copies install-box.sh and the helper it installs to the box where it is beside the script, and runs it nowhere", async () => {
+  it("copies install-box.sh and the helper it installs to the box where it is in box/, and runs it nowhere", async () => {
     const root = setUp();
     fs.copyFileSync(deployFile("box/install-box.sh"), path.join(root, "svc", "box", "install-box.sh"));
     const { status, output, calls } = await run(root);
@@ -541,7 +541,7 @@ describe("upgrade.sh", { concurrent: true }, () => {
     expect(named[0]).toMatch(/^scp /);
   });
 
-  it("upgrades without install-box.sh beside the script, copying the rest", async () => {
+  it("upgrades without install-box.sh in box/, copying the rest", async () => {
     const root = setUp();
     fs.rmSync(path.join(root, "svc", "box", "install-box.sh"), { force: true });
     const { status, output } = await run(root);
@@ -1089,6 +1089,43 @@ describe("the deploy bundle on an upgrade (#859)", { concurrent: true }, () => {
     expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.3", "1.2.3"]);
   });
 
+  it("starts again on the resolved version, not on latest, so check-update is asked once (#872)", async () => {
+    const root = setUp();
+    checkUpdate(root, "1.2.2", "1.2.3", "clean-update");
+    attachBundle(root, (deploy) => markScript(deploy, "box/upgrade-box.sh"));
+    const { status, output, calls } = await run(root, {}, ["--no-fleet-check", "latest"]);
+
+    expect(status).toBe(0);
+    expect(output).toContain("Starting again on the updated scripts: agent-service.sh upgrade --reexec --no-fleet-check 1.2.3");
+    expect(calls.filter((call) => call.includes(" check-update --json"))).toHaveLength(1);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.3", "1.2.3"]);
+  });
+
+  it("where the dispatcher has the latest already, starts again on it still installing and restarting nothing (#872)", async () => {
+    const root = setUp({ installed: "1.2.3" });
+    checkUpdate(root, "1.2.3", "1.2.3", "up-to-date");
+    attachBundle(root, (deploy) => markScript(deploy, "box/upgrade-box.sh"));
+    const { status, output, calls } = await run(root, {}, ["latest"]);
+
+    expect(output).toContain("Starting again on the updated scripts: agent-service.sh upgrade --reexec --current 1.2.3");
+    expect(output).toContain("Both machines already run 1.2.3 and share the secret: nothing to upgrade, and neither service was restarted.");
+    expect(status).toBe(0);
+    expect(calls.filter((call) => call.includes(" check-update --json"))).toHaveLength(1);
+    expect(touches(calls)).toEqual([]);
+    expect(output).not.toContain("== Installing");
+  });
+
+  it("after starting again, a refusal says the deploy scripts were updated rather than that nothing changed (#872)", async () => {
+    const root = setUp({ digest: "0".repeat(64) });
+    attachBundle(root, (deploy) => markScript(deploy, "box/upgrade-box.sh"));
+    const { status, output } = await run(root);
+
+    expect(status).toBe(2);
+    expect(output).toContain("does not match its .sha256");
+    expect(output).toContain("The deploy scripts here were updated to 1.2.3's; no package was installed and no service was touched on either machine.");
+    expect(output).not.toContain("Nothing was changed on either machine.");
+  });
+
   it("goes on with the scripts it has where the bundle's are the same", async () => {
     const root = setUp();
     attachBundle(root);
@@ -1276,7 +1313,7 @@ describe("the box's control helper on an upgrade (#860)", { concurrent: true }, 
     expect(fs.readFileSync(path.join(root, "box-home", "agent-box-ctl"), "utf8")).toBe(fs.readFileSync(deployFile("box/agent-box-ctl"), "utf8"));
   });
 
-  it("refuses --sync-box, changing nothing, where install-box.sh is not beside the script", async () => {
+  it("refuses --sync-box, changing nothing, where install-box.sh is not in box/", async () => {
     const root = setUp();
     const { status, output, calls } = await run(root, {}, ["--sync-box", "1.2.3"]);
 

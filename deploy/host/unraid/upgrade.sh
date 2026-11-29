@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# upgrade.sh [--now] [--sync-box] [--no-fleet-check] latest|<version>: move both machines of
+# upgrade.sh [--now] [--sync-box] [--no-fleet-check] latest|<version>, or
+# upgrade.sh --auto [--no-fleet-check]: move both machines of
 # the Unraid deployment, the dispatcher on Unraid and the worker on the agent
 # box, to <version>, or to the latest release, then check both, compare them
 # and run the fleet check. Uses no registry and no token: the release's tarball
@@ -65,6 +66,28 @@
 # Or, to restart at once: bash /boot/config/agent-service/agent-service.sh upgrade --now 0.8.6
 # Or, to the latest:      bash /boot/config/agent-service/agent-service.sh upgrade latest
 # Or, with the box's base: bash /boot/config/agent-service/agent-service.sh upgrade --sync-box 0.8.6
+#
+# --auto is the same upgrade to the latest release, for a schedule (an Unraid
+# User Script, a systemd timer, cron) with nobody at it (ADR 0013). It asks for
+# nothing: ssh runs in batch mode, and a box without agent-box-ctl is refused.
+# It tells the operator through notify (lib.sh: NOTIFY_CMD, or else Unraid's
+# notify script where it is executable, or else stdout), each event once, as
+# remembered in the dispatcher's state folder (STATE_DIR). In order:
+#   - up to date: exits 0 and prints nothing.
+#   - a release since asks for any Adopter-Action, of any scope: changes
+#     nothing, tells a warning listing them, and exits 0. A person upgrades.
+#   - the worker holds a job: changes nothing and exits 0; the next tick tries
+#     again. It never waits IDLE_WAIT_MINUTES for it.
+#   - once a package is installed, a step that fails (an install, a restart,
+#     either check, the versions or the fingerprints) rolls both machines back
+#     to the version the dispatcher had, tells an alert naming the failure and
+#     whether the rollback worked, and exits 1. Later ticks do not try that
+#     version again: a person does, with upgrade <version>.
+#   - both match: runs the fleet check and tells normal where it passes, or
+#     else a warning with what it found, keeping the upgrade, and ends with
+#     its exit code.
+#   - a refusal, which changes nothing, tells an alert and exits 2.
+# Scheduled on Unraid:    bash /boot/config/agent-service/agent-service.sh upgrade --auto
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -88,6 +111,10 @@ PACKAGE_NAME=${PACKAGE_NAME:-}
 CONTAINER=${CONTAINER:-agent-dispatcher}
 # The box's control helper, where install-box.sh puts it.
 BOX_CTL=/usr/local/sbin/agent-box-ctl
+# The dispatcher's writable folder, where --auto remembers what it has told.
+STATE_DIR=${STATE_DIR:-$APPDATA/state}
+# Unraid's own notifier, --auto's where NOTIFY_CMD is not set.
+UNRAID_NOTIFY=${UNRAID_NOTIFY:-/usr/local/emhttp/webGui/scripts/notify}
 # The terminal the box's sudo password is read from.
 PROMPT_TTY=${PROMPT_TTY:-/dev/tty}
 IDLE_WAIT_MINUTES=${IDLE_WAIT_MINUTES:-90}
@@ -96,8 +123,23 @@ IDLE_WAIT_MINUTES=${IDLE_WAIT_MINUTES:-90}
 POLL_SECONDS=30
 HEARTBEAT_SECONDS=300
 
+# --auto's notifications: what lib.sh's notify remembers, and Unraid's
+# notifier as the host's default, its description on one line.
+NOTIFY_STATE=$STATE_DIR/agent-service-notified
+notify_default() {
+  if [ -x "$UNRAID_NOTIFY" ]; then
+    "$UNRAID_NOTIFY" -e agent-service -s "$2" -d "$(tr '\n' ' ' <<<"$3" | sed 's/  */ /g;s/ $//')" -i "$1"
+  else
+    printf '[%s] %s\n%s\n' "$1" "$2" "$3"
+  fi
+}
+
 refuse() {
   echo "$*" >&2
+  if [ -n "$auto" ]; then
+    local what="$*"
+    notify alert refused "$(cksum <<<"$what" | cut -d' ' -f1)" "agent-service: --auto stopped, changing nothing" "$what" || true
+  fi
   # The run a bundle's update started again: the scripts here are the
   # release's now, which is a change, though nothing else is.
   if [ -n "$reexec" ]; then
@@ -112,9 +154,9 @@ refuse() {
 # the new scripts is given it, and it updates nothing again, so it cannot loop.
 # It is given the version the first run resolved, never latest, and --current
 # where that run found the dispatcher has it already.
-now='' version='' reexec='' no_fleet_check='' sync_box='' current=''
+now='' version='' reexec='' no_fleet_check='' sync_box='' current='' auto=''
 usage() {
-  echo "Usage: bash $0 [--now] [--sync-box] [--no-fleet-check] latest|<version>, for example: bash $0 0.8.6" >&2
+  echo "Usage: bash $0 [--now] [--sync-box] [--no-fleet-check] latest|<version>, for example: bash $0 0.8.6, or bash $0 --auto [--no-fleet-check]" >&2
   exit 2
 }
 for arg in "$@"; do
@@ -124,10 +166,18 @@ for arg in "$@"; do
     --sync-box) sync_box=1 ;;
     --reexec) reexec=1 ;;
     --current) current=1 ;;
+    --auto) auto=1 ;;
     -*) usage ;;
     *) if [ -n "$version" ]; then usage; fi; version=$arg ;;
   esac
 done
+# --auto is the latest release, and a version only in the run it starts again;
+# it neither drops what the worker holds nor changes the box's base.
+if [ -n "$auto" ]; then
+  if [ -n "$now" ] || [ -n "$sync_box" ] || [ -n "$current" ]; then usage; fi
+  if [ -z "$version" ]; then version=latest; fi
+  if [ "$version" != latest ] && [ -z "$reexec" ]; then usage; fi
+fi
 if [ "$version" != latest ] && ! is_semver "$version"; then usage; fi
 if [ -n "$current" ] && { [ -z "$reexec" ] || [ "$version" = latest ]; }; then usage; fi
 if [ "$(id -u)" -ne 0 ]; then refuse "Run this as root on Unraid."; fi
@@ -144,10 +194,69 @@ if [ -z "$BOX_IP" ]; then refuse "Set BOX_IP in $conf: the box's address on agen
 if [ -n "$BOX_SSH_KEY" ] && [ ! -f "$BOX_SSH_KEY" ]; then refuse "BOX_SSH_KEY names $BOX_SSH_KEY, which is not there."; fi
 if ! [[ $IDLE_WAIT_MINUTES =~ ^[0-9]+$ ]]; then refuse "IDLE_WAIT_MINUTES in $conf is $IDLE_WAIT_MINUTES: set it to a whole number of minutes."; fi
 
+# The worker's answer to which jobs it holds, asked at its held door from
+# inside the dispatcher's container, where WORKER_URL and WORKER_SECRET already
+# are: the secret stays there. The question is a read only: it names no
+# dispatcher instance, so the worker drops nothing for it. It prints one line,
+# "jobs", "no-door" or "failed <reason>", then each held job on a line.
+read -r -d '' ask_script <<'EOF' || true
+import { createHmac } from "node:crypto";
+const out = (...lines) => { process.stdout.write(lines.join("\n") + "\n"); };
+const { WORKER_URL: jobs, WORKER_SECRET: secret } = process.env;
+if (!jobs || !secret) {
+  out("failed the dispatcher's container has no WORKER_URL or no WORKER_SECRET to ask with");
+} else {
+  const url = new URL("held", jobs);
+  const body = JSON.stringify({ asked: new Date().toISOString() });
+  const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+  let reply;
+  try {
+    reply = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-signature-256": signature },
+      body,
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (error) {
+    reply = undefined;
+    out(`failed the worker could not be reached at ${url}: ${error?.cause?.message ?? error?.message ?? error}`);
+  }
+  if (reply !== undefined) {
+    const text = await reply.text().catch(() => "");
+    let said;
+    try { said = JSON.parse(text); } catch { said = undefined; }
+    const refusal = typeof said?.refusal === "string" ? `: ${said.refusal}` : "";
+    const list = said?.jobs;
+    const fine = (job) => typeof job?.workflow === "string" && typeof job?.repo === "string" && Number.isInteger(job?.number);
+    if (reply.status === 404) out("no-door");
+    else if (reply.status === 401) out(`failed the worker refused the question's signature (401${refusal}): the dispatcher's WORKER_SECRET is not the worker's`);
+    else if (reply.status !== 200) out(`failed the worker answered ${reply.status}${refusal}`);
+    else if (!Array.isArray(list) || !list.every(fine)) out("failed the worker's answer is not a list of jobs");
+    else out("jobs", ...list.map((job) => `${job.workflow} on ${job.repo}#${job.number}`));
+  }
+}
+EOF
+# Sets asked to jobs, no-door or failed, and held to the jobs, or the reason.
+ask_worker() {
+  local answer
+  if ! answer=$(docker exec -i "$CONTAINER" node --input-type=module - <<<"$ask_script" 2>&1); then
+    asked=failed held="the dispatcher's container, $CONTAINER, could not be asked to ask it: ${answer:-docker exec failed}"
+    return
+  fi
+  case "$answer" in
+    jobs*) asked=jobs held=$(tail -n +2 <<<"$answer") ;;
+    no-door) asked=no-door held= ;;
+    "failed "*) asked=failed held=${answer#failed } ;;
+    *) asked=failed held="the answer was not one this script reads: $answer" ;;
+  esac
+}
+count() { if [ -z "$1" ]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
+list() { sed 's/^/  /' <<<"$1"; }
+
 # latest: the version the update check names, asked where the package is (the
 # adapter's check-update). current is set where the dispatcher has it already.
 if [ "$version" = latest ]; then
-  echo "Asking agent-service.sh check-update for the latest release ..."
+  if [ -z "$auto" ]; then echo "Asking agent-service.sh check-update for the latest release ..."; fi
   if ! report=$(bash "$AGENT_SERVICE_DIR/agent-service.sh" check-update --json); then
     refuse "Could not tell the latest release: check-update said why, above."
   fi
@@ -159,6 +268,32 @@ if [ "$version" = latest ]; then
     refuse "check-update's answer names no latest and installed version: $report"
   fi
   version=$latest
+  if [ -n "$auto" ]; then
+    case "$update_status" in
+      up-to-date)
+        # Silent, and a refusal told before is told again should it come back.
+        notify_forget refused
+        exit 0
+        ;;
+      action-required)
+        # The actions as check-update prints them for a person, grouped by
+        # release and scope; one more ask, made only when it is told.
+        if ! notified held "$latest"; then
+          actions=$(bash "$AGENT_SERVICE_DIR/agent-service.sh" check-update 2>&1 || true)
+          notify warning held "$latest" "agent-service: $latest is held, a release asks for an adopter action" \
+            "--auto did not upgrade from $installed_now to $latest, and changed nothing on either machine: a release since asks for an adopter action. Do each where it says, then run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $latest (with --sync-box for a Per box: one).
+$actions" || true
+        fi
+        exit 0
+        ;;
+      clean-update)
+        if notified failed "$latest"; then
+          echo "--auto rolled back from $latest before, so it does not try it again: upgrade to it by hand with bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $latest, or wait for a later release."
+          exit 0
+        fi
+        ;;
+    esac
+  fi
   case "$update_status" in
     up-to-date)
       if [ "$installed_now" != "$latest" ]; then
@@ -174,6 +309,18 @@ if [ "$version" = latest ]; then
       ;;
     *) refuse "check-update's answer has a status this script does not read, '$update_status': $report" ;;
   esac
+fi
+
+# --auto changes nothing while the worker holds a job, and waits for none: the
+# next tick asks again. A worker with no held door cannot tell, as below.
+if [ -n "$auto" ]; then
+  ask_worker
+  if [ "$asked" = failed ]; then refuse "Could not tell which jobs the worker holds: $held."; fi
+  if [ -n "$held" ]; then
+    echo "The worker holds $(count "$held") job(s), so --auto changes nothing now; the next tick tries again:"
+    list "$held"
+    exit 0
+  fi
 fi
 
 # The installed package is the one the dispatcher's install prefix depends on,
@@ -225,6 +372,8 @@ box="$BOX_SSH_USER@$BOX_IP"
 # Never under ~/.ssh: host keys go beside the conf, a first connect is
 # recorded and a later change of key is refused.
 ssh_opts=(-o "UserKnownHostsFile=$AGENT_SERVICE_DIR/known_hosts" -o StrictHostKeyChecking=accept-new)
+# With nobody at it, ssh asks for no password or passphrase: it fails instead.
+if [ -n "$auto" ]; then ssh_opts+=(-o BatchMode=yes); fi
 # The ssh spelt out for an operator to paste when a step stops: it runs after
 # this script has ended, so it shares no connection and keeps its terminal.
 pasted_opts=("${ssh_opts[@]}")
@@ -238,6 +387,47 @@ earlier=${previous:-<the version the dispatcher runs>}
 way_back() {
   echo "To put the box back instead: bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $earlier. That needs v$earlier's Release to carry its tarball and .sha256, which an older release may not." >&2
   echo "A release published before its tarball was attached to it cannot be rolled back to by script." >&2
+}
+
+# --auto's rollback, once a package is installed and a step fails: this script
+# at the version the dispatcher had, which installs it on both and restarts
+# both. It is given --reexec, so this tree's scripts, the release's now, are
+# kept rather than brought back to that version's, which may know no --auto;
+# --no-fleet-check, since what failed is not the repositories; and, where a
+# service was restarted already (<restarted> set), --now, since a worker that
+# fails its checks may not answer its held door. Before a restart, it waits for
+# the worker as an upgrade does. Then it tells an alert naming <reason> and how
+# the rollback went, remembered against this version so later ticks do not try
+# it again, and ends the run with 1.
+auto_rollback() {
+  local reason=$1 restarted=${2:-} code=0 subject outcome
+  local back=(--reexec --no-fleet-check)
+  if [ -n "$restarted" ]; then back+=(--now); fi
+  if ! is_semver "$previous"; then
+    subject="agent-service: the upgrade to $version failed, with no version to roll back to"
+    outcome="No package was installed before, so there is nothing to roll back to: run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version from a terminal and read its output."
+  else
+    echo
+    echo "== --auto: rolling both machines back to $previous"
+    bash "$AGENT_SERVICE_DIR/agent-service.sh" upgrade "${back[@]}" "$previous" || code=$?
+    if [ "$code" -eq 0 ]; then
+      subject="agent-service: the upgrade to $version failed and was rolled back to $previous"
+      outcome="Rolled back: both machines run $previous again and share the secret. Later --auto runs do not try $version again; upgrade to it by hand with bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version, or wait for a later release."
+    else
+      subject="agent-service: the upgrade to $version failed, and so did the rollback to $previous"
+      outcome="The rollback to $previous failed too (it ended with $code): the two machines may run different versions. Run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $previous from a terminal and read its output."
+    fi
+    echo "$outcome" >&2
+  fi
+  notify alert failed "$version" "$subject" "--auto's upgrade from ${previous:-nothing} to $version failed: $reason
+$outcome" || true
+  exit 1
+}
+# stopped <reason> [<restarted>]: where a step fails once a package is
+# installed, the run ends with 1; with --auto, by its rollback.
+stopped() {
+  if [ -n "$auto" ]; then auto_rollback "$@"; fi
+  exit 1
 }
 
 if [ -n "$current" ]; then
@@ -280,12 +470,16 @@ else
       if [ -n "$now" ]; then again+=(--now); fi
       if [ -n "$sync_box" ]; then again+=(--sync-box); fi
       if [ -n "$no_fleet_check" ]; then again+=(--no-fleet-check); fi
+      if [ -n "$auto" ]; then again+=(--auto); fi
       again+=("$version")
       echo "Starting again on the updated scripts: agent-service.sh upgrade ${again[*]}"
       exec bash "$AGENT_SERVICE_DIR/agent-service.sh" upgrade "${again[@]}"
       ;;
     1) ;;
     *)
+      if [ -n "$auto" ]; then
+        notify alert refused bundle "agent-service: --auto stopped, changing nothing" "Could not bring this host's deploy scripts to $version's from $bundle: run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version from a terminal to read why." || true
+      fi
       echo "Stopping: no package was installed and no service was touched on either machine." >&2
       exit 2
       ;;
@@ -358,6 +552,8 @@ box_ctl=
 if on_box "sudo -n -l $BOX_CTL" >/dev/null 2>&1; then
   box_ctl=1
   echo "$box may run agent-box-ctl with no password: the box downloads and checks v$version itself, so nothing is copied to it and no password is asked for."
+elif [ -n "$auto" ]; then
+  refuse "$box cannot run $BOX_CTL with no password, and --auto asks for none: run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade --sync-box $version once, from a terminal, to install it."
 else
   if [ -n "$sync_box" ]; then
     echo "$box cannot run $BOX_CTL with no password (a box from before it): asking for its sudo password instead. This run's --sync-box installs it." >&2
@@ -445,23 +641,34 @@ check_both() {
   if [ ${#problems[@]} -gt 0 ]; then
     for problem in "${problems[@]}"; do echo "FAILED: $problem." >&2; done
     if [ -n "$current" ]; then echo "To install $version on both and restart them: bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version" >&2; fi
-    exit 1
+    stopped "$(printf '%s. ' "${problems[@]}" | sed 's/ $//')" restarted
   fi
   if [ -n "$current" ]; then
     echo "Both machines already run $version and share the secret: nothing to upgrade, and neither service was restarted."
   else
     echo "Both machines run $version and share the secret."
   fi
+  local upgraded="Both machines run $version, upgraded from ${previous:-nothing}, and share the secret."
   if [ -n "$no_fleet_check" ]; then
     echo "--no-fleet-check: not running the fleet check. bash $AGENT_SERVICE_DIR/agent-service.sh fleet-check runs it."
+    if [ -n "$auto" ]; then notify normal upgraded "$version" "agent-service: upgraded to $version" "$upgraded The fleet check was not run (--no-fleet-check)." || true; fi
     exit 0
   fi
   echo
   echo "== The fleet check: every repository the service serves, read-only"
-  local code=0
-  bash "$here/fleet-check.sh" || code=$?
+  local code=0 fleet_out="$stage/fleet-check.out"
+  bash "$here/fleet-check.sh" 2>&1 | tee "$fleet_out" || code=$?
   if [ "$code" -ne 0 ]; then
     echo "Both machines run $version, but the fleet check did not pass (it ended with $code): read its output above. The upgrade is kept." >&2
+  fi
+  if [ -n "$auto" ]; then
+    if [ "$code" -eq 0 ]; then
+      notify normal upgraded "$version" "agent-service: upgraded to $version" "$upgraded The fleet check passed." || true
+    else
+      # What it found: each repository's line but the ones that are ok.
+      notify warning fleet "$version" "agent-service: upgraded to $version, but the fleet check found problems" "$upgraded The upgrade is kept, but the fleet check ended with $code; run bash $AGENT_SERVICE_DIR/agent-service.sh fleet-check to read it whole:
+$(grep -v ' ok$' "$fleet_out" | head -n 40 || true)" || true
+    fi
   fi
   exit "$code"
 }
@@ -479,74 +686,15 @@ if ! box_do install "$version"; then
   echo "The install on the box stopped: read its output above. Unraid was not changed, and neither service was restarted." >&2
   echo "The box's install may have stopped partway. Fix the cause and run upgrade.sh $version again." >&2
   way_back
-  exit 1
+  stopped "the install on the box stopped, before either service was restarted."
 fi
 if ! bash "$here/upgrade-unraid.sh" --install "$version" "$stage/$tarball"; then
   echo "The install on Unraid stopped: read its output above. Neither service was restarted, so both still run what they ran." >&2
   echo "The box has $version installed, which its worker would start on its next restart. Fix the cause and run upgrade.sh $version again." >&2
   way_back
-  exit 1
+  stopped "the install on Unraid stopped, before either service was restarted."
 fi
 if [ -z "$box_ctl" ]; then on_box "rm -f ~/$tarball ~/$tarball.sha256" || true; fi
-
-# The worker's answer to which jobs it holds, asked at its held door from
-# inside the dispatcher's container, where WORKER_URL and WORKER_SECRET already
-# are: the secret stays there. The question is a read only: it names no
-# dispatcher instance, so the worker drops nothing for it. It prints one line,
-# "jobs", "no-door" or "failed <reason>", then each held job on a line.
-read -r -d '' ask_script <<'EOF' || true
-import { createHmac } from "node:crypto";
-const out = (...lines) => { process.stdout.write(lines.join("\n") + "\n"); };
-const { WORKER_URL: jobs, WORKER_SECRET: secret } = process.env;
-if (!jobs || !secret) {
-  out("failed the dispatcher's container has no WORKER_URL or no WORKER_SECRET to ask with");
-} else {
-  const url = new URL("held", jobs);
-  const body = JSON.stringify({ asked: new Date().toISOString() });
-  const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
-  let reply;
-  try {
-    reply = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-signature-256": signature },
-      body,
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch (error) {
-    reply = undefined;
-    out(`failed the worker could not be reached at ${url}: ${error?.cause?.message ?? error?.message ?? error}`);
-  }
-  if (reply !== undefined) {
-    const text = await reply.text().catch(() => "");
-    let said;
-    try { said = JSON.parse(text); } catch { said = undefined; }
-    const refusal = typeof said?.refusal === "string" ? `: ${said.refusal}` : "";
-    const list = said?.jobs;
-    const fine = (job) => typeof job?.workflow === "string" && typeof job?.repo === "string" && Number.isInteger(job?.number);
-    if (reply.status === 404) out("no-door");
-    else if (reply.status === 401) out(`failed the worker refused the question's signature (401${refusal}): the dispatcher's WORKER_SECRET is not the worker's`);
-    else if (reply.status !== 200) out(`failed the worker answered ${reply.status}${refusal}`);
-    else if (!Array.isArray(list) || !list.every(fine)) out("failed the worker's answer is not a list of jobs");
-    else out("jobs", ...list.map((job) => `${job.workflow} on ${job.repo}#${job.number}`));
-  }
-}
-EOF
-# Sets asked to jobs, no-door or failed, and held to the jobs, or the reason.
-ask_worker() {
-  local answer
-  if ! answer=$(docker exec -i "$CONTAINER" node --input-type=module - <<<"$ask_script" 2>&1); then
-    asked=failed held="the dispatcher's container, $CONTAINER, could not be asked to ask it: ${answer:-docker exec failed}"
-    return
-  fi
-  case "$answer" in
-    jobs*) asked=jobs held=$(tail -n +2 <<<"$answer") ;;
-    no-door) asked=no-door held= ;;
-    "failed "*) asked=failed held=${answer#failed } ;;
-    *) asked=failed held="the answer was not one this script reads: $answer" ;;
-  esac
-}
-count() { if [ -z "$1" ]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
-list() { sed 's/^/  /' <<<"$1"; }
 
 echo
 echo "== Waiting for the worker to hold no job"
@@ -561,7 +709,7 @@ else
     echo "Could not tell which jobs the worker holds: $held." >&2
     echo "Both machines have $version installed, and neither service was restarted." >&2
     echo "Fix the cause and run upgrade.sh $version again, or run upgrade.sh --now $version to restart without asking, dropping any job the worker holds." >&2
-    exit 1
+    stopped "could not tell which jobs the worker holds, before either service was restarted: $held."
   elif [ -n "$held" ]; then
     limit=$((IDLE_WAIT_MINUTES * 60)) waited=0
     echo "The worker holds $(count "$held") job(s); waiting up to $IDLE_WAIT_MINUTES minutes for it to hold none:"
@@ -572,7 +720,7 @@ else
         list "$held" >&2
         echo "Both machines have $version installed, and neither service was restarted." >&2
         echo "Run upgrade.sh $version again later, or run upgrade.sh --now $version to restart now, dropping those jobs." >&2
-        exit 1
+        stopped "the worker still held $(count "$held") job(s) after $IDLE_WAIT_MINUTES minutes, before either service was restarted."
       fi
       sleep "$POLL_SECONDS"
       waited=$((waited + POLL_SECONDS))
@@ -582,7 +730,7 @@ else
         echo "Could not tell which jobs the worker holds, after waiting $((waited / 60)) minutes: $held." >&2
         echo "Both machines have $version installed, and neither service was restarted." >&2
         echo "Fix the cause and run upgrade.sh $version again, or run upgrade.sh --now $version to restart without asking, dropping any job the worker holds." >&2
-        exit 1
+        stopped "could not tell which jobs the worker holds, after waiting $((waited / 60)) minutes, before either service was restarted."
       fi
       if [ -z "$held" ]; then
         echo "The worker holds no job now, after about $((waited / 60)) minutes."
@@ -615,7 +763,7 @@ if ! box_do "$restart_step" "$version"; then
   echo "  $(box_pasted "$restart_step" "$version")" >&2
   echo "  bash $here/upgrade-unraid.sh --restart $version" >&2
   echo "Then check both: bash $here/check-unraid.sh, and $(box_pasted check). Or run upgrade.sh $version again, which does all of it." >&2
-  exit 1
+  stopped "the worker's restart did not finish, so the dispatcher was not restarted." restarted
 fi
 worker_up=$SECONDS
 if bash "$here/upgrade-unraid.sh" --restart "$version"; then

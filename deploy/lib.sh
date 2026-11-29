@@ -100,3 +100,56 @@ update_deploy_tree() {
   echo "Updated ${#changed[@]} deploy script(s) from $bundle: ${changed[*]}."
   return 0
 }
+
+# notify <severity> <event> <id> <subject> <body>: tells the operator, once
+# (ADR 0013). <severity> is normal, warning or alert. NOTIFY_CMD, where
+# agent-service.conf sets it, names the command that is told: it is run with
+# <severity>, <subject> and <body> as its three arguments and nothing on its
+# stdin. Unset, the host adapter's notify_default is, where the script running
+# defines one, and stdout otherwise.
+#
+# NOTIFY_STATE names the file that remembers what was told, one "<event> <id>"
+# line for each kind of event, so a later run telling the same event of the
+# same <id> (a version, mostly) tells nothing, and one telling another <id>
+# replaces the line. Unset, or where its folder is not there, every run tells.
+# A notification that could not be sent is not remembered, so the next run
+# tries again. Nothing told may hold a secret: the caller's text is all of it.
+notify() {
+  local severity=$1 event=$2 id=$3 subject=$4 body=$5 code=0
+  if notified "$event" "$id"; then
+    echo "Already notified of this, so not again: $subject"
+    return 0
+  fi
+  if [ -n "${NOTIFY_CMD:-}" ]; then
+    "$NOTIFY_CMD" "$severity" "$subject" "$body" </dev/null || code=$?
+  elif declare -F notify_default >/dev/null; then
+    notify_default "$severity" "$subject" "$body" </dev/null || code=$?
+  else
+    printf '[%s] %s\n%s\n' "$severity" "$subject" "$body"
+  fi
+  if [ "$code" -ne 0 ]; then
+    local by=${NOTIFY_CMD:-"the host's notifier"}
+    echo "The notification could not be sent ($by ended with $code), so the next run tries again: $subject" >&2
+    return 1
+  fi
+  notify_forget "$event"
+  if [ -n "${NOTIFY_STATE:-}" ]; then
+    if [ -d "$(dirname "$NOTIFY_STATE")" ]; then
+      echo "$event $id" >>"$NOTIFY_STATE"
+    else
+      echo "There is no $(dirname "$NOTIFY_STATE") to remember the notification in, so the next run may send it again." >&2
+    fi
+  fi
+}
+
+# notify_forget <event>: forgets what was told of <event>, so the next one is
+# told whatever its id.
+notify_forget() {
+  local kept
+  if [ -z "${NOTIFY_STATE:-}" ] || [ ! -f "$NOTIFY_STATE" ]; then return 0; fi
+  kept=$(grep -v -- "^$1 " "$NOTIFY_STATE" || true)
+  if [ -z "$kept" ]; then rm -f "$NOTIFY_STATE"; else printf '%s\n' "$kept" >"$NOTIFY_STATE.new" && mv -f "$NOTIFY_STATE.new" "$NOTIFY_STATE"; fi
+}
+
+# notified <event> <id>: true where notify has told <event> of <id> already.
+notified() { [ -n "${NOTIFY_STATE:-}" ] && [ -f "$NOTIFY_STATE" ] && grep -qxF -- "$1 $2" "$NOTIFY_STATE"; }

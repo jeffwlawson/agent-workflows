@@ -160,7 +160,8 @@ case "$1" in
     # The adapter's check-update answers from check-update.json, and the fleet
     # check with FAKE_FLEET_STATUS.
     case " $* " in
-      *" check-update "*) cat "$FAKE/check-update.json"; exit "\${FAKE_CHECK_UPDATE_STATUS:-0}" ;;
+      *" check-update --json "*) cat "$FAKE/check-update.json"; exit "\${FAKE_CHECK_UPDATE_STATUS:-0}" ;;
+      *" check-update "*) cat "$FAKE/check-update.txt"; exit "\${FAKE_CHECK_UPDATE_STATUS:-0}" ;;
       *" fleet-check "*) echo "fleet-check: every repository ok"; exit "\${FAKE_FLEET_STATUS:-0}" ;;
     esac
     shift 3
@@ -240,9 +241,13 @@ const DISPATCHER_CMD = "node /app/pkg/node_modules/@jeffwlawson/agent-workflows/
  */
 type Container = "clean" | "before-state" | "other-image" | "missing";
 
+// FAKE_BROKEN_VERSION is a release whose dispatcher, once it runs, reports another secret.
 const CHECK_UNRAID = `#!/usr/bin/env bash
-echo "  INFO  dispatcher version: $(cat "$FAKE/state/dispatcher-running") (the box's check prints the worker's: they must match)"
-echo "  INFO  shared secret fingerprint: \${FAKE_FP_UNRAID:-0123456789abcdef} (the box's check prints its own: they must match)"
+running=$(cat "$FAKE/state/dispatcher-running")
+fp=\${FAKE_FP_UNRAID:-0123456789abcdef}
+if [ "$running" = "\${FAKE_BROKEN_VERSION:-}" ]; then fp=ffffffffffffffff; fi
+echo "  INFO  dispatcher version: $running (the box's check prints the worker's: they must match)"
+echo "  INFO  shared secret fingerprint: $fp (the box's check prints its own: they must match)"
 exit "\${FAKE_CHECK_UNRAID_STATUS:-0}"
 `;
 // With no terminal on the box's end of ssh, its lines arrive as written.
@@ -1837,5 +1842,228 @@ describe("the deploy scripts", () => {
     const code = text.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n");
     expect(code).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
     expect(text).not.toContain("jeffwlawson");
+  });
+});
+
+/** A release's tarball and its .sha256 in the stubbed release folder, beside 1.2.3's. */
+const attachRelease = (root: string, version: string): void => {
+  const name = TARBALL.replace("1.2.3", version);
+  const tarball = pkgJson(version);
+  fs.writeFileSync(path.join(root, "release", name), tarball);
+  fs.writeFileSync(path.join(root, "release", `${name}.sha256`), `${createHash("sha256").update(tarball).digest("hex")}  ${name}\n`);
+};
+
+describe("upgrade --auto (#862)", { concurrent: true }, () => {
+  type Notification = { readonly severity: string; readonly subject: string; readonly body: string };
+  /** NOTIFY_CMD, a stub recording each call's three arguments, NUL-separated. */
+  const NOTIFY = `printf '%s\\0%s\\0%s\\0' "$1" "$2" "$3" >>"$FAKE/state/notified"`;
+  const notifications = (root: string): Notification[] => {
+    const file = path.join(root, "state", "notified");
+    if (!fs.existsSync(file)) return [];
+    const parts = fs.readFileSync(file, "utf8").split("\0").slice(0, -1);
+    const out: Notification[] = [];
+    for (let i = 0; i < parts.length; i += 3) out.push({ severity: parts[i] ?? "", subject: parts[i + 1] ?? "", body: parts[i + 2] ?? "" });
+    return out;
+  };
+  const dedupFile = (root: string): string => path.join(root, "appdata", "state", "agent-service-notified");
+  const dedup = (root: string): string => (fs.existsSync(dedupFile(root)) ? fs.readFileSync(dedupFile(root), "utf8") : "");
+
+  /** Both machines on 1.2.2 with agent-box-ctl on the box, 1.2.3 the latest, and NOTIFY_CMD the stub, unless `conf` says otherwise. */
+  const autoSetUp = (setup: Setup & { readonly notifyCmd?: boolean; readonly boxCtl?: boolean } = {}): string => {
+    const root = setUp({ ...setup, conf: setup.conf ?? "PACKAGE_SOURCE=owner/repo" });
+    if (setup.notifyCmd !== false) {
+      fs.writeFileSync(path.join(root, "bin", "notify-cmd"), `#!/usr/bin/env bash\necho "notify-cmd $*" >>"$FAKE/state/calls"\n${NOTIFY}\n`, { mode: 0o755 });
+      fs.appendFileSync(path.join(root, "svc", "agent-service.conf"), `NOTIFY_CMD=${root}/bin/notify-cmd\n`);
+    }
+    fs.mkdirSync(path.join(root, "appdata", "state"), { recursive: true });
+    if (setup.boxCtl !== false) withBoxCtl(root);
+    attachRelease(root, "1.2.2");
+    checkUpdate(root, setup.installed ?? "1.2.2", "1.2.3", setup.installed === "1.2.3" ? "up-to-date" : "clean-update");
+    return root;
+  };
+  const auto = (root: string, env: Record<string, string> = {}, args: readonly string[] = []) =>
+    runScript(root, "agent-service.sh", ["upgrade", "--auto", ...args], { HOST_ADAPTER: "unraid", PROMPT_TTY: path.join(root, "no-such-terminal"), ...env });
+  const actionRequired = (root: string): void => {
+    fs.writeFileSync(
+      path.join(root, "check-update.json"),
+      `${JSON.stringify({
+        installedVersion: "1.2.2",
+        latestVersion: "1.2.3",
+        status: "action-required",
+        releaseUrl: "https://github.com/owner/repo/releases/tag/v1.2.3",
+        adopterActions: [{ version: "1.2.3", scope: "per-box", text: "Run install-box.sh again for the new proxy rule.", commit: "abc1234" }],
+      })}\n`,
+    );
+    fs.writeFileSync(
+      path.join(root, "check-update.txt"),
+      "Installed: 1.2.2\nLatest:    1.2.3\nStatus:    action-required: 1 adopter action(s)\n\n1.2.3 (https://github.com/owner/repo/releases/tag/v1.2.3)\n  - Per box: Run install-box.sh again for the new proxy rule. (abc1234)\n",
+    );
+  };
+  const noSecret = (root: string, output: string, calls: readonly string[]): void => {
+    for (const secret of [SECRET, SUDO_PASSWORD]) {
+      expect(output).not.toContain(secret);
+      expect(calls.join("\n")).not.toContain(secret);
+      expect(JSON.stringify(notifications(root))).not.toContain(secret);
+      expect(dedup(root)).not.toContain(secret);
+    }
+  };
+
+  it("exits 0 and prints nothing where the dispatcher is on the latest, telling nothing and touching nothing", async () => {
+    const root = autoSetUp({ installed: "1.2.3" });
+    const { status, output, calls } = await auto(root);
+
+    expect(output).toBe("");
+    expect(status).toBe(0);
+    expect(notifications(root)).toEqual([]);
+    expect(touches(calls)).toEqual([]);
+    expect(calls.filter((call) => /^(curl|ssh|scp|sudo) /.test(call))).toEqual([]);
+  });
+
+  it("holds an upgrade a Per box: action asks for, changing nothing and warning once, listing the version and the action", async () => {
+    const root = autoSetUp();
+    actionRequired(root);
+    const first = await auto(root);
+
+    expect(first.status).toBe(0);
+    expect(touches(first.calls)).toEqual([]);
+    expect(first.calls.filter((call) => /^(curl|ssh|scp|sudo) /.test(call))).toEqual([]);
+    const told = notifications(root);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.severity).toBe("warning");
+    expect(told[0]?.subject).toBe("agent-service: 1.2.3 is held, a release asks for an adopter action");
+    expect(told[0]?.body).toContain("--auto did not upgrade from 1.2.2 to 1.2.3, and changed nothing on either machine");
+    expect(told[0]?.body).toContain("  - Per box: Run install-box.sh again for the new proxy rule. (abc1234)");
+    expect(dedup(root)).toBe("held 1.2.3\n");
+
+    const second = await auto(root);
+    expect(second.status).toBe(0);
+    expect(notifications(root)).toHaveLength(1);
+    expect(touches(second.calls.slice(first.calls.length))).toEqual([]);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.2", "1.2.2"]);
+  });
+
+  it("skips, changing nothing and waiting for nothing, where the worker holds a job", async () => {
+    const root = autoSetUp({ held: [heldJobs(["implement", "owner/app", 7])] });
+    const { status, output, calls } = await auto(root);
+
+    expect(status).toBe(0);
+    expect(output).toContain("The worker holds 1 job(s), so --auto changes nothing now; the next tick tries again:\n  implement on owner/app#7");
+    expect(calls.filter((call) => call.startsWith("sleep"))).toEqual([]);
+    expect(touches(calls)).toEqual([]);
+    expect(calls.filter((call) => /^(curl|ssh|scp|sudo) /.test(call))).toEqual([]);
+    expect(notifications(root)).toEqual([]);
+  });
+
+  it("refuses with an alert, asking for no password, on a box without agent-box-ctl", async () => {
+    const root = autoSetUp({ boxCtl: false });
+    const { status, output, calls } = await auto(root);
+
+    expect(status).toBe(2);
+    expect(output).not.toContain("sudo password");
+    expect(calls.filter((call) => call.startsWith("scp ") || call.startsWith("sudo -S"))).toEqual([]);
+    expect(touches(calls)).toEqual([]);
+    // ssh is run in batch mode, so it asks for no password either.
+    expect(calls.filter((call) => call.startsWith("ssh ")).every((call) => call.includes("BatchMode=yes"))).toBe(true);
+    const told = notifications(root);
+    expect(told.map((note) => note.severity)).toEqual(["alert"]);
+    expect(told[0]?.body).toContain("cannot run /usr/local/sbin/agent-box-ctl with no password, and --auto asks for none");
+    expect(told[0]?.body).toContain("upgrade --sync-box 1.2.3 once, from a terminal");
+  });
+
+  it("upgrades both, runs the fleet check and tells normal where it passes", async () => {
+    const root = autoSetUp();
+    const { status, output, calls } = await auto(root);
+
+    expect(output).toContain("Both machines run 1.2.3 and share the secret.");
+    expect(status).toBe(0);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.3", "1.2.3"]);
+    expect(calls.filter((call) => call.endsWith(" fleet-check"))).toHaveLength(1);
+    expect(notifications(root)).toEqual([
+      { severity: "normal", subject: "agent-service: upgraded to 1.2.3", body: "Both machines run 1.2.3, upgraded from 1.2.2, and share the secret. The fleet check passed." },
+    ]);
+    expect(dedup(root)).toBe("upgraded 1.2.3\n");
+    noSecret(root, output, calls);
+  });
+
+  it("keeps the upgrade and warns, ending non-zero, where the fleet check finds a problem", async () => {
+    const root = autoSetUp();
+    const { status, calls } = await auto(root, { FAKE_FLEET_STATUS: "1" });
+
+    expect(status).toBe(1);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.3", "1.2.3"]);
+    expect(calls.filter((call) => call.includes("install 1.2.2"))).toEqual([]);
+    const told = notifications(root);
+    expect(told.map((note) => [note.severity, note.subject])).toEqual([["warning", "agent-service: upgraded to 1.2.3, but the fleet check found problems"]]);
+    expect(told[0]?.body).toContain("The upgrade is kept, but the fleet check ended with 1");
+  });
+
+  it("rolls both back to the version before and alerts where the fingerprints differ after the restart, and does not try the version again", async () => {
+    const root = autoSetUp();
+    const { status, output, calls } = await auto(root, { FAKE_BROKEN_VERSION: "1.2.3" });
+
+    expect(status).toBe(1);
+    expect(output).toContain("FAILED: the shared secret's fingerprints differ");
+    expect(output).toContain("== --auto: rolling both machines back to 1.2.2");
+    expect([installed(root, "appdata/pkg"), installed(root, "opt")]).toEqual(["1.2.2", "1.2.2"]);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.2", "1.2.2"]);
+    expect(calls).toContain("sudo -n /usr/local/sbin/agent-box-ctl install 1.2.2");
+    // The way back restarts at once: a worker that fails its checks may not answer its held door.
+    expect(calls.filter((call) => call.startsWith("docker exec -i"))).toHaveLength(2);
+    const told = notifications(root);
+    expect(told.map((note) => [note.severity, note.subject])).toEqual([["alert", "agent-service: the upgrade to 1.2.3 failed and was rolled back to 1.2.2"]]);
+    expect(told[0]?.body).toContain("the shared secret's fingerprints differ (ffffffffffffffff on Unraid, 0123456789abcdef on the box)");
+    expect(told[0]?.body).toContain("Rolled back: both machines run 1.2.2 again and share the secret.");
+    expect(calls.filter((call) => call.endsWith(" fleet-check"))).toEqual([]);
+    noSecret(root, output, calls);
+
+    const again = await auto(root, { FAKE_BROKEN_VERSION: "1.2.3" });
+    expect(again.status).toBe(0);
+    expect(again.output).toContain("--auto rolled back from 1.2.3 before, so it does not try it again");
+    // The calls file is the scratch's, so the second run's are the ones after the first's.
+    expect(touches(again.calls.slice(calls.length))).toEqual([]);
+    expect(notifications(root)).toHaveLength(1);
+  });
+
+  it("alerts that the rollback failed too where the version before cannot be installed", async () => {
+    const root = autoSetUp();
+    for (const file of fs.readdirSync(path.join(root, "release")).filter((name) => name.includes("1.2.2"))) fs.rmSync(path.join(root, "release", file));
+    const { status } = await auto(root, { FAKE_BROKEN_VERSION: "1.2.3" });
+
+    expect(status).toBe(1);
+    const told = notifications(root);
+    expect(told.map((note) => [note.severity, note.subject])).toEqual([["alert", "agent-service: the upgrade to 1.2.3 failed, and so did the rollback to 1.2.2"]]);
+    expect(told[0]?.body).toContain("The rollback to 1.2.2 failed too (it ended with 2)");
+  });
+
+  it("tells Unraid's notify script where NOTIFY_CMD is not set, its description on one line", async () => {
+    const root = autoSetUp({ notifyCmd: false, conf: "PACKAGE_SOURCE=owner/repo\nUNRAID_NOTIFY=$FAKE/bin/unraid-notify" });
+    fs.writeFileSync(path.join(root, "bin", "unraid-notify"), `#!/usr/bin/env bash\necho "unraid-notify $*" >>"$FAKE/state/calls"\n`, { mode: 0o755 });
+    actionRequired(root);
+    const { status, calls } = await auto(root);
+
+    expect(status).toBe(0);
+    const told = calls.filter((call) => call.startsWith("unraid-notify "));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatch(/^unraid-notify -e agent-service -s agent-service: 1\.2\.3 is held, a release asks for an adopter action -d --auto did not upgrade .* - Per box: Run install-box\.sh again for the new proxy rule\. \(abc1234\) -i warning$/);
+  });
+
+  it("prints the notification where neither NOTIFY_CMD nor Unraid's notify script is there", async () => {
+    const root = autoSetUp({ notifyCmd: false, conf: "PACKAGE_SOURCE=owner/repo\nUNRAID_NOTIFY=$FAKE/bin/no-such-notify" });
+    actionRequired(root);
+    const { status, output } = await auto(root);
+
+    expect(status).toBe(0);
+    expect(output).toContain("[warning] agent-service: 1.2.3 is held, a release asks for an adopter action\n--auto did not upgrade");
+    expect(dedup(root)).toBe("held 1.2.3\n");
+  });
+
+  it.each([[["--now"]], [["--sync-box"]], [["1.2.3"]]])("refuses --auto with %j, changing nothing", async (args) => {
+    const root = autoSetUp();
+    const { status, output, calls } = await auto(root, {}, args);
+
+    expect(status).toBe(2);
+    expect(output).toContain("--auto [--no-fleet-check]");
+    expect(touches(calls)).toEqual([]);
+    expect(notifications(root)).toEqual([]);
   });
 });

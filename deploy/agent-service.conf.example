@@ -92,6 +92,18 @@
 # from, with the WORKER_SECRET set in it.
 #CONTAINER=agent-dispatcher
 
+# --- Scheduled upgrades: agent-service.sh upgrade --auto -----------------------
+
+# What --auto tells the operator through: a command, run with three arguments,
+# the severity (normal, warning or alert), a subject and a body, and nothing on
+# its stdin. None of them holds a secret. Unset, it is Unraid's own notifier,
+# UNRAID_NOTIFY, where that is executable, so the notification goes to the
+# agents set up in Settings > Notification Settings; elsewhere it is printed. Each
+# event is told once a version: what was told is remembered in
+# STATE_DIR/agent-service-notified.
+#NOTIFY_CMD=/boot/config/agent-service/notify-me.sh
+#UNRAID_NOTIFY=/usr/local/emhttp/webGui/scripts/notify
+
 # --- The box ------------------------------------------------------------------
 
 # Node (from nodejs.org, linux-x64 only) and the agent's CLI the worker installs.

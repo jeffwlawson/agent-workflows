@@ -1384,9 +1384,11 @@ the Funnel.
 
 ```bash
 bash /boot/config/agent-service/agent-service.sh upgrade [--now] [--sync-box] [--no-fleet-check] latest|<version>
+bash /boot/config/agent-service/agent-service.sh upgrade --auto [--no-fleet-check]
 ```
 
-(`upgrade.sh`, the compatibility shim, takes the same and runs the same.)
+(`upgrade.sh`, the compatibility shim, takes the same and runs the same. `--auto`, for a schedule,
+is under *Upgrading on a schedule*, below.)
 
 `latest` is the version the update check names ([*The update check*](#the-update-check)), asked
 in the dispatcher's container as `agent-service.sh check-update` asks it; where a release since the
@@ -1504,6 +1506,62 @@ After every upgrade of both:
    file an issue naming the release, the repository and what broke.
 
 The routine starts no setup check by itself; each is a label a person adds.
+
+**Moving an existing box onto the control helper**, once, so no upgrade asks for a password
+again: on Unraid, copy the release's deploy tree to `/boot/config/agent-service/` (keeping
+`agent-service.conf` and `known_hosts`), set `BOX_SSH_KEY` in `agent-service.conf` to a key the
+box's `BOX_SSH_USER` accepts, and run, from a terminal,
+
+```bash
+bash /boot/config/agent-service/agent-service.sh upgrade --sync-box latest
+```
+
+It asks for the box's `sudo` password one last time, and its `install-box.sh` installs
+`/usr/local/sbin/agent-box-ctl`, `/etc/agent-service/box.conf` and
+`/etc/sudoers.d/agent-workflows-upgrade`. Check with `agent-service.sh check-update`, then an
+`agent-service.sh upgrade latest` that asks for nothing.
+
+**Upgrading on a schedule** is `agent-service.sh upgrade --auto` (#862, ADR 0013): the same
+upgrade to the latest release, for an Unraid User Script, a `systemd.timer` or `cron`, with
+nobody at it. Schedule it only once a manual `upgrade latest` asks for nothing. On Unraid, a User
+Script on a schedule of your choosing (daily, say) holding
+
+```bash
+bash /boot/config/agent-service/agent-service.sh upgrade --auto
+```
+
+It asks for nothing: ssh runs in batch mode, and a box without the control helper is refused with
+an alert, never a password prompt. Each run, in order:
+
+- **Up to date**: it exits `0` and prints nothing.
+- **Any `Adopter-Action`** between the installed version and the latest, of any scope (`Per box:`,
+  `Per App:`, `Per repository:` or none): it changes nothing on either machine, tells a `warning`
+  listing the version and each action as `check-update` prints them, and exits `0`. A person
+  does each action and upgrades by hand (`--sync-box` for a `Per box:` one); a box's base is never
+  changed unattended.
+- **The worker holds a job** on its held door: it changes nothing and exits `0`, without waiting
+  `IDLE_WAIT_MINUTES`; the next run tries again. An interactive upgrade still waits.
+- **A step fails once a package is installed** (an install, a restart, either check, the
+  versions or the shared secret's fingerprints): it rolls both machines back to the version the
+  dispatcher had, by the same upgrade at that version, keeping this tree's scripts and, where a
+  service was restarted already, restarting without waiting; then tells an `alert` naming the
+  failure and whether the rollback worked, and exits `1`. Later runs do not try that version
+  again; upgrade to it by hand, or wait for the next release. A rollback needs the earlier
+  release's tarball, as any rollback does.
+- **Both match**: it runs the fleet check. Where it passes, it tells `normal` and exits `0`; where
+  it finds a problem or cannot read a repository, it keeps the upgrade, tells a `warning` with the
+  repositories that are not `ok`, and exits with the fleet check's code.
+- **A refusal** (a setting missing, the dispatcher's container not answering, `check-update`
+  failing) changes nothing, tells an `alert` and exits `2`.
+
+**Its notifications** go to `NOTIFY_CMD` in `agent-service.conf`: a command run with the
+severity (`normal`, `warning` or `alert`), a subject and a body as its three arguments. Unset, on
+Unraid it is Unraid's own `/usr/local/emhttp/webGui/scripts/notify`, where that is executable,
+so they reach the agents in *Settings > Notification Settings*; elsewhere they are printed. Each
+event is told once a version: what was told is kept in `agent-service-notified` in the
+dispatcher's state folder (`STATE_DIR`), so a held release warns once, not on every run. A
+notification that could not be sent is not recorded, so the next run sends it. None carries a
+secret: each is versions, the actions' text, the checks' findings and the fleet check's lines.
 
 **After a reboot the chain comes back on its own**, as #374 showed with the prototype, the same
 chain of units and scripts: the array

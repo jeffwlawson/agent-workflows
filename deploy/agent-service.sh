@@ -10,6 +10,11 @@
 #                           both machines to <version>, or the latest release,
 #                           in lockstep, on the release's own deploy scripts,
 #                           then the fleet check
+#   upgrade --auto [--no-fleet-check]
+#                           the same to the latest release, for a schedule:
+#                           asks for nothing, holds on any Adopter-Action,
+#                           skips while the worker holds a job, rolls both
+#                           back where a check fails, and tells NOTIFY_CMD
 #   check                   the host's read-only checks
 #   status [<count>]        what the loop is running now; read-only
 #   fleet-check             doctor for every repository the service serves

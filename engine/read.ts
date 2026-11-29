@@ -70,9 +70,14 @@ export interface LabelledIssue {
 
 /** A check run on a commit. `conclusion` is `null` until it completes. */
 export interface CheckRun {
+  readonly id: number;
   readonly name: string;
   readonly status: string;
   readonly conclusion: string | null;
+  /** The slug of the app that created it, `""` where GitHub names none: two apps may each have a check of one name. */
+  readonly app: string;
+  /** When it started, as GitHub spells it, `null` where it has not or GitHub does not say. */
+  readonly startedAt: string | null;
 }
 
 /** A commit status as the combined endpoint gives it: the latest one per context. */
@@ -90,6 +95,12 @@ export interface WorkflowRun {
   readonly url: string;
   /** The path of every reusable workflow it calls, `owner/repo/.github/workflows/<file>@<ref>`. */
   readonly referencedWorkflows: readonly string[];
+  /** The id of the workflow it is a run of: every run of one workflow file shares it. */
+  readonly workflowId: number;
+  /** The event that triggered it, `push`, `pull_request` and so on. */
+  readonly event: string;
+  /** When it was created, as GitHub spells it. */
+  readonly createdAt: string;
 }
 
 /** A comment on a pull request's conversation, as far as a record naming it needs it. */
@@ -378,6 +389,18 @@ interface RawWorkflowRun {
   readonly conclusion: string | null;
   readonly html_url: string;
   readonly referenced_workflows?: readonly { readonly path: string }[] | null;
+  readonly workflow_id: number;
+  readonly event: string;
+  readonly created_at: string;
+}
+
+interface RawCheckRun {
+  readonly id: number;
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly app?: { readonly slug?: string | null } | null;
+  readonly started_at?: string | null;
 }
 
 interface ThreadPage {
@@ -878,10 +901,13 @@ export const githubReader = (repo: string, transport: Transport): GitHubReader =
         .filter((pr) => pr.labels.includes(label)),
     checkRuns: (sha) =>
       paged(`/repos/${repo}/commits/${sha}/check-runs`, (page) =>
-        (page as { readonly check_runs: readonly CheckRun[] }).check_runs.map((run) => ({
+        (page as { readonly check_runs: readonly RawCheckRun[] }).check_runs.map((run) => ({
+          id: run.id,
           name: run.name,
           status: run.status,
           conclusion: run.conclusion,
+          app: run.app?.slug ?? "",
+          startedAt: run.started_at ?? null,
         })),
       ),
     latestStatuses: (sha) =>
@@ -900,6 +926,9 @@ export const githubReader = (repo: string, transport: Transport): GitHubReader =
           conclusion: run.conclusion,
           url: run.html_url,
           referencedWorkflows: (run.referenced_workflows ?? []).map((called) => called.path),
+          workflowId: run.workflow_id,
+          event: run.event,
+          createdAt: run.created_at,
         })),
       ),
     failedJobLogs: async (runId) => {

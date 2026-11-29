@@ -2305,6 +2305,13 @@ hold both; the `agent-review` and `agent-merge` statuses, the loop's answers rat
 run `SELF_RUN_ID`, a run whose workflow is named `Agent …`, or one that calls the loop's reusable
 workflows.
 
+Then each check and each workflow is judged by its latest run on the commit (#873), as branch
+protection judges a required check: a check run by its app and name, the one that started last,
+and a workflow run by its workflow and triggering event, the one created last, the higher id
+breaking a tie either way. A superseded run, such as one a `cancel-in-progress` workflow cancelled,
+is read nowhere below: not by the wait, the word, the evidence or the log tail. A cancelled or
+failed run that is the latest of its key still reads `red`.
+
 - **The wait.** Up to 15 minutes, ending as soon as nothing it can see is pending: no check run
   unfinished (one waiting on an environment's reviewers aside), no status `pending`, and no
   workflow run unfinished (one waiting for approval aside, since it cannot start until a human

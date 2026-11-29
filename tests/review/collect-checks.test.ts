@@ -61,8 +61,20 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   ...over,
 });
 
-const done = (name: string, conclusion = "success"): CheckRun => ({ name, status: "completed", conclusion });
-const running = (name: string, status: string): CheckRun => ({ name, status, conclusion: null });
+/** What tells two check runs of one name apart (#873): which app made each, when each started, and its id. */
+type CheckOver = Partial<Pick<CheckRun, "id" | "app" | "startedAt">>;
+let checkIds = 0;
+const check = (name: string, status: string, conclusion: string | null, over: CheckOver): CheckRun => ({
+  id: (checkIds += 1),
+  name,
+  status,
+  conclusion,
+  app: "github-actions",
+  startedAt: null,
+  ...over,
+});
+const done = (name: string, conclusion = "success", over: CheckOver = {}): CheckRun => check(name, "completed", conclusion, over);
+const running = (name: string, status: string, over: CheckOver = {}): CheckRun => check(name, status, null, over);
 
 /**
  * This job's own check run and a sibling agent's, both excluded, and both
@@ -80,13 +92,28 @@ const CHECKS: readonly CheckRun[] = [
 /** What a commit no CI ran on looks like from inside the review: only the loop's own. */
 const NO_CI: readonly CheckRun[] = [running(SELF_CHECK, "in_progress"), running("fix / fix", "queued")];
 
-const run = (id: number, name: string, status: string, conclusion: string | null = null, referencedWorkflows: readonly string[] = []): WorkflowRun => ({
+/**
+ * A workflow run, by default a run of a workflow of its own (its id as the
+ * workflow's), so runs that name no workflow never supersede each other.
+ */
+const run = (
+  id: number,
+  name: string,
+  status: string,
+  conclusion: string | null = null,
+  referencedWorkflows: readonly string[] = [],
+  over: Partial<Pick<WorkflowRun, "workflowId" | "event" | "createdAt">> = {},
+): WorkflowRun => ({
   id,
   name,
   status,
   conclusion,
   url: `${RUNS}/${id}`,
   referencedWorkflows,
+  workflowId: id,
+  event: "pull_request",
+  createdAt: "2026-11-28T23:00:00Z",
+  ...over,
 });
 
 /** A status as the loop's fake holds them: newest first, of which the reader gives the latest per context. */
@@ -722,6 +749,142 @@ describe("review:collect-checks tails the failed runs' logs", () => {
     github.jobLogs.set(109, ["2026-10-08T10:00:00.0000000Z broke\n"]);
 
     expect((await collect()).evidence).toContain("### Failure output: run 109\n```\nbroke\n```");
+  });
+});
+
+/**
+ * #873: each check and each workflow is judged by its latest run on the
+ * commit, as branch protection judges a required check, so a run that a newer
+ * run of the same check or workflow superseded is not read at all.
+ */
+describe("review:collect-checks judges each check and workflow by its latest run", () => {
+  const at = (second: number): string => `2026-11-28T23:06:${String(second).padStart(2, "0")}Z`;
+  const comparison = (workflowRun: number, status: string, conclusion: string | null, second: number): WorkflowRun =>
+    run(workflowRun, "Prompt evals", status, conclusion, [], { workflowId: 9, createdAt: at(second) });
+
+  it("is green when a cancelled check run was superseded by a newer passing one, and lists the passing one", async () => {
+    set({ checks: [...CHECKS, done("comparison", "cancelled", { startedAt: at(32) }), done("comparison", "success", { startedAt: at(35) })] });
+    const { evidence, result } = await collect();
+    const lines = evidence.split("\n");
+
+    expect(result).toBe("green");
+    expect(lines).toContain("- comparison: success");
+    expect(lines).not.toContain("- comparison: cancelled");
+  });
+
+  it("takes the higher id as the later check run where start times tie or are missing", async () => {
+    set({ checks: [...CHECKS, done("comparison", "success", { id: 900 }), done("comparison", "failure", { id: 901 })] });
+
+    expect((await collect()).result).toBe("red");
+
+    set({ checks: [...CHECKS, done("comparison", "failure", { id: 900, startedAt: at(32) }), done("comparison", "success", { id: 901, startedAt: at(32) })] });
+
+    expect((await collect()).result).toBe("green");
+  });
+
+  it("is green when a cancelled workflow run was superseded by a newer passing run of the same workflow and event", async () => {
+    set({ checks: NO_CI, runs: [comparison(1, "completed", "cancelled", 32), comparison(2, "completed", "success", 35)] });
+    const { evidence, result } = await collect();
+
+    expect(result).toBe("green");
+    expect(evidence).not.toContain("did not pass");
+    expect(evidence).not.toContain(`${RUNS}/1`);
+  });
+
+  it.each(["cancelled", "failure"])("is still red for a %s check run or workflow run that nothing newer superseded", async (conclusion) => {
+    set({ checks: [...CHECKS, done("comparison", "success", { startedAt: at(32) }), done("comparison", conclusion, { startedAt: at(35) })] });
+
+    expect((await collect()).result).toBe("red");
+
+    set({ checks: NO_CI, runs: [comparison(1, "completed", "success", 32), comparison(2, "completed", conclusion, 35)] });
+    const { evidence, result } = await collect();
+
+    expect(result).toBe("red");
+    expect(evidence.split("\n")).toContain(`- Prompt evals: ${conclusion}, ${RUNS}/2`);
+  });
+
+  it("keeps the event in a workflow's key: a failing push run is not hidden by a newer passing pull_request run", async () => {
+    set({
+      checks: NO_CI,
+      runs: [
+        run(1, "CI", "completed", "failure", [], { workflowId: 9, event: "push", createdAt: at(32) }),
+        run(2, "CI", "completed", "success", [], { workflowId: 9, event: "pull_request", createdAt: at(35) }),
+      ],
+    });
+    const { evidence, result } = await collect();
+
+    expect(result).toBe("red");
+    expect(evidence.split("\n")).toContain(`- CI: failure, ${RUNS}/1`);
+  });
+
+  it("judges check runs of one name from different apps apart", async () => {
+    set({ checks: [...CHECKS, done("build", "failure", { app: "circleci-checks", startedAt: at(32) }), done("build", "success", { startedAt: at(35) })] });
+
+    expect((await collect()).result).toBe("red");
+  });
+
+  it("does not tail a superseded failed run's log, and still tails the latest one's", async () => {
+    set({
+      checks: NO_CI,
+      runs: [
+        comparison(1, "completed", "failure", 32),
+        comparison(2, "completed", "success", 35),
+        run(3, "CI", "completed", "failure", [], { workflowId: 7, createdAt: at(32) }),
+      ],
+    });
+    github.jobLogs.set(1, ["2026-11-28T23:06:33.0000000Z superseded broke\n"]);
+    github.jobLogs.set(3, ["2026-11-28T23:06:33.0000000Z ci broke\n"]);
+    const { evidence } = await collect();
+
+    expect(evidence).not.toContain("superseded broke");
+    expect(evidence).not.toContain("### Failure output: Prompt evals");
+    expect(evidence).toContain("### Failure output: CI\n```\nci broke\n```");
+  });
+
+  it("does not wait for a superseded run that has not completed", async () => {
+    set({
+      checks: [...CHECKS, running("comparison", "in_progress", { startedAt: at(32) }), done("comparison", "success", { startedAt: at(35) })],
+      runs: [comparison(1, "in_progress", null, 32), comparison(2, "completed", "success", 35)],
+    });
+    const { evidence, result, log } = await collect();
+
+    expect(log).not.toContain("Waiting for");
+    expect(evidence).not.toContain("Still running after");
+    expect(result).toBe("green");
+  });
+
+  /** A loop job never supersedes CI, nor CI a loop job: the loop's own are dropped before the reduction. */
+  it("never lets one of the loop's own runs supersede a CI run", async () => {
+    set({
+      checks: [...CHECKS, done("fix / fix", "success", { startedAt: at(40) })],
+      runs: [run(1, "CI", "completed", "failure", [], { workflowId: 9, createdAt: at(32) }), run(SELF_RUN_ID, "CI", "in_progress", null, [], { workflowId: 9, createdAt: at(40) })],
+    });
+
+    expect((await collect()).result).toBe("red");
+  });
+
+  /** The commit from PR #872's slice 2: `comparison` cancelled by an `edited` event, then passing twice, and `verify` passing. */
+  it("is green on #872's slice 2", async () => {
+    set({
+      checks: [
+        running(SELF_CHECK, "in_progress"),
+        done("verify", "success", { startedAt: at(33) }),
+        done("comparison", "cancelled", { id: 141149707380, startedAt: at(32) }),
+        done("comparison", "success", { id: 141149707390, startedAt: at(36) }),
+        done("comparison", "success", { id: 141150000000, startedAt: "2026-11-28T23:10:20Z" }),
+      ],
+      runs: [
+        run(46199962011, "Prompt evals", "completed", "cancelled", [], { workflowId: 9, createdAt: at(32) }),
+        run(46199963788, "Prompt evals", "completed", "success", [], { workflowId: 9, createdAt: at(35) }),
+        run(46200314155, "Prompt evals", "completed", "success", [], { workflowId: 9, createdAt: "2026-11-28T23:10:15Z" }),
+        run(46199962000, "CI", "completed", "success", [], { workflowId: 8, createdAt: at(32) }),
+      ],
+    });
+    const { evidence, result } = await collect();
+
+    expect(result).toBe("green");
+    expect(files.get("ci_result.txt")).toBe("green\n");
+    expect(evidence).not.toContain("cancelled");
   });
 });
 

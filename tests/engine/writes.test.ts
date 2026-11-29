@@ -1078,13 +1078,14 @@ describe("githubReader", () => {
     const { transport, sent } = recording((s) =>
       "rest" in s && s.rest.path.endsWith("page=1")
         ? { total_count: 101, check_runs: Array.from({ length: 100 }, (_, i) => ({ name: `c${i}`, status: "completed", conclusion: "success", id: i })) }
-        : { total_count: 101, check_runs: [{ name: "last", status: "queued", conclusion: null, id: 100 }] },
+        : { total_count: 101, check_runs: [{ name: "last", status: "queued", conclusion: null, id: 100, app: { slug: "github-actions" }, started_at: "2026-11-28T23:06:32Z" }] },
     );
 
     const runs = await githubReader(REPO, transport).checkRuns(SHA);
 
     expect(runs).toHaveLength(101);
-    expect(runs[100]).toEqual({ name: "last", status: "queued", conclusion: null });
+    expect(runs[100]).toEqual({ id: 100, name: "last", status: "queued", conclusion: null, app: "github-actions", startedAt: "2026-11-28T23:06:32Z" });
+    expect(runs[0]).toEqual({ id: 0, name: "c0", status: "completed", conclusion: "success", app: "", startedAt: null });
     expect(paths(sent)).toEqual([`/repos/o/r/commits/${SHA}/check-runs?per_page=100&page=1`, `/repos/o/r/commits/${SHA}/check-runs?per_page=100&page=2`]);
   });
 
@@ -1231,14 +1232,34 @@ describe("githubReader", () => {
     const { transport, sent } = recording(() => ({
       total_count: 2,
       workflow_runs: [
-        { id: 1, name: "CI", status: "completed", conclusion: "failure", html_url: "https://u/1", referenced_workflows: [{ path: "o/agent-workflows/.github/workflows/fix.yml@v1" }] },
-        { id: 2, name: null, status: "queued", conclusion: null, html_url: "https://u/2" },
+        {
+          id: 1,
+          name: "CI",
+          status: "completed",
+          conclusion: "failure",
+          html_url: "https://u/1",
+          referenced_workflows: [{ path: "o/agent-workflows/.github/workflows/fix.yml@v1" }],
+          workflow_id: 77,
+          event: "push",
+          created_at: "2026-11-28T23:06:32Z",
+        },
+        { id: 2, name: null, status: "queued", conclusion: null, html_url: "https://u/2", workflow_id: 78, event: "pull_request", created_at: "2026-11-28T23:06:35Z" },
       ],
     }));
 
     expect(await githubReader(REPO, transport).workflowRuns(SHA)).toEqual([
-      { id: 1, name: "CI", status: "completed", conclusion: "failure", url: "https://u/1", referencedWorkflows: ["o/agent-workflows/.github/workflows/fix.yml@v1"] },
-      { id: 2, name: "", status: "queued", conclusion: null, url: "https://u/2", referencedWorkflows: [] },
+      {
+        id: 1,
+        name: "CI",
+        status: "completed",
+        conclusion: "failure",
+        url: "https://u/1",
+        referencedWorkflows: ["o/agent-workflows/.github/workflows/fix.yml@v1"],
+        workflowId: 77,
+        event: "push",
+        createdAt: "2026-11-28T23:06:32Z",
+      },
+      { id: 2, name: "", status: "queued", conclusion: null, url: "https://u/2", referencedWorkflows: [], workflowId: 78, event: "pull_request", createdAt: "2026-11-28T23:06:35Z" },
     ]);
     expect(paths(sent)).toEqual([`/repos/o/r/actions/runs?head_sha=${SHA}&per_page=100&page=1`]);
   });

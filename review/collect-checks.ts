@@ -210,7 +210,7 @@ const waitForChecks = async (github: GitHubReader, sha: string, filters: Filters
   for (;;) {
     let checks: readonly CheckRun[];
     try {
-      checks = (await github.checkRuns(sha)).filter(filters.check);
+      checks = latestChecks((await github.checkRuns(sha)).filter(filters.check));
     } catch (error) {
       console.log(
         `::error::Could not read check runs for ${sha}. It is not the caller's \`checks: read\` grant: a caller granting less than this job declares fails the run before any job starts, so a token that got this far holds the read (jeffwlawson/agent-workflows docs/ADOPTING.md §4). Reviewing without CI evidence.`,
@@ -221,7 +221,7 @@ const waitForChecks = async (github: GitHubReader, sha: string, filters: Filters
       return;
     }
     const statuses = (await orNothing(() => github.latestStatuses(sha))).filter(filters.status);
-    const runs = (await orNothing(() => github.workflowRuns(sha))).filter(filters.run).map(classify);
+    const runs = latestRuns((await orNothing(() => github.workflowRuns(sha))).filter(filters.run)).map(classify);
 
     const pending =
       checks.filter((run) => run.status !== "completed" && run.status !== "waiting").length +
@@ -260,7 +260,7 @@ const checkRunsWord = async (github: GitHubReader, sha: string, filters: Filters
   evidence.push("Checks on this commit:");
   let checks: readonly CheckRun[];
   try {
-    checks = (await github.checkRuns(sha)).filter(filters.check);
+    checks = latestChecks((await github.checkRuns(sha)).filter(filters.check));
   } catch (error) {
     evidence.push("- (could not read check runs)");
     console.log(
@@ -330,7 +330,7 @@ const workflowRunsWord = async (
 ): Promise<{ readonly word: Word; readonly listed: readonly Run[] }> => {
   let runs: readonly Run[];
   try {
-    runs = (await github.workflowRuns(sha)).filter(filters.run).map(classify);
+    runs = latestRuns((await github.workflowRuns(sha)).filter(filters.run)).map(classify);
   } catch (error) {
     // A 403 is the token's Actions permission (#632): on the service the
     // App's, which an installation may not have accepted. Or a rate limit,
@@ -438,6 +438,51 @@ const classify = (run: WorkflowRun): Run => ({
   awaiting: run.status === "action_required" || run.status === "waiting" || run.conclusion === "action_required",
   failed: run.status === "completed" && !["success", "neutral", "skipped", "action_required"].includes(run.conclusion ?? ""),
 });
+
+/**
+ * Each check and each workflow by its **latest run** on the commit (#873), as
+ * `latestStatuses` gives one status per context and as branch protection
+ * judges a required check. Without it a run that a newer one superseded, such
+ * as one a `cancel-in-progress` workflow cancelled when the pull request was
+ * edited, read `red` on a commit whose every check had passed, for good: a
+ * re-run of the review read it again. The check-runs endpoint already keeps
+ * the latest attempt within a suite, but every new workflow run is a new
+ * suite.
+ *
+ * It runs after the loop's own are dropped, so a loop job never supersedes a
+ * CI run nor is superseded by one. No conclusion is special: a cancelled run
+ * that is the latest of its key still reads as it did.
+ */
+const latest = <T extends { readonly id: number }>(items: readonly T[], key: (item: T) => string, at: (item: T) => string | null): readonly T[] => {
+  const time = (item: T): number => {
+    const parsed = Date.parse(at(item) ?? "");
+    return Number.isNaN(parsed) ? -Infinity : parsed;
+  };
+  const kept = new Map<string, T>();
+  for (const item of items) {
+    const held = kept.get(key(item));
+    const later = held === undefined || time(item) > time(held) || (time(item) === time(held) && item.id > held.id);
+    if (later) kept.set(key(item), item);
+  }
+  const keep = new Set(kept.values());
+  return items.filter((item) => keep.has(item));
+};
+
+/**
+ * A check run is keyed by its app and its name, since two apps may each have
+ * a check of one name, and the latest is the one that started last.
+ */
+const latestChecks = (checks: readonly CheckRun[]): readonly CheckRun[] =>
+  latest(checks, (run) => JSON.stringify([run.app, run.name]), (run) => run.startedAt);
+
+/**
+ * A workflow run is keyed by its workflow and the event that triggered it,
+ * and the latest is the one created last. The event is in the key on purpose:
+ * a failing `push` run of CI is not hidden by a passing `pull_request` run of
+ * it on the same commit.
+ */
+const latestRuns = (runs: readonly WorkflowRun[]): readonly WorkflowRun[] =>
+  latest(runs, (run) => JSON.stringify([run.workflowId, run.event]), (run) => run.createdAt);
 
 /** What `read` returns, or nothing where it fails: the reads after the wait say why. */
 const orNothing = async <T>(read: () => Promise<readonly T[]>): Promise<readonly T[]> => {

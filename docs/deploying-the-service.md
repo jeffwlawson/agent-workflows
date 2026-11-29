@@ -887,12 +887,15 @@ Review, fix and update-branch post no run link on the service. The id is no cred
 minted only for a request signed with the shared secret.
 
 The run index, `deploy/box/runs.sh`, lists the runs on the worker's machine from their
-summaries. Run it there as root, as `check-box.sh` is, since `WORK_DIR` is the worker user's alone:
-`sudo bash runs.sh` prints the 20 most recent runs, newest first, one line each: when it started,
-its job id, its workflow, the repository and number, `ok` or `FAILED` and how each phase ended,
-and how long it took (to when its summary was written). `sudo bash runs.sh 50` lists 50, and
-`sudo bash runs.sh <id>` prints that run's directory and its phases in full, or says no run has
-the id. A run with no `summary.json`, or one that does not parse, is listed as such: a run that
+summaries. Run it there as root, as `check-box.sh` is, since `WORK_DIR` is the worker user's alone.
+On a box with the control helper (#860) that is `sudo agent-box-ctl runs`, which runs the copy the
+last install put in `/usr/local/lib/agent-service`; an upgrade copies nothing to such a box's
+home, so a `~/runs.sh` there is whatever the box last had. On a box from before the helper it is
+`sudo bash runs.sh`, the copy the upgrade puts in the box's home. Either prints the 20 most recent
+runs, newest first, one line each: when it started, its job id, its workflow, the repository and
+number, `ok` or `FAILED` and how each phase ended, and how long it took (to when its summary was
+written). Given `50` it lists 50, and given a run's `<id>` it prints that run's directory and its
+phases in full, or says no run has the id. A run with no `summary.json`, or one that does not parse, is listed as such: a run that
 died before it wrote its summary is the one you are most likely looking for. It reads only the
 summaries, so it prints no log text and no token, and nothing outside `WORK_DIR/runs`.
 
@@ -1513,9 +1516,11 @@ again: on Unraid, copy the release's deploy tree to `/boot/config/agent-service/
 box's `BOX_SSH_USER` accepts, and run, from a terminal,
 
 ```bash
-bash /boot/config/agent-service/agent-service.sh upgrade --sync-box latest
+bash /boot/config/agent-service/agent-service.sh upgrade --sync-box <version>
 ```
 
+naming the release, not `latest`: `latest` is asked of the dispatcher's installed package, and a
+package from before the update check (v0.9.20 or older) has no `check-update`, so the run refuses.
 It asks for the box's `sudo` password one last time, and its `install-box.sh` installs
 `/usr/local/sbin/agent-box-ctl`, `/etc/agent-service/box.conf` and
 `/etc/sudoers.d/agent-workflows-upgrade`. Check with `agent-service.sh check-update`, then an

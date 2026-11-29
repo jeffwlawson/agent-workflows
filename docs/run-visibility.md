@@ -7,6 +7,11 @@ Anything not confirmed from a primary source is marked **UNVERIFIED**. Nothing h
 a real machine: I did not ssh to, probe or otherwise touch the Unraid server or the agent box, and
 every statement about how they behave comes from the repo's docs and code.
 
+Note, 2026-11-29: the deploy scripts this cites under `deploy/unraid/` have since moved (#872): the
+box's (`install-box.sh`, `check-box.sh`, `runs.sh`, `upgrade-box.sh`) to `deploy/box/`, and the
+Unraid ones to `deploy/host/unraid/`, with shims at the Unraid scripts' old names. The paths and lines below
+are as of the commit named above, read there with `git show <commit>:<path>`.
+
 This is a long-term, low-priority options survey, not a build request. Nothing in it is a decision.
 
 Short forms: `DS` = `docs/deploying-the-service.md`; `CTX` = `CONTEXT.md`. Other paths are written

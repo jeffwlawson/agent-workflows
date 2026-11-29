@@ -7,6 +7,11 @@ meaning an upgrade per repository, and without every repository's toolchain mean
 box? Repo claims carry a `file:line`. Claims about outside tools that were not checked against their
 own documentation in this session are marked **UNVERIFIED**. Nothing here was run on a machine.
 
+Note, 2026-11-29: the deploy scripts this cites under `deploy/unraid/` have since moved (#872): the
+box's (`install-box.sh`, `check-box.sh`, `runs.sh`, `upgrade-box.sh`) to `deploy/box/`, and the
+Unraid ones to `deploy/host/unraid/`, with shims at the Unraid scripts' old names. The paths and lines below
+are as of the commit named above, read there with `git show <commit>:<path>`.
+
 ## Summary
 
 1. **On the service, a repository already has no version of its own.** The dispatcher stamps its

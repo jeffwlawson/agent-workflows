@@ -5,6 +5,11 @@ read from the main checkout, after a first pass at `fe1da7e`. Every claim carrie
 `file:line`, or a URL fetched on this date. Anything not confirmed from a primary source is marked
 **UNVERIFIED**. Nothing here was run against a real machine.
 
+Note, 2026-11-29: the deploy scripts this cites under `deploy/unraid/` have since moved (#872): the
+box's (`install-box.sh`, `check-box.sh`, `runs.sh`, `upgrade-box.sh`) to `deploy/box/`, and the
+Unraid ones to `deploy/host/unraid/`, with shims at the Unraid scripts' old names. The paths and lines below
+are as of the commit named above, read there with `git show <commit>:<path>`.
+
 Changes on main since `fe1da7e` that touch this document, and what each does to it:
 
 - `upgrade.sh` gained one thing: it also copies the new `runs.sh` to the box when it is beside it

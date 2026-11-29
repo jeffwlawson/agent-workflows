@@ -86,7 +86,11 @@ before it changes anything, writes the proxy's allowlist (`/etc/tinyproxy/allowl
 the base plus what the settings ask for, and restarts `tinyproxy` only when the list changed.
 `upgrade-box.sh` touches neither packages nor the proxy. `check-box.sh` fails for a package or
 host the settings ask for that the box lacks. A line added to the allowlist by hand is dropped by
-the next `install-box.sh`: set it in `agent-service.conf` instead.
+the next `install-box.sh`: set it in `agent-service.conf` instead. `install-box.sh` keeps the box's
+settings in `/etc/agent-service/box.conf`, root's, which its control helper reads (#860, below)
+and which it reads itself before the conf beside it: on a box with the helper, which an upgrade
+copies no conf to, edit them there, with `sudo`, and re-run `install-box.sh` through
+`agent-service.sh upgrade --sync-box <version>`.
 
 ### Installing the package
 
@@ -1377,7 +1381,7 @@ the Funnel.
 **Upgrading both** is one command, run as root on Unraid, and needs no token:
 
 ```bash
-bash /boot/config/agent-service/agent-service.sh upgrade [--now] [--no-fleet-check] latest|<version>
+bash /boot/config/agent-service/agent-service.sh upgrade [--now] [--sync-box] [--no-fleet-check] latest|<version>
 ```
 
 (`upgrade.sh`, the compatibility shim, takes the same and runs the same.)
@@ -1399,21 +1403,47 @@ script or a service is touched. A release published before the bundle (its downl
 keeps the scripts the host has, which then install that release's package, so a rollback across
 that line still runs.
 
-Then it downloads the release's tarball and its `.sha256` once, on Unraid (the tokenless install,
-above, from the repository `PACKAGE_SOURCE` names in `agent-service.conf`), checks it, and copies
-it to the box over ssh as `BOX_SSH_USER`, with the box's `upgrade-box.sh`, `check-box.sh`, the run
+Then it downloads the release's tarball and its `.sha256` on Unraid (the tokenless install,
+above, from the repository `PACKAGE_SOURCE` names in `agent-service.conf`) and checks it. Where the
+box has its **control helper** (#860, ADR 0013), the box downloads and checks the release itself
+and nothing is copied to it: `install-box.sh` installs `/usr/local/sbin/agent-box-ctl`, root's and
+mode 755, the box's scripts it runs in `/usr/local/lib/agent-service`, and its settings in
+`/etc/agent-service/box.conf`, root's and mode 644, and, where `BOX_SSH_USER` is set, gives that
+account the helper alone with no `sudo` password, by `/etc/sudoers.d/agent-workflows-upgrade`,
+which `visudo -c` checks before it is put in place (where `visudo` refuses it, the run stops with
+no rule written). The upgrade asks `sudo -n -l` on the box whether it may run it, and where it
+may, every box step is the helper's subcommand: `install <version>`, `restart <version>`, `check`,
+and with `--sync-box`, `sync-box <version>`. The helper refuses any other argument, an option or a
+path character with exit 2 before it does anything; reads the repository and the package's name
+from `box.conf`, never from the caller, whose environment it drops; downloads the tarball and the
+deploy bundle over https only and checks both against their `.sha256` before it writes anything;
+then updates itself and the box's scripts from the bundle (a release from before the bundle keeps
+them) and installs the package. So a box admin account that is taken over can run only the
+helper, and the helper installs nothing that account can write. The `worker` user gets no `sudo`
+at all: `install-box.sh` refuses a `BOX_SSH_USER` that is it, or root.
+
+On a box from before the helper, the upgrade says so in one line, naming `--sync-box`, and goes
+on as before: it copies the tarball to the box over ssh as `BOX_SSH_USER`, with the box's `upgrade-box.sh`, `check-box.sh`, the run
 index `runs.sh` and `install-box.sh`, each where it is beside it, and the conf, where the digest is
 checked again. `install-box.sh` is copied and not run: the upgrade installs no packages and leaves
 the proxy alone, and the copy makes a later `sudo bash ~/install-box.sh <version>`, where a release
-asks for one, run that release's script. Then it
+asks for one, run that release's script; the helper is copied beside it, since it installs it.
+
+With `--sync-box`, the worker's restart is the box's whole install instead: `install-box.sh` at
+the version (the helper's `sync-box`, which runs the verified bundle's copy, or the copied one
+under `sudo` on a box without the helper), which brings the box's packages, mise, proxy and helper
+to the release, the step a `Per box:` adopter action asks for, and restarts the worker, after the
+wait and before the dispatcher, as the restart would. `install-box.sh` asks for a secret only where
+the worker's settings lack it, and needs a terminal only then, so over ssh it runs as it is. One
+run with `--sync-box` on a box from before the helper installs it. Then it
 installs on both with neither service touched, waits for the worker to hold no job, restarts the
 worker and straight after it the dispatcher, and runs both check scripts, failing where their versions or the shared secret's fingerprints differ.
 Where they match, it runs the fleet check, read-only, as `agent-service.sh fleet-check` runs it
 ([*The fleet check*](#the-fleet-check)), and ends with its exit code: a repository's finding is
 reported and the upgrade is kept. `--no-fleet-check` skips it.
 
-A run asks for the box's ssh password once (not at all with a key) and for its `sudo` password
-once, so run it from a terminal. It opens one ssh connection that every later ssh and scp of the
+A run asks for the box's ssh password once (not at all with a key) and, on a box without the
+helper, for its `sudo` password once, so run it from a terminal. It opens one ssh connection that every later ssh and scp of the
 run shares, its socket in a private directory under the system temp directory (`/boot` is FAT and
 cannot hold one), and hands the `sudo` password to each `sudo` on the box on its stdin, never on a
 command line, in output or in a file. A key `BOX_SSH_KEY` names is used through a mode 600 copy in

@@ -31,3 +31,26 @@ export const copyDeployTree = (dest: string, without: readonly string[] = []): v
     fs.copyFileSync(deployFile(file), path.join(dest, file));
   }
 };
+
+/**
+ * `box/agent-box-ctl` as it ships, but for the lines naming its places, which
+ * it never reads from the environment: its box.conf, its own path and the
+ * box's scripts moved under `boxRoot` (`etc/box.conf`, `sbin/agent-box-ctl`,
+ * `lib`), its PATH led by `bin`, and FAKE and TMPDIR kept through the env -i
+ * that drops the caller's environment (#860).
+ */
+export const relocatedBoxCtl = (boxRoot: string, bin: string): string => {
+  const lines: [string, string][] = [
+    ["BOX_CONF=/etc/agent-service/box.conf", `BOX_CONF=${boxRoot}/etc/box.conf`],
+    ["BOX_CTL=/usr/local/sbin/agent-box-ctl", `BOX_CTL=${boxRoot}/sbin/agent-box-ctl`],
+    ["BOX_LIB=/usr/local/lib/agent-service", `BOX_LIB=${boxRoot}/lib`],
+    ["SAFE_PATH=/usr/local/sbin:", `SAFE_PATH=${bin}:`],
+    ["exec env -i AGENT_BOX_CTL_ENV=clean", 'exec env -i FAKE="$FAKE" TMPDIR="$TMPDIR" AGENT_BOX_CTL_ENV=clean'],
+  ];
+  let text = fs.readFileSync(deployFile("box/agent-box-ctl"), "utf8");
+  for (const [from, to] of lines) {
+    if (text.split(from).length !== 2) throw new Error(`box/agent-box-ctl names ${from} other than once`);
+    text = text.replace(from, to);
+  }
+  return text;
+};

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# upgrade.sh [--now] [--no-fleet-check] latest|<version>: move both machines of
+# upgrade.sh [--now] [--sync-box] [--no-fleet-check] latest|<version>: move both machines of
 # the Unraid deployment, the dispatcher on Unraid and the worker on the agent
 # box, to <version>, or to the latest release, then check both, compare them
 # and run the fleet check. Uses no registry and no token: the release's tarball
@@ -20,9 +20,12 @@
 #      agent-service.conf, known_hosts and the key are kept) and the run starts
 #      again on them, once: the new run is given --reexec, which updates
 #      nothing again. A release from before the bundle (404) keeps these
-#      scripts. Then download and check the tarball, copy it and the box's
-#      scripts to the box. No service is touched; a failure leaves both
-#      machines as they were.
+#      scripts. Then download and check the tarball. Where the box has its
+#      control helper, agent-box-ctl, with no password (ADR 0013), nothing is
+#      copied to it: it downloads and checks the release itself. Otherwise the
+#      tarball and the box's scripts are copied to the box, as before, and its
+#      sudo password is asked for. No service is touched; a failure leaves
+#      both machines as they were.
 #   2. install on the box, then on Unraid. Services are still untouched.
 #   3. wait for the worker to hold nothing: no job running, none queued. Its
 #      queue is in memory, so a restart drops what it holds, and a running job
@@ -38,6 +41,10 @@
 #      restart queues a job the restart drops; the dispatcher's scan dispatches
 #      it again.
 #   4. restart the worker, then straight after it the dispatcher, each waited for.
+#      With --sync-box, the worker's restart is the box's whole install
+#      instead, install-box.sh at <version> (agent-box-ctl sync-box), which
+#      brings its packages, mise, proxy and helper to the release, a Per box:
+#      action's step, and restarts the worker.
 #      Where the worker's fails, the dispatcher is left alone. A step that
 #      stops prints the commands that finish the job, or the way back.
 #   5. run both check scripts and compare their versions and fingerprints.
@@ -48,13 +55,16 @@
 # up for it (BOX_SSH_KEY, or ssh's default). Host keys are kept beside the
 # conf, never under ~/.ssh, which Unraid does not let ssh write. A run opens
 # one ssh connection and every later ssh and scp shares it, so ssh asks for the
-# box's password once (never with a key). The box's sudo password is read once,
-# from the terminal, and handed to each sudo on its stdin: never in an argument,
-# a printed line or a file. Both are the only prompts left.
+# box's password once (never with a key). Where sudo -n may run agent-box-ctl
+# on the box, every box step is it, and nothing is asked for. Otherwise, on a
+# box from before it, the box's sudo password is read once, from the terminal,
+# and handed to each sudo on its stdin: never in an argument, a printed line or
+# a file. --sync-box once installs the helper there.
 #
 # Run as root on Unraid:  bash /boot/config/agent-service/agent-service.sh upgrade 0.8.6
 # Or, to restart at once: bash /boot/config/agent-service/agent-service.sh upgrade --now 0.8.6
 # Or, to the latest:      bash /boot/config/agent-service/agent-service.sh upgrade latest
+# Or, with the box's base: bash /boot/config/agent-service/agent-service.sh upgrade --sync-box 0.8.6
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -76,6 +86,8 @@ BOX_IP=${BOX_IP:-}
 PACKAGE_SOURCE=${PACKAGE_SOURCE:-}
 PACKAGE_NAME=${PACKAGE_NAME:-}
 CONTAINER=${CONTAINER:-agent-dispatcher}
+# The box's control helper, where install-box.sh puts it.
+BOX_CTL=/usr/local/sbin/agent-box-ctl
 # The terminal the box's sudo password is read from.
 PROMPT_TTY=${PROMPT_TTY:-/dev/tty}
 IDLE_WAIT_MINUTES=${IDLE_WAIT_MINUTES:-90}
@@ -92,15 +104,16 @@ refuse() {
 
 # --reexec is the run's own: the run a deploy bundle's update starts again on
 # the new scripts is given it, and it updates nothing again, so it cannot loop.
-now='' version='' reexec='' no_fleet_check=''
+now='' version='' reexec='' no_fleet_check='' sync_box=''
 usage() {
-  echo "Usage: bash $0 [--now] [--no-fleet-check] latest|<version>, for example: bash $0 0.8.6" >&2
+  echo "Usage: bash $0 [--now] [--sync-box] [--no-fleet-check] latest|<version>, for example: bash $0 0.8.6" >&2
   exit 2
 }
 for arg in "$@"; do
   case "$arg" in
     --now) now=1 ;;
     --no-fleet-check) no_fleet_check=1 ;;
+    --sync-box) sync_box=1 ;;
     --reexec) reexec=1 ;;
     -*) usage ;;
     *) if [ -n "$version" ]; then usage; fi; version=$arg ;;
@@ -110,6 +123,9 @@ if [ "$version" != latest ] && ! is_semver "$version"; then usage; fi
 if [ "$(id -u)" -ne 0 ]; then refuse "Run this as root on Unraid."; fi
 required=("$here/upgrade-unraid.sh" "$here/dispatcher-container.sh" "$here/check-unraid.sh" "$box_dir/upgrade-box.sh" "$box_dir/check-box.sh")
 if [ -z "$no_fleet_check" ]; then required+=("$here/fleet-check.sh"); fi
+# --sync-box on a box without the helper runs the copied install-box.sh, which
+# installs the helper from beside it.
+if [ -n "$sync_box" ]; then required+=("$box_dir/install-box.sh" "$box_dir/agent-box-ctl" "$box_dir/runs.sh"); fi
 for script in "${required[@]}"; do
   if [ ! -f "$script" ]; then refuse "$(basename "$script") is not in $(dirname "$script"): copy the release's deploy tree to $AGENT_SERVICE_DIR first."; fi
 done
@@ -301,11 +317,15 @@ to_copy+=("$box_dir/upgrade-box.sh" "$box_dir/check-box.sh")
 # The run index (#604), where it is in box/: copied for a person to
 # run on the box, and not required, so an upgrade from before it still runs.
 if [ -f "$box_dir/runs.sh" ]; then to_copy+=("$box_dir/runs.sh"); fi
-# The box's install script, where it is in box/: copied and never
-# run, so a later sudo bash ~/install-box.sh <version>, which a release's
-# Adopter-Action may ask for, runs this release's copy rather than a stale one.
-# Not required either, so an older set of scripts on Unraid still upgrades.
-if [ -f "$box_dir/install-box.sh" ]; then to_copy+=("$box_dir/install-box.sh"); fi
+# The box's install script, where it is in box/, with the helper it installs:
+# copied, and run only for --sync-box, so a later sudo bash ~/install-box.sh
+# <version>, which a release's Adopter-Action may ask for, runs this release's
+# copy rather than a stale one. Not required either, so an older set of
+# scripts on Unraid still upgrades.
+if [ -f "$box_dir/install-box.sh" ]; then
+  to_copy+=("$box_dir/install-box.sh")
+  if [ -f "$box_dir/agent-box-ctl" ]; then to_copy+=("$box_dir/agent-box-ctl"); fi
+fi
 if [ -f "$conf" ]; then to_copy+=("$conf"); fi
 copied=$(for file in "${to_copy[@]}"; do basename "$file"; done | paste -sd ' ')
 # The one connection every later ssh and scp shares. Where it cannot be set up,
@@ -314,22 +334,66 @@ master=1
 if ! ssh "${ssh_opts[@]}" -M -N -f "$box"; then
   echo "Could not open one shared connection to $box, so each step connects on its own and ssh may ask again at each." >&2
 fi
-if ! scp "${ssh_opts[@]}" "${to_copy[@]}" "$box:"; then
-  # scp copies one file at a time, so a failure can come after some of them.
-  echo "Could not copy all of $copied to $box's home: read scp's output above." >&2
-  echo "Some may already be there, replacing the copies the box had. Nothing was installed and no service was touched on either machine." >&2
-  exit 2
-fi
-echo "Copied $copied to $box's home."
-# Read once, with no echo, and kept in this shell only.
-if { exec 3<"$PROMPT_TTY"; } 2>/dev/null; then
-  printf "%s's sudo password: " "$box" >&2
-  IFS= read -rs sudo_password <&3 || true
-  exec 3<&-
-  echo >&2
+# The box's control helper: where sudo -n may run it, the box needs no copy
+# and no password, and downloads the release itself.
+box_ctl=
+if on_box "sudo -n -l $BOX_CTL" >/dev/null 2>&1; then
+  box_ctl=1
+  echo "$box may run agent-box-ctl with no password: the box downloads and checks v$version itself, so nothing is copied to it and no password is asked for."
 else
-  no_terminal=1
+  if [ -n "$sync_box" ]; then
+    echo "$box cannot run $BOX_CTL with no password (a box from before it): asking for its sudo password instead. This run's --sync-box installs it." >&2
+  else
+    echo "$box cannot run $BOX_CTL with no password (a box from before it): asking for its sudo password instead. Run agent-service.sh upgrade --sync-box once to install it." >&2
+  fi
+  if ! scp "${ssh_opts[@]}" "${to_copy[@]}" "$box:"; then
+    # scp copies one file at a time, so a failure can come after some of them.
+    echo "Could not copy all of $copied to $box's home: read scp's output above." >&2
+    echo "Some may already be there, replacing the copies the box had. Nothing was installed and no service was touched on either machine." >&2
+    exit 2
+  fi
+  echo "Copied $copied to $box's home."
+  # Read once, with no echo, and kept in this shell only.
+  if { exec 3<"$PROMPT_TTY"; } 2>/dev/null; then
+    printf "%s's sudo password: " "$box" >&2
+    IFS= read -rs sudo_password <&3 || true
+    exec 3<&-
+    echo >&2
+  else
+    no_terminal=1
+  fi
 fi
+# box_do <step> [<version>]: one of the box's steps, install, restart,
+# sync-box or check: agent-box-ctl's subcommand of that name where the box has
+# it, or else the copied script under sudo -S. box_pasted <step> <version> is
+# the same step spelt out for an operator to paste on Unraid.
+box_do() {
+  if [ -n "$box_ctl" ]; then
+    on_box "sudo -n $BOX_CTL $1${2:+ $2}"
+    return
+  fi
+  case "$1" in
+    install) on_box_sudo "bash ~/upgrade-box.sh --install $2 ~/$tarball" ;;
+    restart) on_box_sudo "bash ~/upgrade-box.sh --restart $2" ;;
+    sync-box) on_box_sudo "bash ~/install-box.sh $2" ;;
+    check) on_box_sudo "bash ~/check-box.sh" ;;
+  esac
+}
+box_pasted() {
+  if [ -n "$box_ctl" ]; then
+    echo "${box_ssh}'sudo $BOX_CTL $1${2:+ $2}'"
+    return
+  fi
+  case "$1" in
+    restart) echo "${box_ssh}'sudo bash ~/upgrade-box.sh --restart $2'" ;;
+    sync-box) echo "${box_ssh}'sudo bash ~/install-box.sh $2'" ;;
+    check) echo "${box_ssh}'sudo bash ~/check-box.sh'" ;;
+  esac
+}
+# The worker's restart: with --sync-box, the box's whole install, which
+# restarts it too.
+restart_step=restart
+if [ -n "$sync_box" ]; then restart_step=sync-box; fi
 
 # Runs both check scripts, compares their versions and fingerprints, then runs
 # the fleet check where they match, and ends the run with its exit code.
@@ -340,7 +404,7 @@ check_both() {
   unraid_out="$stage/check-unraid.out"
   box_out="$stage/check-box.out"
   bash "$here/check-unraid.sh" | tee "$unraid_out" || status=1
-  on_box_sudo "bash ~/check-box.sh" | tee "$box_out" || status=1
+  box_do check | tee "$box_out" || status=1
   info() { sed -n "s/.*INFO  $2: \([^ ]*\).*/\1/p" "$1" | tail -n1; }
   dispatcher_version=$(info "$unraid_out" "dispatcher version")
   worker_version=$(info "$box_out" "worker version")
@@ -384,11 +448,16 @@ check_both() {
   exit "$code"
 }
 status=0
-if [ -n "$current" ]; then check_both; fi
+if [ -n "$current" ]; then
+  if [ -n "$sync_box" ]; then
+    echo "--sync-box: nothing is installed or restarted, so the box's install is not run either. To run it alone: $(box_pasted sync-box "$version")"
+  fi
+  check_both
+fi
 
 echo
 echo "== Installing: both machines keep running what they started with"
-if ! on_box_sudo "bash ~/upgrade-box.sh --install $version ~/$tarball"; then
+if ! box_do install "$version"; then
   echo "The install on the box stopped: read its output above. Unraid was not changed, and neither service was restarted." >&2
   echo "The box's install may have stopped partway. Fix the cause and run upgrade.sh $version again." >&2
   way_back
@@ -400,7 +469,7 @@ if ! bash "$here/upgrade-unraid.sh" --install "$version" "$stage/$tarball"; then
   way_back
   exit 1
 fi
-on_box "rm -f ~/$tarball ~/$tarball.sha256" || true
+if [ -z "$box_ctl" ]; then on_box "rm -f ~/$tarball ~/$tarball.sha256" || true; fi
 
 # The worker's answer to which jobs it holds, asked at its held door from
 # inside the dispatcher's container, where WORKER_URL and WORKER_SECRET already
@@ -518,15 +587,16 @@ if [ -n "$now" ] || [ "$asked" = no-door ]; then
 else
   echo "A job queued on the worker since it held none is dropped by its restart; the dispatcher's scan dispatches it again."
 fi
-if ! on_box_sudo "bash ~/upgrade-box.sh --restart $version"; then
+if [ -n "$sync_box" ]; then echo "--sync-box: the worker is restarted by the box's install, install-box.sh $version, which brings the box's base to the release first."; fi
+if ! box_do "$restart_step" "$version"; then
   # Restarting the dispatcher now would leave the two on different versions
   # for as long as the worker is not fixed, with every job refused.
   echo "The worker's restart did not finish, so the dispatcher was not restarted: read its output above (a mistyped sudo password is enough)." >&2
   echo "Both machines have $version installed. The dispatcher still runs what it ran; the worker may run either, and if it runs $version it refuses the dispatcher's jobs with 409." >&2
   echo "Fix the cause, then finish on each side, in this order, both run on Unraid:" >&2
-  echo "  ${box_ssh}'sudo bash ~/upgrade-box.sh --restart $version'" >&2
+  echo "  $(box_pasted "$restart_step" "$version")" >&2
   echo "  bash $here/upgrade-unraid.sh --restart $version" >&2
-  echo "Then check both: bash $here/check-unraid.sh, and ${box_ssh}'sudo bash ~/check-box.sh'. Or run upgrade.sh $version again, which does all of it." >&2
+  echo "Then check both: bash $here/check-unraid.sh, and $(box_pasted check). Or run upgrade.sh $version again, which does all of it." >&2
   exit 1
 fi
 worker_up=$SECONDS

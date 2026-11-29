@@ -58,7 +58,7 @@ const setUp = (conf: readonly string[]): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "deploy-install-box-"));
   scratches.push(root);
   for (const dir of ["box", "bin", "state"]) fs.mkdirSync(path.join(root, dir));
-  fs.writeFileSync(path.join(root, "box", "check-box.sh"), "exit 0\n");
+  for (const file of ["check-box.sh", "upgrade-box.sh", "runs.sh", "agent-box-ctl"]) fs.writeFileSync(path.join(root, "box", file), "exit 0\n");
   fs.writeFileSync(path.join(root, "box", "agent-service.conf"), ["PACKAGE_SOURCE=owner/repo", ...conf, ""].join("\n"));
   for (const [name, body] of Object.entries(STUBS)) {
     const stub = path.join(root, "bin", name);
@@ -86,7 +86,7 @@ const run = (root: string, script: string) => {
 /** The script's checks, its packages and its tinyproxy, writing tinyproxy's files into `root`. */
 const install = (conf: readonly string[] = []) => {
   const root = setUp(conf);
-  const [ttyStart, ttyEnd] = between(SCRIPT, "if ! : </dev/tty", "stamp=$(date");
+  const [ttyStart, ttyEnd] = between(SCRIPT, "# A secret already in the worker's settings", "stamp=$(date");
   const [nodeStart, nodeEnd] = between(SCRIPT, 'echo "== Node', 'echo "== tinyproxy"');
   const [packageStart] = between(SCRIPT, 'echo "== The package"', "exit ");
   const script = [SCRIPT.slice(0, ttyStart), SCRIPT.slice(ttyEnd, nodeStart), SCRIPT.slice(nodeEnd, packageStart)]
@@ -294,5 +294,177 @@ describe("the operator's settings for every repository, in the operator's docs",
     expect(example).toMatch(/^#EGRESS_EXTRA_HOSTS="example\.org"$/m);
     expect(hostNeeds).toContain('EGRESS_PRESETS="python"');
     expect(hostNeeds).not.toContain("Until #820");
+  });
+});
+
+describe("install-box.sh with no terminal (#860)", () => {
+  const SECRET = "a".repeat(64);
+  const TOKEN = "the-model-token-0123";
+  /**
+   * The script's settings and checks, as it stands, up to its packages, with
+   * /dev/tty a path that is not there, as over ssh with no -t, and the worker's
+   * settings file in `root`.
+   */
+  const prelude = (settings: readonly string[] | undefined) => {
+    const root = setUp([]);
+    const envFile = path.join(root, "worker.env");
+    fs.appendFileSync(path.join(root, "box", "agent-service.conf"), `ENV_FILE=${envFile}\n`);
+    if (settings !== undefined) fs.writeFileSync(envFile, [...settings, ""].join("\n"));
+    const [end] = between(SCRIPT, 'echo "== Packages"', "apt-get update");
+    const script = `${SCRIPT.slice(0, end).replaceAll("/dev/tty", path.join(root, "no-tty")).replaceAll("/etc/agent-service/", `${root}/etc/agent-service/`)}echo "reached the packages"\n`;
+    return run(root, script);
+  };
+
+  it("runs on where both secrets are in the worker's settings already, printing neither", () => {
+    const { status, output } = prelude(["DISPATCHER_TOKEN_URL=http://192.168.250.1:8791/token", `WORKER_SECRET=${SECRET}`, `CLAUDE_CODE_OAUTH_TOKEN="${TOKEN}"`]);
+
+    expect(output).toContain("reached the packages");
+    expect(status).toBe(0);
+    expect(output).not.toContain(SECRET);
+    expect(output).not.toContain(TOKEN);
+  });
+
+  it.each([
+    ["no worker settings at all", undefined],
+    ["no WORKER_SECRET", [`CLAUDE_CODE_OAUTH_TOKEN=${TOKEN}`]],
+    ["no CLAUDE_CODE_OAUTH_TOKEN", [`WORKER_SECRET=${SECRET}`]],
+    ["an empty CLAUDE_CODE_OAUTH_TOKEN", [`WORKER_SECRET=${SECRET}`, "CLAUDE_CODE_OAUTH_TOKEN="]],
+  ])("still refuses, changing nothing, with %s", (_, settings) => {
+    const { status, output, calls } = prelude(settings);
+
+    expect(status).toBe(2);
+    expect(output).toContain("is not in");
+    expect(output).toContain("so it needs a terminal (over ssh, use ssh -t). Nothing was changed.");
+    expect(output).not.toContain("reached the packages");
+    expect(calls.filter((call) => !call.startsWith("id "))).toEqual([]);
+  });
+});
+
+describe("install-box.sh's control helper and its sudo rule (#860)", () => {
+  /**
+   * The script's settings and checks, its put(), and its helper section, as
+   * they stand, with the helper's places (/usr/local/sbin, /usr/local/lib/
+   * agent-service, /etc/agent-service, /etc/sudoers.d) moved into `root`.
+   * `visudo` is a stub that logs its argv, notes whether the drop-in is in
+   * place yet, and exits with FAKE_VISUDO_STATUS.
+   */
+  const helperSection = (conf: readonly string[], env: Record<string, string> = {}) => {
+    const root = setUp(conf);
+    for (const file of ["agent-box-ctl", "upgrade-box.sh", "check-box.sh", "runs.sh"]) fs.writeFileSync(path.join(root, "box", file), `# the release's ${file}\n`);
+    fs.mkdirSync(path.join(root, "sudoers.d"));
+    fs.writeFileSync(
+      path.join(root, "bin", "visudo"),
+      `#!/usr/bin/env bash\necho "visudo $*" >>"$FAKE/state/calls"\nif [ -e "$FAKE/sudoers.d/agent-workflows-upgrade" ]; then echo "in place before visudo" >>"$FAKE/state/calls"; fi\nexit "\${FAKE_VISUDO_STATUS:-0}"\n`,
+      { mode: 0o755 },
+    );
+    const [ttyStart] = between(SCRIPT, "# A secret already in the worker's settings", "stamp=$(date");
+    const [putStart, putEnd] = between(SCRIPT, "stamp=$(date", 'echo "== Packages"');
+    const [start, end] = between(SCRIPT, `echo "== The box's control helper"`, '\necho\nbash "$check_script"');
+    const script = [SCRIPT.slice(0, ttyStart), SCRIPT.slice(putStart, putEnd), "package=@jeffwlawson/agent-workflows\n", SCRIPT.slice(start, end), "\n"]
+      .join("")
+      .replaceAll("/usr/local/sbin/", `${root}/sbin/`)
+      .replaceAll("/usr/local/lib/agent-service", `${root}/lib/agent-service`)
+      .replaceAll("/etc/agent-service/", `${root}/etc/agent-service/`)
+      .replaceAll("/etc/sudoers.d/", `${root}/sudoers.d/`);
+    const result = spawnSync("bash", ["-c", script, path.join(root, "box", "install-box.sh"), "1.2.3"], {
+      encoding: "utf8",
+      input: "",
+      timeout: SUBPROCESS_TIMEOUT,
+      env: { PATH: `${path.join(root, "bin")}:${process.env["PATH"] ?? ""}`, FAKE: root, ...env },
+    });
+    if (result.error !== undefined) throw result.error;
+    const callsFile = path.join(root, "state", "calls");
+    const calls = fs.existsSync(callsFile) ? fs.readFileSync(callsFile, "utf8").trim().split("\n") : [];
+    return { root, status: result.status, output: `${result.stdout}${result.stderr}`, calls };
+  };
+  const mode = (file: string): number => fs.statSync(file).mode & 0o777;
+  const RULE_FILE = "sudoers.d/agent-workflows-upgrade";
+
+  it("installs agent-box-ctl and the box's scripts root's, mode 755, and box.conf root's, mode 644, holding the box's settings", () => {
+    const { root, status, output, calls } = helperSection(["BOX_SSH_USER=admin", 'EGRESS_PRESETS="python node"', "APPDATA=/mnt/user/appdata/agent-dispatcher"]);
+
+    expect(status).toBe(0);
+    const ctl = path.join(root, "sbin", "agent-box-ctl");
+    expect(fs.readFileSync(ctl, "utf8")).toBe("# the release's agent-box-ctl\n");
+    expect(mode(ctl)).toBe(0o755);
+    expect(calls).toContain(`chown root:root ${ctl}.new`);
+    for (const file of ["upgrade-box.sh", "check-box.sh", "runs.sh"]) {
+      const placed = path.join(root, "lib", "agent-service", file);
+      expect(fs.readFileSync(placed, "utf8")).toBe(`# the release's ${file}\n`);
+      expect(mode(placed)).toBe(0o755);
+    }
+    const conf = path.join(root, "etc", "agent-service", "box.conf");
+    expect(mode(conf)).toBe(0o644);
+    expect(calls).toContain(`chown root:root ${conf}`);
+    const settings = fs.readFileSync(conf, "utf8").split("\n").filter((line) => line !== "" && !line.startsWith("#"));
+    // The box's settings, read as shell, and none of Unraid's.
+    expect(settings).toEqual(["PACKAGE_SOURCE=owner/repo", "PACKAGE_NAME=@jeffwlawson/agent-workflows", "BOX_SSH_USER=admin", "EGRESS_PRESETS=python\\ node"]);
+    expect(fs.readlinkSync(path.join(root, "lib", "agent-service", "agent-service.conf"))).toBe(conf);
+    expect(output).toContain(`created    ${ctl}`);
+  });
+
+  it("gives BOX_SSH_USER agent-box-ctl alone with no password, by a drop-in visudo -c checked before it was put in place", () => {
+    const { root, status, output, calls } = helperSection(["BOX_SSH_USER=admin"]);
+
+    expect(status).toBe(0);
+    const rule = path.join(root, RULE_FILE);
+    const lines = fs.readFileSync(rule, "utf8").split("\n").filter((line) => line !== "" && !line.startsWith("#"));
+    expect(lines).toEqual([`admin ALL=(root) NOPASSWD: ${root}/sbin/agent-box-ctl`]);
+    expect(mode(rule)).toBe(0o440);
+    const checks = calls.filter((call) => call.startsWith("visudo "));
+    expect(checks).toEqual([`visudo -c -q -f ${root}/sudoers.d/.agent-workflows-upgrade.new`]);
+    expect(calls).not.toContain("in place before visudo");
+    expect(fs.readdirSync(path.join(root, "sudoers.d"))).toEqual(["agent-workflows-upgrade"]);
+    expect(output).toContain(`ensured    admin may run ${root}/sbin/agent-box-ctl, and only it, with no password`);
+  });
+
+  it("aborts without writing the drop-in where visudo -c refuses it", () => {
+    const { root, status, output } = helperSection(["BOX_SSH_USER=admin"], { FAKE_VISUDO_STATUS: "1" });
+
+    expect(status).toBe(1);
+    expect(output).toContain(`visudo -c refused the sudo rule for admin, so ${root}/${RULE_FILE} was not written`);
+    expect(fs.readdirSync(path.join(root, "sudoers.d"))).toEqual([]);
+  });
+
+  it("writes no drop-in where BOX_SSH_USER is not set", () => {
+    const { root, status, output, calls } = helperSection([]);
+
+    expect(status).toBe(0);
+    expect(output).toContain("skipped");
+    expect(fs.readdirSync(path.join(root, "sudoers.d"))).toEqual([]);
+    expect(calls.filter((call) => call.startsWith("visudo "))).toEqual([]);
+    expect(fs.existsSync(path.join(root, "sbin", "agent-box-ctl"))).toBe(true);
+  });
+
+  it.each([
+    ["the worker's user", "BOX_SSH_USER=worker", "never root or the worker's user (worker)"],
+    ["the worker's user, renamed", "BOX_SSH_USER=agent\nWORKER_USER=agent", "never root or the worker's user (agent)"],
+    ["root", "BOX_SSH_USER=root", "never root"],
+    ["a rule of its own", "BOX_SSH_USER='admin ALL=(ALL) ALL'", "which is not a user name"],
+  ])("refuses a BOX_SSH_USER that is %s before changing anything", (_, setting, message) => {
+    const { status, output, calls } = refuse([setting]);
+
+    expect(status).toBe(2);
+    expect(output).toContain(message);
+    expect(output).toContain("Nothing was changed.");
+    expect(calls.filter((call) => !call.startsWith("id "))).toEqual([]);
+  });
+
+  it("reads the settings box.conf kept where no agent-service.conf is beside it, as agent-box-ctl sync-box runs it", () => {
+    const root = setUp([]);
+    fs.rmSync(path.join(root, "box", "agent-service.conf"));
+    fs.mkdirSync(path.join(root, "etc", "agent-service"), { recursive: true });
+    fs.writeFileSync(path.join(root, "etc", "agent-service", "box.conf"), "PACKAGE_SOURCE=owner/repo\nEGRESS_PRESETS=node\n");
+    const [ttyStart, ttyEnd] = between(SCRIPT, "# A secret already in the worker's settings", "stamp=$(date");
+    const [nodeStart, nodeEnd] = between(SCRIPT, 'echo "== Node', 'echo "== tinyproxy"');
+    const [packageStart] = between(SCRIPT, 'echo "== The package"', "exit ");
+    const script = [SCRIPT.slice(0, ttyStart), SCRIPT.slice(ttyEnd, nodeStart), SCRIPT.slice(nodeEnd, packageStart)]
+      .join("")
+      .replaceAll("/etc/tinyproxy/", `${root}/etc/tinyproxy/`)
+      .replaceAll("/etc/agent-service/", `${root}/etc/agent-service/`);
+    const { status } = run(root, script);
+
+    expect(status).toBe(0);
+    expect(fs.readFileSync(path.join(root, "etc", "tinyproxy", "allowlist"), "utf8").split("\n").slice(0, -1)).toEqual([...BASE_ALLOWLIST, "^nodejs\\.org$"]);
   });
 });

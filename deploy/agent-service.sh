@@ -6,7 +6,7 @@
 #
 #   check-update [--json]   the installed version against the latest release,
 #                           with every Adopter-Action since; read-only
-#   upgrade [--now] [--no-fleet-check] latest|<version>
+#   upgrade [--now] [--sync-box] [--no-fleet-check] latest|<version>
 #                           both machines to <version>, or the latest release,
 #                           in lockstep, on the release's own deploy scripts,
 #                           then the fleet check

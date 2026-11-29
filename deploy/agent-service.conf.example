@@ -67,7 +67,9 @@
 #PACKAGE_NAME=@<scope>/agent-workflows
 
 # The box's admin account, which upgrade.sh logs in as over ssh and which may
-# sudo. No default: upgrade.sh refuses without it.
+# sudo. No default: upgrade.sh refuses without it. install-box.sh gives it the
+# box's control helper, agent-box-ctl, and nothing else, with no sudo password
+# (never root or WORKER_USER, which it refuses), so an upgrade asks for none.
 #BOX_SSH_USER=
 
 # The private key for that login, where ssh's default one is not it. Host keys

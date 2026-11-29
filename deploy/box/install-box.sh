@@ -16,9 +16,19 @@
 # packages (BOX_EXTRA_PACKAGES) and hosts on tinyproxy's list (EGRESS_PRESETS,
 # EGRESS_EXTRA_HOSTS); a change to them is applied by running this again.
 #
+# And the box's control helper (ADR 0013): agent-box-ctl in /usr/local/sbin,
+# root:root, mode 755, with the box's scripts it runs in
+# /usr/local/lib/agent-service, its settings in /etc/agent-service/box.conf,
+# root:root, mode 644, and, where BOX_SSH_USER is set, the one sudo rule that
+# lets that account run agent-box-ctl, and nothing else, with no password:
+# /etc/sudoers.d/agent-workflows-upgrade, checked with visudo -c before it is
+# put in place. The worker's user is never given it.
+#
 # Asks, at prompts that do not show what is typed, for what it cannot make:
 #   - the shared secret, WORKER_SECRET, from Unraid's service.env (install-unraid.sh makes it);
 #   - the agent's model token, from `claude setup-token`.
+# Where both are in the worker's settings already, it asks nothing and needs
+# no terminal, so agent-box-ctl sync-box runs it over ssh.
 # Where the package is not at <version>, it needs PACKAGE_SOURCE in
 # agent-service.conf beside it: the package is installed from that repository's
 # release tarball, downloaded over https and checked against its .sha256, with
@@ -27,11 +37,31 @@
 # Run on the box, as root:  sudo bash ~/install-box.sh 0.8.5
 set -euo pipefail
 
+# Where the box's control helper, its scripts and its settings go: fixed, as
+# agent-box-ctl names them.
+BOX_CONF=/etc/agent-service/box.conf
+BOX_CTL=/usr/local/sbin/agent-box-ctl
+BOX_LIB=/usr/local/lib/agent-service
+SUDOERS_FILE=/etc/sudoers.d/agent-workflows-upgrade
+
 # Settings that differ from the defaults below go in agent-service.conf, beside
-# this script (agent-service.conf.example lists them). It is read as shell.
+# this script (agent-service.conf.example lists them). It is read as shell,
+# after the settings an earlier run kept in box.conf, so a run with no conf
+# beside it, as agent-box-ctl sync-box runs it, keeps them.
 conf="$(dirname "$0")/agent-service.conf"
 # shellcheck source=/dev/null
+if [ -f "$BOX_CONF" ]; then . "$BOX_CONF"; fi
+# shellcheck source=/dev/null
 if [ -f "$conf" ]; then . "$conf"; fi
+# The settings box.conf keeps, where one is set: the box's own, which
+# agent-box-ctl and the box's scripts read. PACKAGE_SOURCE and PACKAGE_NAME are
+# always written.
+BOX_SETTINGS=(BOX_SSH_USER BOX_EXTRA_PACKAGES EGRESS_PRESETS EGRESS_EXTRA_HOSTS NODE_VERSION MISE_VERSION
+  CLAUDE_CODE_VERSION WORKER_USER PREFIX ENV_FILE WORK_DIR HOST_IP BOX_IP TOKEN_PORT JOBS_PORT PROXY_PORT UNIT WAIT_SECONDS)
+kept_settings=()
+for name in "${BOX_SETTINGS[@]}"; do
+  if [ -n "${!name+set}" ]; then kept_settings+=("$name"); fi
+done
 
 NODE_VERSION=${NODE_VERSION:-24.21.0}
 # mise, installed to /usr/local/bin/mise, where the worker runs it from in the
@@ -53,6 +83,9 @@ JOBS_PORT=${JOBS_PORT:-8787}
 PROXY_PORT=${PROXY_PORT:-3128}
 PROXY=http://127.0.0.1:$PROXY_PORT
 UNIT=${UNIT:-agent-worker}
+# The box's admin account, which the Unraid side's upgrade logs in as: given
+# agent-box-ctl with no password where it is set.
+BOX_SSH_USER=${BOX_SSH_USER:-}
 # The worker installs the agent's CLI at each start, so give it a while.
 WAIT_SECONDS=${WAIT_SECONDS:-180}
 
@@ -66,9 +99,23 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 2
 fi
 check_script="$(dirname "$0")/check-box.sh"
-if [ ! -f "$check_script" ]; then
-  echo "check-box.sh is not beside this script ($check_script): copy it here first. Nothing was changed." >&2
-  exit 2
+for script in check-box.sh upgrade-box.sh runs.sh agent-box-ctl; do
+  if [ ! -f "$(dirname "$0")/$script" ]; then
+    echo "$script is not beside this script ($(dirname "$0")/$script): copy it here first. Nothing was changed." >&2
+    exit 2
+  fi
+done
+# The account given agent-box-ctl: a plain user name, and never root or the
+# worker's user, which keeps no sudo at all.
+if [ -n "$BOX_SSH_USER" ]; then
+  if ! [[ $BOX_SSH_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+    echo "BOX_SSH_USER is '$BOX_SSH_USER', which is not a user name. Nothing was changed." >&2
+    exit 2
+  fi
+  if [ "$BOX_SSH_USER" = root ] || [ "$BOX_SSH_USER" = "$WORKER_USER" ]; then
+    echo "BOX_SSH_USER is $BOX_SSH_USER: set it to the box's admin account, never root or the worker's user ($WORKER_USER), which may not sudo. Nothing was changed." >&2
+    exit 2
+  fi
 fi
 # The operator's settings for every repository on the box (ADR 0012), checked
 # before anything is changed. Each is a space-separated list; unset or empty,
@@ -122,9 +169,17 @@ if [ "$(installed)" != "$version" ] && ! [[ $PACKAGE_SOURCE =~ ^[A-Za-z0-9_.-]+/
   echo "The package is not at $version, and its release is downloaded from the repository PACKAGE_SOURCE names: set PACKAGE_SOURCE=<owner>/<repo> in $conf. Nothing was changed." >&2
   exit 2
 fi
-if ! : </dev/tty 2>/dev/null; then
-  echo "This asks for secrets at a prompt, so it needs a terminal (over ssh, use ssh -t). Nothing was changed." >&2
-  exit 2
+# A setting of the worker's, without quotes around it.
+value() {
+  grep -m1 "^$1=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" || true
+}
+# A secret already in the worker's settings is kept, not asked for: only a
+# missing one needs a terminal to be typed at.
+if [ -z "$(value WORKER_SECRET)" ] || [ -z "$(value CLAUDE_CODE_OAUTH_TOKEN)" ]; then
+  if ! : </dev/tty 2>/dev/null; then
+    echo "WORKER_SECRET or CLAUDE_CODE_OAUTH_TOKEN is not in $ENV_FILE yet, and this asks for it at a prompt, so it needs a terminal (over ssh, use ssh -t). Nothing was changed." >&2
+    exit 2
+  fi
 fi
 if ! grep -q '^VERSION_ID="24.04"' /etc/os-release; then
   echo "This box is not Ubuntu 24.04; the script was written for it. Continuing, but check what it says." >&2
@@ -354,10 +409,6 @@ fi
 
 echo "== The worker's settings"
 install -d -o root -g root -m 700 "$(dirname "$ENV_FILE")"
-# A setting's value, without quotes around it.
-value() {
-  grep -m1 "^$1=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" || true
-}
 secret=$(value WORKER_SECRET)
 oauth_token=$(value CLAUDE_CODE_OAUTH_TOKEN)
 if [ -n "$secret" ]; then
@@ -442,6 +493,74 @@ if [ -n "$unit_changed$env_changed$proxy_changed$egress_changed" ] || [ -z "$run
   fi
 else
   echo "  unchanged  $UNIT, already running $version"
+fi
+
+echo "== The box's control helper"
+# Copies $1 to $2 with mode $3, owned by root: through a new file renamed onto
+# it, so a run of the old one keeps reading what it started with.
+place() {
+  local src=$1 dest=$2 mode=$3
+  if cmp -s "$src" "$dest"; then
+    chown root:root "$dest"
+    chmod "$mode" "$dest"
+    echo "  unchanged  $dest"
+    return
+  fi
+  if [ -f "$dest" ]; then echo "  updated    $dest"; else echo "  created    $dest"; fi
+  cp "$src" "$dest.new"
+  chown root:root "$dest.new"
+  chmod "$mode" "$dest.new"
+  mv -f "$dest.new" "$dest"
+}
+for dir in "$(dirname "$BOX_CONF")" "$(dirname "$BOX_CTL")" "$BOX_LIB"; do
+  mkdir -p "$dir"
+  chown root:root "$dir"
+  chmod 755 "$dir"
+done
+place "$(dirname "$0")/agent-box-ctl" "$BOX_CTL" 755
+for script in upgrade-box.sh check-box.sh runs.sh; do place "$(dirname "$0")/$script" "$BOX_LIB/$script" 755; done
+# The scripts read the conf beside them: there, it is box.conf.
+ln -sfn "$BOX_CONF" "$BOX_LIB/agent-service.conf"
+# Where the release is downloaded from: PACKAGE_SOURCE, or else the installed
+# package's repository, as github:<owner>/<repo>.
+source=$PACKAGE_SOURCE
+if [ -z "$source" ]; then
+  source=$(sed -n 's/.*"repository": *"github:\([^"]*\)".*/\1/p' "$PKG_JSON" 2>/dev/null | head -n1 || true)
+fi
+box_conf="# box.conf: the box's settings, root's alone to change, written by install-box.sh
+# from agent-service.conf (ADR 0013). agent-box-ctl reads it, and so do the
+# box's scripts in $BOX_LIB. Change it with sudo, or by running install-box.sh
+# again with the setting in the agent-service.conf beside it.
+$(printf 'PACKAGE_SOURCE=%q\n' "$source")
+$(printf 'PACKAGE_NAME=%q\n' "$package")"
+for name in "${kept_settings[@]}"; do box_conf+=$'\n'"$(printf '%s=%q' "$name" "${!name}")"; done
+put "$BOX_CONF" 644 "$box_conf" || true
+if [ -z "$BOX_SSH_USER" ]; then
+  echo "  skipped    $SUDOERS_FILE: BOX_SSH_USER is not set, so no account is given agent-box-ctl"
+else
+  rule="# agent-workflows (ADR 0013): $BOX_SSH_USER may run the box's control helper
+# as root with no password. Nothing else: agent-box-ctl takes only its own
+# subcommands and a version, and downloads what it installs itself.
+$BOX_SSH_USER ALL=(root) NOPASSWD: $BOX_CTL"
+  if [ -f "$SUDOERS_FILE" ] && [ "$(cat "$SUDOERS_FILE")" = "$rule" ]; then
+    chmod 440 "$SUDOERS_FILE"
+    echo "  unchanged  $SUDOERS_FILE"
+  else
+    # Staged beside it under a name sudo does not read (one with a .), and
+    # checked there, so a rule visudo refuses never reaches sudo.
+    staged="$(dirname "$SUDOERS_FILE")/.agent-workflows-upgrade.new"
+    (umask 077 && printf '%s\n' "$rule" >"$staged")
+    chown root:root "$staged"
+    chmod 440 "$staged"
+    if ! visudo -c -q -f "$staged"; then
+      rm -f "$staged"
+      echo "visudo -c refused the sudo rule for $BOX_SSH_USER, so $SUDOERS_FILE was not written: upgrades still ask for the box's sudo password." >&2
+      exit 1
+    fi
+    if [ -f "$SUDOERS_FILE" ]; then echo "  updated    $SUDOERS_FILE"; else echo "  created    $SUDOERS_FILE"; fi
+    mv -f "$staged" "$SUDOERS_FILE"
+  fi
+  echo "  ensured    $BOX_SSH_USER may run $BOX_CTL, and only it, with no password"
 fi
 
 echo

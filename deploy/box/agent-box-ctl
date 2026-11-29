@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# agent-box-ctl <subcommand> [<argument>]: the agent box's control helper
+# (ADR 0013), the one command BOX_SSH_USER may run as root with no password,
+# by the drop-in install-box.sh writes to /etc/sudoers.d/agent-workflows-upgrade.
+# install-box.sh installs it at /usr/local/sbin/agent-box-ctl, root:root, mode
+# 755, beside the box's scripts in /usr/local/lib/agent-service, and its
+# settings at /etc/agent-service/box.conf, root:root, mode 644.
+#
+#   install <version>    download the release's package tarball and deploy
+#                        bundle, check both against their .sha256, update this
+#                        helper and the box's scripts from the bundle, and
+#                        install the package; the running worker is not touched
+#   restart <version>    restart the worker onto the installed <version>, and
+#                        wait for it to listen
+#   check                the box's read-only checks (check-box.sh)
+#   sync-box <version>   bring the whole box to the release: its bundle's
+#                        install-box.sh, run as root with the settings above
+#   runs [<count>|<job-id>]
+#                        the run index (runs.sh); read-only
+#
+# Everything it acts on comes from root's files: the repository the release
+# is downloaded from (PACKAGE_SOURCE) and the package's name (PACKAGE_NAME) are
+# read from box.conf, never from the caller, and every download is https only,
+# straight from GitHub, so nothing in BOX_SSH_USER's home is ever installed or
+# run. Its arguments are held to the list above before anything else is done:
+# an unknown subcommand, a version that is not <major>.<minor>.<patch>, an
+# extra argument, an option or a path character exits 2 and changes nothing.
+#
+# Run on the box:  sudo agent-box-ctl install 0.9.21
+set -euo pipefail
+
+# Where everything is: fixed here, never read from the environment, the
+# settings or an argument.
+BOX_CONF=/etc/agent-service/box.conf
+BOX_CTL=/usr/local/sbin/agent-box-ctl
+BOX_LIB=/usr/local/lib/agent-service
+SAFE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The caller's environment is dropped whole, whatever sudo keeps of it, so no
+# setting the box's scripts read comes from anywhere but box.conf.
+if [ "${AGENT_BOX_CTL_ENV:-}" != clean ]; then
+  exec env -i AGENT_BOX_CTL_ENV=clean HOME=/root LANG=C.UTF-8 PATH="$SAFE_PATH" bash "$0" "$@"
+fi
+umask 022
+
+usage() {
+  echo "Usage: sudo agent-box-ctl install|restart|sync-box <version>, sudo agent-box-ctl check, or sudo agent-box-ctl runs [<count>|<job-id>]" >&2
+  echo "Nothing was changed." >&2
+  exit 2
+}
+semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+subcommand=${1:-}
+case "$subcommand" in
+  install | restart | sync-box)
+    if [ $# -ne 2 ] || ! [[ $2 =~ $semver ]]; then usage; fi
+    ;;
+  check)
+    if [ $# -ne 1 ]; then usage; fi
+    ;;
+  runs)
+    # A count, digits alone, or a job id as the service's links end with it:
+    # letters, digits and -, no path character.
+    if [ $# -gt 2 ]; then usage; fi
+    if [ $# -eq 2 ]; then
+      if [[ $2 =~ ^[0-9]+$ ]]; then
+        if ! [[ $2 =~ ^[1-9][0-9]{0,5}$ ]]; then usage; fi
+      elif ! [[ $2 =~ ^(job-)?[A-Za-z0-9][A-Za-z0-9-]{0,127}$ ]]; then usage; fi
+    fi
+    ;;
+  *) usage ;;
+esac
+version=${2:-}
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run this as root: sudo agent-box-ctl $*. Nothing was changed." >&2
+  exit 2
+fi
+
+# The settings, root's: refused where anyone else may write them.
+if [ ! -f "$BOX_CONF" ]; then
+  echo "There is no $BOX_CONF: run install-box.sh on this box, which writes it. Nothing was changed." >&2
+  exit 2
+fi
+if [ -n "$(find "$BOX_CONF" -perm /022)" ]; then
+  echo "$BOX_CONF may be written by others than root, so it is not read: chmod 644 it. Nothing was changed." >&2
+  exit 2
+fi
+# shellcheck source=/dev/null
+. "$BOX_CONF"
+PACKAGE_SOURCE=${PACKAGE_SOURCE:-}
+PACKAGE_NAME=${PACKAGE_NAME:-}
+
+for script in upgrade-box.sh check-box.sh runs.sh; do
+  if [ ! -f "$BOX_LIB/$script" ]; then
+    echo "$script is not in $BOX_LIB: run install-box.sh on this box, which puts it there. Nothing was changed." >&2
+    exit 2
+  fi
+done
+
+case "$subcommand" in
+  check) exec bash "$BOX_LIB/check-box.sh" ;;
+  runs) exec bash "$BOX_LIB/runs.sh" "${@:2}" ;;
+  restart) exec bash "$BOX_LIB/upgrade-box.sh" --restart "$version" ;;
+esac
+
+# install and sync-box download from the release.
+if ! [[ $PACKAGE_SOURCE =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "$BOX_CONF names no PACKAGE_SOURCE=<owner>/<repo>, the repository the release is downloaded from: run install-box.sh with it set. Nothing was changed." >&2
+  exit 2
+fi
+if ! [[ $PACKAGE_NAME =~ ^(@[a-z0-9._~-]+/)?[a-z0-9._~-]+$ ]]; then
+  echo "$BOX_CONF names no PACKAGE_NAME, the package whose tarball the release carries: run install-box.sh again, which writes it. Nothing was changed." >&2
+  exit 2
+fi
+release="https://github.com/$PACKAGE_SOURCE/releases/download/v$version"
+bundle="agent-service-$version.tgz"
+tarball=${PACKAGE_NAME#@}
+tarball="${tarball//\//-}-$version.tgz"
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+
+# https only, redirects too, so the .sha256 comes over the same kind of
+# connection as what it checks.
+download() { curl -fsSL --proto '=https' --proto-redir '=https' -o "$stage/$1" "$release/$1"; }
+# True where <file>.sha256 names <file> and its digest is <file>'s. The name
+# is checked first: sha256sum -c checks whatever file the line names.
+verified() {
+  local named
+  read -r _ named <"$stage/$1.sha256" || true
+  [ "${named#\*}" = "$1" ] && (cd "$stage" && sha256sum -c --quiet "$1.sha256")
+}
+stop() {
+  echo "$*" >&2
+  echo "Nothing was changed on the box." >&2
+  exit 1
+}
+
+# The deploy bundle: downloaded and checked, then unpacked in the stage. Sets
+# have_bundle where the release carries one; a release from before the bundle
+# answers 404, and have_bundle stays empty.
+have_bundle=
+code=$(curl -sSL --proto '=https' --proto-redir '=https' -o "$stage/$bundle" -w '%{http_code}' "$release/$bundle" || true)
+if [ "$code" = 404 ]; then
+  rm -f "$stage/$bundle"
+elif [ "$code" != 200 ] || ! download "$bundle.sha256"; then
+  stop "Could not download $release/$bundle and its .sha256 (it answered ${code:-nothing})."
+elif ! verified "$bundle"; then
+  stop "The downloaded $bundle does not match its .sha256."
+else
+  if ! listed=$(tar -tzf "$stage/$bundle") || grep -qvE '^deploy(/|$)' <<<"$listed" || grep -qE '(^|/)\.\.(/|$)' <<<"$listed"; then
+    stop "$bundle holds something other than a deploy/ tree, so none of it was used."
+  fi
+  mkdir "$stage/bundle"
+  if ! tar -xzf "$stage/$bundle" -C "$stage/bundle" --no-same-owner; then
+    stop "$bundle could not be unpacked."
+  fi
+  have_bundle=1
+fi
+# True where the bundle holds deploy/box/<file>, a plain file.
+in_bundle() { [ -n "$have_bundle" ] && [ -f "$stage/bundle/deploy/box/$1" ] && [ ! -L "$stage/bundle/deploy/box/$1" ]; }
+
+if [ "$subcommand" = sync-box ]; then
+  if ! in_bundle install-box.sh; then
+    stop "v$version's release has no $bundle holding deploy/box/install-box.sh, so there is no install-box.sh of it to run: sync-box needs a release from after the deploy bundle."
+  fi
+  echo "Running v$version's install-box.sh, checked against its bundle's .sha256, with the settings in $BOX_CONF ..."
+  status=0
+  bash "$stage/bundle/deploy/box/install-box.sh" "$version" || status=$?
+  exit "$status"
+fi
+
+# install: the package's tarball, checked before anything is written.
+if ! download "$tarball" || ! download "$tarball.sha256"; then
+  stop "Could not download $release/$tarball and its .sha256: is v$version released, with its tarball attached?"
+fi
+if ! verified "$tarball"; then
+  stop "The downloaded $tarball does not match its .sha256."
+fi
+echo "Downloaded $tarball from $release; it matches its .sha256."
+
+# The box's scripts, from the bundle: each written to a new file beside its
+# place and renamed onto it, so a script running now, this one included,
+# keeps reading the copy it started with.
+box_scripts=(agent-box-ctl upgrade-box.sh check-box.sh runs.sh)
+if [ -z "$have_bundle" ]; then
+  echo "The release has no $bundle: it predates the deploy bundle, so the box's scripts are kept as they are."
+elif ! in_bundle agent-box-ctl || ! in_bundle upgrade-box.sh || ! in_bundle check-box.sh || ! in_bundle runs.sh; then
+  echo "$bundle holds no box control helper and its scripts: the release predates them, so the box's scripts are kept as they are."
+else
+  updated=()
+  for file in "${box_scripts[@]}"; do
+    if [ "$file" = agent-box-ctl ]; then dest=$BOX_CTL; else dest=$BOX_LIB/$file; fi
+    if cmp -s "$stage/bundle/deploy/box/$file" "$dest"; then continue; fi
+    cp "$stage/bundle/deploy/box/$file" "$dest.new"
+    chown root:root "$dest.new"
+    chmod 755 "$dest.new"
+    mv -f "$dest.new" "$dest"
+    updated+=("$file")
+  done
+  if [ ${#updated[@]} -eq 0 ]; then
+    echo "The box's scripts in $bundle are this box's already."
+  else
+    echo "Updated ${updated[*]} from $bundle."
+  fi
+fi
+
+# Not exec'd: the stage, which holds the tarball, is removed when it ends.
+status=0
+bash "$BOX_LIB/upgrade-box.sh" --install "$version" "$stage/$tarball" || status=$?
+exit "$status"

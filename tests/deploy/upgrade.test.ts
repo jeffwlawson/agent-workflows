@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
-import { copyDeployTree, deployFile, deployFiles } from "./tree.js";
+import { copyDeployTree, deployFile, deployFiles, relocatedBoxCtl } from "./tree.js";
 
 /**
  * `deploy/host/unraid/upgrade.sh`, the Unraid adapter's upgrade, run end to
@@ -57,7 +57,16 @@ const STUBS: Record<string, string> = {
   // The box's sudo, wanting a password on stdin as `sudo -S -p ''` reads it,
   // unless its command names FAKE_SUDO_NOPASSWD. Each password it reads is
   // counted in state/sudo-reads.
+  // sudo -n is the box's NOPASSWD rule for agent-box-ctl (#860), there where
+  // FAKE/box-ctl is, the helper as withBoxCtl lays it out, and run as it.
   sudo: `
+if [ "$1" = -n ]; then
+  if [ ! -f "$FAKE/box-ctl" ]; then echo "sudo: a password is required" >&2; exit 1; fi
+  if [ "$2" = -l ]; then [ "$3" = /usr/local/sbin/agent-box-ctl ] && echo "$3"; exit; fi
+  [ "$2" = /usr/local/sbin/agent-box-ctl ] || { echo "sudo: a password is required" >&2; exit 1; }
+  shift 2
+  exec bash "$FAKE/box-ctl" "$@"
+fi
 if [ "$1" != -S ] || [ "$2" != -p ] || [ "$3" != "" ]; then echo "sudo: not -S -p ''" >&2; exit 1; fi
 shift 3
 case " $* " in *" \${FAKE_SUDO_NOPASSWD:-@none@} "*) exec "$@" ;; esac
@@ -518,13 +527,13 @@ describe("upgrade.sh", { concurrent: true }, () => {
     expect(fs.readFileSync(path.join(root, "box-home", "runs.sh"), "utf8")).toBe(fs.readFileSync(deployFile("box/runs.sh"), "utf8"));
   });
 
-  it("copies install-box.sh to the box where it is beside the script, and runs it nowhere", async () => {
+  it("copies install-box.sh and the helper it installs to the box where it is beside the script, and runs it nowhere", async () => {
     const root = setUp();
     fs.copyFileSync(deployFile("box/install-box.sh"), path.join(root, "svc", "box", "install-box.sh"));
     const { status, output, calls } = await run(root);
 
     expect(status).toBe(0);
-    expect(output).toContain(`Copied ${TARBALL} ${TARBALL}.sha256 upgrade-box.sh check-box.sh install-box.sh agent-service.conf to `);
+    expect(output).toContain(`Copied ${TARBALL} ${TARBALL}.sha256 upgrade-box.sh check-box.sh install-box.sh agent-box-ctl agent-service.conf to `);
     expect(fs.readFileSync(path.join(root, "box-home", "install-box.sh"))).toEqual(fs.readFileSync(deployFile("box/install-box.sh")));
     // Copied for a person to run when a release says to: no command sent to the box names it.
     const named = calls.filter((call) => /^(ssh|scp) /.test(call) && call.includes("install-box.sh"));
@@ -675,7 +684,7 @@ describe("upgrade.sh", { concurrent: true }, () => {
 
       expect(status).toBe(2);
       expect(output).toContain("Usage: bash ");
-      expect(output).toContain("[--now] [--no-fleet-check] latest|<version>");
+      expect(output).toContain("[--now] [--sync-box] [--no-fleet-check] latest|<version>");
       expect(calls).toEqual([]);
     });
 
@@ -815,7 +824,7 @@ describe("upgrade.sh", { concurrent: true }, () => {
 
       expect(status).toBe(0);
       // The install, the restart and the check each ran sudo, which read it.
-      const sudos = calls.filter((call) => call.startsWith("sudo "));
+      const sudos = calls.filter((call) => call.startsWith("sudo -S "));
       expect(sudos.map((call) => call.split(" ").slice(0, 5).join(" "))).toEqual([
         "sudo -S -p  bash",
         "sudo -S -p  bash",
@@ -1139,6 +1148,141 @@ describe("the deploy bundle on an upgrade (#859)", { concurrent: true }, () => {
     expect([installed(root, "appdata/pkg"), installed(root, "opt")]).toEqual(["1.2.3", "1.2.3"]);
     expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.3", "1.2.3"]);
     expect(bundleDownloads(calls)).toHaveLength(1);
+  });
+});
+
+/**
+ * The box as install-box.sh leaves it with its control helper (#860): the
+ * helper `relocatedBoxCtl` makes, which the sudo stub runs for
+ * `sudo -n /usr/local/sbin/agent-box-ctl`, its box.conf naming the release's
+ * repository and the box's install prefix, and the box's scripts beside the
+ * link to it: the real upgrade-box.sh and runs.sh and the stand-in check.
+ */
+const withBoxCtl = (root: string): void => {
+  const box = path.join(root, "boxroot");
+  for (const dir of ["etc", "sbin", "lib"]) fs.mkdirSync(path.join(box, dir), { recursive: true });
+  fs.writeFileSync(path.join(root, "box-ctl"), relocatedBoxCtl(box, path.join(root, "bin")));
+  fs.copyFileSync(deployFile("box/agent-box-ctl"), path.join(box, "sbin", "agent-box-ctl"));
+  fs.writeFileSync(path.join(box, "etc", "box.conf"), `PACKAGE_SOURCE=owner/repo\nPACKAGE_NAME=${NAME}\nPREFIX=${root}/opt\n`, { mode: 0o644 });
+  fs.chmodSync(path.join(box, "etc", "box.conf"), 0o644);
+  fs.copyFileSync(deployFile("box/upgrade-box.sh"), path.join(box, "lib", "upgrade-box.sh"));
+  fs.copyFileSync(deployFile("box/runs.sh"), path.join(box, "lib", "runs.sh"));
+  fs.writeFileSync(path.join(box, "lib", "check-box.sh"), CHECK_BOX);
+  fs.symlinkSync(path.join(box, "etc", "box.conf"), path.join(box, "lib", "agent-service.conf"));
+};
+
+/** A stand-in install-box.sh: it says it ran and restarts the worker, as the real one does onto a new version. */
+const INSTALL_BOX = `#!/usr/bin/env bash
+echo "install-box.sh $* ran"
+systemctl restart agent-worker
+`;
+
+describe("the box's control helper on an upgrade (#860)", { concurrent: true }, () => {
+  const boxSteps = (calls: readonly string[]) => calls.filter((call) => call.startsWith("sudo ")).map((call) => call.replace(/^sudo /, ""));
+
+  it("upgrades both with no password, no terminal and nothing copied, the box downloading the release itself", async () => {
+    const root = setUp();
+    withBoxCtl(root);
+    const { status, output, calls } = await run(root, { PROMPT_TTY: path.join(root, "no-such-terminal") });
+
+    expect(output).toContain("Both machines run 1.2.3 and share the secret.");
+    expect(status).toBe(0);
+    expect(output).toContain("admin@box.example may run agent-box-ctl with no password");
+    expect(output).not.toContain("sudo password");
+    expect(output).not.toContain("--sync-box once");
+    expect(boxSteps(calls)).toEqual([
+      "-n -l /usr/local/sbin/agent-box-ctl",
+      "-n /usr/local/sbin/agent-box-ctl install 1.2.3",
+      "-n /usr/local/sbin/agent-box-ctl restart 1.2.3",
+      "-n /usr/local/sbin/agent-box-ctl check",
+    ]);
+    expect(calls.filter((call) => call.startsWith("scp "))).toEqual([]);
+    expect(fs.readdirSync(path.join(root, "box-home"))).toEqual([]);
+    // The tarball is downloaded twice: on Unraid, and by the box itself.
+    expect(calls.filter((call) => call.startsWith("curl ") && call.endsWith(`/${TARBALL}`))).toHaveLength(2);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.3", "1.2.3"]);
+    // The worker's restart, then the dispatcher's.
+    expect(touches(calls).map((call) => call.split(" ").slice(0, 2).join(" "))).toEqual(["npm install", "docker run", "systemctl restart", "docker restart"]);
+  });
+
+  it("with --sync-box, restarts the worker by the box's whole install at the version, after the wait and before the dispatcher", async () => {
+    const root = setUp();
+    withBoxCtl(root);
+    for (const file of ["runs.sh", "agent-box-ctl"]) fs.copyFileSync(deployFile(`box/${file}`), path.join(root, "svc", "box", file));
+    fs.writeFileSync(path.join(root, "svc", "box", "install-box.sh"), INSTALL_BOX);
+    // The release's bundle is this tree, so the host's scripts stay as they are.
+    attachBundle(root);
+    const { status, output, calls } = await run(root, {}, ["--sync-box", "1.2.3"]);
+
+    expect(output).toContain("Both machines run 1.2.3 and share the secret.");
+    expect(status).toBe(0);
+    expect(output).toContain("install-box.sh 1.2.3 ran");
+    expect(boxSteps(calls)).toEqual([
+      "-n -l /usr/local/sbin/agent-box-ctl",
+      "-n /usr/local/sbin/agent-box-ctl install 1.2.3",
+      "-n /usr/local/sbin/agent-box-ctl sync-box 1.2.3",
+      "-n /usr/local/sbin/agent-box-ctl check",
+    ]);
+    // The held door is asked, then the box's install restarts the worker, then the dispatcher is restarted.
+    const at = (pattern: RegExp): number => calls.findIndex((call) => pattern.test(call));
+    const asked = at(/^docker exec -i agent-dispatcher node --input-type=module/);
+    const synced = at(/^sudo -n \S+ sync-box 1\.2\.3$/);
+    expect(asked).toBeGreaterThan(-1);
+    expect(synced).toBeGreaterThan(asked);
+    expect(at(/^docker restart/)).toBeGreaterThan(synced);
+    expect(calls.filter((call) => call.startsWith("sudo -n") && call.includes(" restart "))).toEqual([]);
+  });
+
+  it("names agent-box-ctl in the commands that finish where the worker's restart fails", async () => {
+    const root = setUp();
+    withBoxCtl(root);
+    // The helper drops the caller's environment, FAKE_WORKER_RESTART_FAIL with it: the box's systemctl fails instead.
+    fs.writeFileSync(path.join(root, "bin", "systemctl"), '#!/usr/bin/env bash\necho "systemctl $*" >>"$FAKE/state/calls"\n[ "$1" != restart ]\n', { mode: 0o755 });
+    const { status, output } = await run(root);
+
+    expect(status).toBe(1);
+    expect(output).toContain("-t admin@box.example 'sudo /usr/local/sbin/agent-box-ctl restart 1.2.3'");
+    expect(output).toContain("and ssh -o");
+    expect(output).toContain("'sudo /usr/local/sbin/agent-box-ctl check'");
+    expect(running(root, "dispatcher")).toBe("1.2.2");
+  });
+
+  it("falls back to the copied scripts and sudo -S on a box without the helper, saying in one line how to install it", async () => {
+    const root = setUp();
+    const { status, output, calls } = await run(root);
+
+    expect(status).toBe(0);
+    const hints = output.split("\n").filter((line) => line.includes("--sync-box"));
+    expect(hints).toEqual(["admin@box.example cannot run /usr/local/sbin/agent-box-ctl with no password (a box from before it): asking for its sudo password instead. Run agent-service.sh upgrade --sync-box once to install it."]);
+    expect(boxSteps(calls)[0]).toBe("-n -l /usr/local/sbin/agent-box-ctl");
+    expect(boxSteps(calls).slice(1).every((call) => call.startsWith("-S -p  bash"))).toBe(true);
+    expect(output.match(/admin@box\.example's sudo password: /g)).toHaveLength(1);
+  });
+
+  it("with --sync-box on a box without the helper, runs the copied install-box.sh under sudo -S, the helper copied beside it", async () => {
+    const root = setUp();
+    for (const file of ["runs.sh", "agent-box-ctl"]) fs.copyFileSync(deployFile(`box/${file}`), path.join(root, "svc", "box", file));
+    fs.writeFileSync(path.join(root, "svc", "box", "install-box.sh"), INSTALL_BOX);
+    const { status, output, calls } = await run(root, {}, ["--sync-box", "1.2.3"]);
+
+    expect(output).toContain("Both machines run 1.2.3 and share the secret.");
+    expect(status).toBe(0);
+    expect(output).toContain("install-box.sh 1.2.3 ran");
+    expect(boxSteps(calls).slice(1).map((call) => call.replace(/^-S -p  /, ""))).toEqual([
+      `bash ${root}/box-home/upgrade-box.sh --install 1.2.3 ${root}/box-home/${TARBALL}`,
+      "bash " + root + "/box-home/install-box.sh 1.2.3",
+      `bash ${root}/box-home/check-box.sh`,
+    ]);
+    expect(fs.readFileSync(path.join(root, "box-home", "agent-box-ctl"), "utf8")).toBe(fs.readFileSync(deployFile("box/agent-box-ctl"), "utf8"));
+  });
+
+  it("refuses --sync-box, changing nothing, where install-box.sh is not beside the script", async () => {
+    const root = setUp();
+    const { status, output, calls } = await run(root, {}, ["--sync-box", "1.2.3"]);
+
+    expect(status).toBe(2);
+    expect(output).toContain("install-box.sh is not in");
+    expect(touches(calls)).toEqual([]);
   });
 });
 
@@ -1598,7 +1742,7 @@ describe("the install scripts' package, from the release's tarball (#576)", { co
 
     it("refuses before changing anything, naming PACKAGE_SOURCE, where it is not set and the package is not at the version", async () => {
       const root = setUp({ conf: "" });
-      fs.copyFileSync(deployFile("box/install-box.sh"), path.join(root, "svc", "box", "install-box.sh"));
+      for (const file of ["install-box.sh", "runs.sh"]) fs.copyFileSync(deployFile(`box/${file}`), path.join(root, "svc", "box", file));
       const { status, output, calls } = await runScript(root, "box/install-box.sh", ["1.2.3"]);
 
       expect(status).toBe(2);

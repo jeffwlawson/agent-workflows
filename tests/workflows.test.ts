@@ -8283,16 +8283,18 @@ describe("CI guards both packages", () => {
       }
     };
 
-    it("hands it every .sh file under deploy/, as the tree holds them", () => {
+    it("hands it every .sh file under deploy/, as the tree holds them, and the box's control helper, which has no .sh (#860)", () => {
       const handed = shellcheck(process.cwd());
-      const tree = (fs.readdirSync("deploy", { recursive: true, withFileTypes: true }) as fs.Dirent[])
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".sh"))
-        .map((entry) => path.join(entry.parentPath, entry.name))
-        .sort();
+      const tree = [
+        ...(fs.readdirSync("deploy", { recursive: true, withFileTypes: true }) as fs.Dirent[])
+          .filter((entry) => entry.isFile() && entry.name.endsWith(".sh"))
+          .map((entry) => path.join(entry.parentPath, entry.name)),
+        "deploy/box/agent-box-ctl",
+      ].sort();
 
       expect(handed[0]).toBe("-S");
       expect(handed.slice(2)).toEqual(tree);
-      for (const file of ["deploy/agent-service.sh", "deploy/lib.sh", "deploy/host/unraid.sh", "deploy/host/unraid/upgrade.sh", "deploy/box/install-box.sh", "deploy/unraid/upgrade.sh"]) {
+      for (const file of ["deploy/agent-service.sh", "deploy/lib.sh", "deploy/host/unraid.sh", "deploy/host/unraid/upgrade.sh", "deploy/box/install-box.sh", "deploy/box/agent-box-ctl", "deploy/unraid/upgrade.sh"]) {
         expect(handed).toContain(file);
       }
     });

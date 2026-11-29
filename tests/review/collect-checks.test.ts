@@ -782,6 +782,25 @@ describe("review:collect-checks judges each check and workflow by its latest run
     expect((await collect()).result).toBe("green");
   });
 
+  /**
+   * A queued check run may carry no start time yet. Where either of two runs
+   * has none, times cannot order them, so the id does, whichever of the two
+   * lacks it: a newer queued run is never ranked below an older one that
+   * started, nor an older untimed run above a newer timed one.
+   */
+  it.each([
+    ["the newer lacks one", { id: 900, startedAt: at(32) }, { id: 901 }],
+    ["the older lacks one", { id: 900 }, { id: 901, startedAt: at(32) }],
+  ] as const)("takes the higher id as the later check run where only one has a start time (%s)", async (_, older, newer) => {
+    set({ checks: [...CHECKS, done("comparison", "success", older), done("comparison", "failure", newer)] });
+
+    expect((await collect()).result).toBe("red");
+
+    set({ checks: [...CHECKS, done("comparison", "failure", older), done("comparison", "success", newer)] });
+
+    expect((await collect()).result).toBe("green");
+  });
+
   it("is green when a cancelled workflow run was superseded by a newer passing run of the same workflow and event", async () => {
     set({ checks: NO_CI, runs: [comparison(1, "completed", "cancelled", 32), comparison(2, "completed", "success", 35)] });
     const { evidence, result } = await collect();

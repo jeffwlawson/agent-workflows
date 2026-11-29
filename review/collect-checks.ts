@@ -454,15 +454,18 @@ const classify = (run: WorkflowRun): Run => ({
  * that is the latest of its key still reads as it did.
  */
 const latest = <T extends { readonly id: number }>(items: readonly T[], key: (item: T) => string, at: (item: T) => string | null): readonly T[] => {
-  const time = (item: T): number => {
-    const parsed = Date.parse(at(item) ?? "");
-    return Number.isNaN(parsed) ? -Infinity : parsed;
+  const time = (item: T): number => Date.parse(at(item) ?? "");
+  // Times order two runs only where both have one and they differ; otherwise
+  // the id does, since a run with no start time yet (a queued one) is no
+  // evidence of being the older of the two.
+  const isLater = (item: T, held: T): boolean => {
+    const [mine, theirs] = [time(item), time(held)];
+    return Number.isNaN(mine) || Number.isNaN(theirs) || mine === theirs ? item.id > held.id : mine > theirs;
   };
   const kept = new Map<string, T>();
   for (const item of items) {
     const held = kept.get(key(item));
-    const later = held === undefined || time(item) > time(held) || (time(item) === time(held) && item.id > held.id);
-    if (later) kept.set(key(item), item);
+    if (held === undefined || isLater(item, held)) kept.set(key(item), item);
   }
   const keep = new Set(kept.values());
   return items.filter((item) => keep.has(item));

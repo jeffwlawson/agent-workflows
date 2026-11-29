@@ -202,7 +202,7 @@ const writeClaudeSettings = async (root: string): Promise<void> => {
  * The provider. One instance carries the agent's session from one run to the
  * next, so a runner's two passes have to share it, as the agent driver's do.
  *
- * Sandcastle 0.12.0 captures and restores agent sessions for bind-mount
+ * Sandcastle 0.14.1 captures and restores agent sessions for bind-mount
  * providers only, so resuming fails against any isolated provider. The
  * runners depend on it: a structured result is extracted by resuming the work
  * session for a second, format-only pass. So this provider carries sessions
@@ -278,7 +278,7 @@ export const bwrap = (settings: BwrapSettings) => {
         exec: (command, opts) =>
           new Promise((resolve, reject) => {
             // No sudo in here: the sandbox has no root to give. Sandcastle
-            // itself never asks for it (`sudo: true` appears nowhere in 0.12.0).
+            // itself never asks for it (`sudo: true` appears nowhere in 0.14.1).
             const child = spawn("bwrap", [...args(opts?.cwd ?? SANDBOX_WORKTREE), "sh", "-c", command], {
               stdio: [opts?.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
             });

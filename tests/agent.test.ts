@@ -352,10 +352,33 @@ describe("concludingMerge: the merge in progress, through the agent's sandbox", 
       "git commit --quiet -m 'Merge it' -m 'Took both sides.'",
     ].join(" && ");
 
-    it("used to stop where #463's run did: Sandcastle's merge back into the checkout, refused mid-merge", async () => {
+    it("used to stop where #463's run did: Sandcastle's merge back into the checkout, refused mid-merge and aborted", async () => {
       await expect(pass({ ...isolated() }, "printf 'resolved\\n' > f && git commit --quiet -am resolve")).rejects.toThrow(
-        /^Merge of 'sandcastle\/update-branch-pr-1\/[^']+' onto 'feat' failed\./,
+        /^Merge of 'sandcastle\/update-branch-pr-1\/[^']+' onto 'feat' failed and was aborted, so 'feat' is unchanged\./,
       );
+      expect(git(repo, "rev-parse", "HEAD")).toBe(head);
+    });
+
+    it("refuses an agent's commit of a symlink leading out of the worktree (Sandcastle's SyncOutPathError), in a sentence a runner can post, leaving its branch at the head", async () => {
+      const merge = concludingMerge(isolated(), repo, "update-branch-pr-1");
+      await expect(pass(merge.options, `${RESOLVE} && ln -s /etc/passwd leak && git add leak && git commit --quiet -m leak`)).rejects.toThrow(
+        'Refusing to sync "leak" out of the sandbox: it is a symlink to /etc/passwd',
+      );
+      expect(git(repo, "rev-parse", BRANCH)).toBe(head);
+      expect(fs.existsSync(path.join(repo, "leak"))).toBe(false);
+    });
+
+    it("runs none of the checkout's own git hooks on the host as Sandcastle brings the agent's commits back", async () => {
+      const ran = path.join(scratch, "hook-ran");
+      for (const hook of ["post-checkout", "applypatch-msg", "pre-applypatch", "post-applypatch", "post-commit"]) {
+        const file = path.join(repo, ".git", "hooks", hook);
+        fs.writeFileSync(file, `#!/bin/sh\necho ${hook} >> '${ran}'\n`);
+        fs.chmodSync(file, 0o755);
+      }
+      const merge = concludingMerge(isolated(), repo, "update-branch-pr-1");
+      await pass(merge.options, RESOLVE);
+      expect(git(repo, "rev-parse", BRANCH)).not.toBe(head);
+      expect(fs.existsSync(ran) ? fs.readFileSync(ran, "utf8") : "").toBe("");
     });
 
     it("hands the agent the conflicts and leaves the checkout on the merge, across both of a runner's passes", async () => {

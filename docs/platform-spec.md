@@ -335,7 +335,7 @@ repository.
 > **Service orchestrator:** sets `AGENT_SANDBOX=bwrap`. The `bwrap` provider is isolated, not
 > bind-mount, on purpose: a bind-mount provider hands the agent the checkout's `.git` read-write
 > (sandcastle#1010), so `bwrap` copies the checkout in and the patches out instead. Sandcastle
-> 0.12.0, the version this package pins, resumes a session only for bind-mount providers; its
+> 0.14.1, the version this package pins, resumes a session only for bind-mount providers; its
 > `docker` and `podman` are isolated, so they resume none. So `bwrap` carries the session between
 > the two passes itself: it keeps the agent's sessions when a pass ends and seeds the next pass's
 > sandbox with them. It sets `AGENT_SANDBOX_PROXY` too, since `bwrap` requires it, and its worker

@@ -63,6 +63,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Agent | The model CLI a runner drives inside its sandbox. | the runner | [Orchestrator, the record and the agent](#orchestrator-the-record-and-the-agent) |
 | Install path | `init` and `doctor`: subcommands a human runs, which put the callers in place and check them. | a fourth part | [The install path](#and-the-install-path-which-is-none-of-the-three) |
 | Service orchestrator | A second orchestrator outside Actions: the dispatcher turns label deliveries into jobs, and the worker runs each as its reusable would. | a fourth part | [The service orchestrator](#and-the-service-orchestrator-which-is-an-orchestrator-not-a-part) |
+| Status door, item | The dispatcher's read-only third HTTP listener and item-grouped live status view (linking an issue and its loop PR by `branchIssue`, or a standalone PR on its own). | worker session (say job) | [The status door](#the-status-door) |
 | Fork guard, author gate | The job-level `if:` keeping a fork's head out of `pull_request_target`; and `isTrustedAuthor`, which decides whose text reaches an agent. | write access (the gate is org-adjacent or better) | [The trust boundary](#the-trust-boundary) |
 | Split | A workflow that runs an agent: a gate, the agent's job with a read-only token, and a publish job on a fresh runner that writes. | | [The agent's own runner](#the-agents-own-runner) |
 | Catch-up | `implement-prd`'s job that merges the default branch into the PRD branch before any agent runs. | | [The agent's own runner](#the-agents-own-runner) |
@@ -891,6 +892,20 @@ Their settings are declared in `service/settings.ts` in the contract's style and
 `readInputs`, like a runner's inputs, but they are no runner's inputs and have no row in the spec:
 [`docs/deploying-the-service.md`](./docs/deploying-the-service.md) lists them, held equal to the
 declaration by a test, and says how to deploy the service.
+
+#### The status door
+
+The dispatcher's optional third HTTP listener, the **status door** ([ADR 0014](./docs/adr/0014-service-status-door-and-web-ui.md)),
+serves a strictly read-only (`GET`/`HEAD`) live web UI and JSON/SSE API (`GET /api/status`,
+`GET /api/events`) on loopback by default (`STATUS_HOST:STATUS_PORT`), kept completely separate from
+the public webhook door and the internal token door, and published privately by the host adapter
+(Tailscale Serve on Unraid). It reads live worker state from `POST /held` **without `instance`** (so
+it never drops queued jobs) and receives signed job-completion notices (`POST /ended`) on the token
+door, keeping a bounded in-memory ring buffer of recent jobs without extra GitHub API reads. The UI
+groups jobs into **items** using `branchIssue()` (`shared/record.ts`)—one item for an issue and its
+loop-opened pull request, or for a standalone pull request on another branch—with each **job** and
+its phases nested inside, and classifies silent no-op runs (`implement`/`implement-prd` issue-shape
+defers and `merge:gate` waits) as `skipped`.
 
 ### Why reusable workflows and not a composite action
 

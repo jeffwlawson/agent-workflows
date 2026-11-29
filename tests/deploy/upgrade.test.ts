@@ -1208,6 +1208,7 @@ const withBoxCtl = (root: string): void => {
   for (const dir of ["etc", "sbin", "lib"]) fs.mkdirSync(path.join(box, dir), { recursive: true });
   fs.writeFileSync(path.join(root, "box-ctl"), relocatedBoxCtl(box, path.join(root, "bin")));
   fs.copyFileSync(deployFile("box/agent-box-ctl"), path.join(box, "sbin", "agent-box-ctl"));
+  fs.chmodSync(path.join(box, "etc"), 0o755);
   fs.writeFileSync(path.join(box, "etc", "box.conf"), `PACKAGE_SOURCE=owner/repo\nPACKAGE_NAME=${NAME}\nPREFIX=${root}/opt\n`, { mode: 0o644 });
   fs.chmodSync(path.join(box, "etc", "box.conf"), 0o644);
   fs.copyFileSync(deployFile("box/upgrade-box.sh"), path.join(box, "lib", "upgrade-box.sh"));

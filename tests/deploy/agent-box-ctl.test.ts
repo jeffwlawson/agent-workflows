@@ -95,6 +95,7 @@ const setUp = (setup: Setup = {}): string => {
   fs.copyFileSync(deployFile("box/runs.sh"), path.join(root, "boxroot", "lib", "runs.sh"));
   fs.writeFileSync(path.join(root, "boxroot", "lib", "check-box.sh"), CHECK_BOX);
   const conf = path.join(root, "boxroot", "etc", "box.conf");
+  fs.chmodSync(path.dirname(conf), 0o755);
   fs.writeFileSync(conf, [...(setup.conf ?? ["PACKAGE_SOURCE=owner/repo", `PACKAGE_NAME=${NAME}`]), `PREFIX=${root}/opt`, `WORK_DIR=${root}/work`, ""].join("\n"), { mode: 0o644 });
   fs.chmodSync(conf, 0o644);
   fs.symlinkSync(conf, path.join(root, "boxroot", "lib", "agent-service.conf"));

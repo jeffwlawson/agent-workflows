@@ -2027,6 +2027,28 @@ describe("upgrade --auto (#862)", { concurrent: true }, () => {
     expect(told[0]?.body).toContain("Could not tell the latest release, check-update said: agent-workflows 1.2.3: check-update");
   });
 
+  it("alerts each release whose deploy bundle it refuses, not only the first (#872)", async () => {
+    const root = autoSetUp();
+    attachBundle(root, () => {}, "0".repeat(64));
+    const first = await auto(root);
+
+    expect(first.status).toBe(2);
+    expect(dedup(root)).toBe("refused bundle-1.2.3\n");
+    // 1.2.4 is refused the same way while the host is still on 1.2.2.
+    checkUpdate(root, "1.2.2", "1.2.4", "clean-update");
+    const later = "agent-service-1.2.4.tgz";
+    fs.writeFileSync(path.join(root, "release", later), "not a bundle\n");
+    fs.writeFileSync(path.join(root, "release", `${later}.sha256`), `${"0".repeat(64)}  ${later}\n`);
+    const second = await auto(root);
+
+    expect(second.status).toBe(2);
+    const told = notifications(root);
+    expect(told.map((note) => note.severity)).toEqual(["alert", "alert"]);
+    expect(told[0]?.body).toContain("to 1.2.3's from agent-service-1.2.3.tgz");
+    expect(told[1]?.body).toContain("to 1.2.4's from agent-service-1.2.4.tgz");
+    expect(dedup(root)).toBe("refused bundle-1.2.4\n");
+  });
+
   it("refuses with an alert, asking for no password, on a box without agent-box-ctl", async () => {
     const root = autoSetUp({ boxCtl: false });
     const { status, output, calls } = await auto(root);

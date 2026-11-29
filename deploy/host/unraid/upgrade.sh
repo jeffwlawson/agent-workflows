@@ -131,6 +131,7 @@ HEARTBEAT_SECONDS=300
 
 # --auto's notifications: what lib.sh's notify remembers, and Unraid's
 # notifier as the host's default, its description on one line.
+# shellcheck disable=SC2034 # read by lib.sh's notify
 NOTIFY_STATE=$STATE_DIR/agent-service-notified
 notify_default() {
   if [ -x "$UNRAID_NOTIFY" ]; then
@@ -551,7 +552,7 @@ else
     1) ;;
     *)
       if [ -n "$auto" ]; then
-        notify alert refused bundle "agent-service: --auto stopped, changing nothing" "Could not bring this host's deploy scripts to $version's from $bundle: run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version from a terminal to read why." || true
+        notify alert refused "bundle-$version" "agent-service: --auto stopped, changing nothing" "Could not bring this host's deploy scripts to $version's from $bundle: run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version from a terminal to read why." || true
       fi
       echo "Stopping: no package was installed and no service was touched on either machine." >&2
       exit 2

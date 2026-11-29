@@ -205,8 +205,10 @@ jobs:
       # the tag's history holds with its scoped `Adopter-Action` trailers, read
       # offline by `scripts/release-notes.ts` (the checkout's `fetch-depth: 0`
       # has the tags), so a version check reads the actions of every release it
-      # skips from the latest Release in one fetch. Both are the same bytes on a
-      # re-run, so a digest already attached still names a bundle packed again.
+      # skips from the latest Release in one fetch. A bundle packed again need
+      # not be the same bytes (`gzipSync` under a later Node 24, the runner's
+      # `git archive`), so where the Release already holds one the attach step
+      # downloads it and writes its `.sha256` from those bytes.
       - name: Pack the deploy bundle and the release manifest
         id: service
         env:
@@ -235,8 +237,10 @@ jobs:
       # it is absent and uploads the tarball and its `.sha256`, the deploy bundle
       # and its `.sha256`, and `release-manifest.json` (#856) only where the
       # Release lacks them, so a re-run where all exist changes nothing and
-      # never uploads a second copy. The repository and the tag are the run's
-      # own, named by nothing here.
+      # never uploads a second copy. A bundle already attached is downloaded
+      # first and its digest written from it, so a digest uploaded on a re-run
+      # names the attached bytes, not a second pack's. The repository and the
+      # tag are the run's own, named by nothing here.
       #
       # The body is the install sentence and an *Adopter action* section (#621),
       # which `scripts/release-notes.ts` reads from the `Adopter-Action:` lines
@@ -260,6 +264,12 @@ jobs:
             gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$notes"
           fi
           attached=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          bundle_name=$(basename "$BUNDLE")
+          bundle_dir=$(dirname "$BUNDLE")
+          if grep -qxF "$bundle_name" <<< "$attached"; then
+            gh release download "$TAG" --pattern "$bundle_name" --dir "$bundle_dir" --clobber
+            (cd "$bundle_dir" && sha256sum "$bundle_name" > "${bundle_name}.sha256")
+          fi
           for file in "$TARBALL" "${TARBALL}.sha256" "$BUNDLE" "${BUNDLE}.sha256" "$MANIFEST"; do
             name=$(basename "$file")
             if grep -qxF "$name" <<< "$attached"; then

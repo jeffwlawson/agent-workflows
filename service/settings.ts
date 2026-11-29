@@ -236,8 +236,9 @@ export const CHECK_UPDATE = {
 
 /**
  * Every subcommand of the service orchestrator, by its name, to its
- * settings: its two processes, and the fleet check and the update check,
- * which a person runs beside the dispatcher and which end with an exit code.
+ * settings: its two processes, the fleet check, which a person runs beside
+ * the dispatcher, and the update check, which a person runs on any host,
+ * the two of them ending with an exit code.
  */
 export const SERVICE = {
   "check-update": { settings: CHECK_UPDATE },

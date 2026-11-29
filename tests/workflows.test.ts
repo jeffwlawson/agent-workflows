@@ -8096,6 +8096,22 @@ describe("the runner package is published from a tag push", () => {
   });
 
   /**
+   * A re-run whose first run attached the deploy bundle but not its digest
+   * (fu-096c2947): the bundle packed again need not be the same bytes (a
+   * later Node's `gzipSync`, a runner's `git archive`), so the digest is
+   * written from the attached bundle, downloaded, before anything is uploaded.
+   */
+  it("writes the bundle's digest from an attached bundle on a re-run", () => {
+    const upload = stepsOf(FILE).find((s) => /gh release upload/.test(s.run ?? ""))?.run ?? "";
+    const download = upload.indexOf('gh release download "$TAG" --pattern "$bundle_name" --dir "$bundle_dir" --clobber');
+
+    expect(upload).toContain('bundle_name=$(basename "$BUNDLE")');
+    expect(download).toBeGreaterThan(upload.indexOf('if grep -qxF "$bundle_name" <<< "$attached"; then'));
+    expect(upload.indexOf('sha256sum "$bundle_name" > "${bundle_name}.sha256"')).toBeGreaterThan(download);
+    expect(upload.indexOf("for file in")).toBeGreaterThan(download);
+  });
+
+  /**
    * The Release steps name no repository or owner: the repository and the tag
    * come from the run's own context, so the workflow reads the same in a fork.
    */

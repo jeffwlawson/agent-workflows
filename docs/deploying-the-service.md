@@ -1179,7 +1179,7 @@ Read from the environment. `tests/service/settings.test.ts` holds this table equ
 
 | Setting | Kind | Default | Meaning |
 |---|---|---|---|
-| `PACKAGE_SOURCE` | optional | `""` | the `<owner>/<repo>` whose Releases are checked, as the deploy scripts' own; empty is the installed package's `repository` field, and where that names no github.com repository the check is refused |
+| `PACKAGE_SOURCE` | optional | `""` | the `<owner>/<repo>` whose Releases are checked, as the deploy scripts' own; empty is the installed package's `repository` field (`github:jeffwlawson/agent-workflows` in this package, so a fork that publishes its own release sets it), and where that names no github.com repository the check is refused |
 
 ## Restarts and outages
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkUpdate, type ReleaseHttp, type UpdateEdges } from "../../service/check-update.js";
+import { REPOSITORY } from "../../shared/manifest.js";
 
 /**
  * The update check (#857), over a fake GitHub that answers the two tokenless
@@ -226,6 +227,16 @@ describe("check-update's repository: PACKAGE_SOURCE, or the installed package's 
     const { calls } = await check({ redirect: toLatest("0.9.18") }, { packageSource: "", packageRepository: field });
 
     expect(calls).toEqual([`HEAD ${LATEST_URL}`]);
+  });
+
+  // The shipped package's own field, so a container started with no
+  // PACKAGE_SOURCE (`dispatcher-container.sh` passes only `service.env`)
+  // still finds the repository, as `upgrade.sh` does from the same field.
+  it("reads this package's own repository field with PACKAGE_SOURCE unset", async () => {
+    const { http, calls } = fake({ redirect: { status: 302, location: "https://github.com/jeffwlawson/agent-workflows/releases/tag/v0.9.18" } });
+
+    await checkUpdate({ http, installed: "0.9.18", packageSource: "", packageRepository: REPOSITORY, json: false, stdout: () => {} });
+    expect(calls).toEqual(["HEAD https://github.com/jeffwlawson/agent-workflows/releases/latest"]);
   });
 
   it("prefers PACKAGE_SOURCE to the package's field", async () => {

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { clean, type Cleaned } from "./clean.js";
 import type { DirectoryFiles, DirectoryInput } from "./contract.js";
+import { findSecrets, foundIn, NOT_REPEATED, SecretFound } from "./secrets.js";
 
 /**
  * The readers a command reads another subcommand's files through (ADR 0004,
@@ -24,7 +25,10 @@ import type { DirectoryFiles, DirectoryInput } from "./contract.js";
  * - a **count or position**, which has to be in range and of its shape
  *   (`count`, `filePath`, `matching`).
  *
- * Free text comes out only as `Cleaned` (`text`), whoever wrote it.
+ * Free text comes out only as `Cleaned` (`text`), whoever wrote it, and only
+ * where nothing in it reads as a secret (`shared/secrets.ts`, #890): one that
+ * does throws `SecretFound`, naming the detector and the line and never the
+ * value, so no command posts it.
  */
 
 /**
@@ -39,6 +43,8 @@ class Malformed extends Error {
   constructor(
     readonly at: string,
     what: string,
+    /** What in the value reads as a secret, as `foundIn` says it: rewrapped as `SecretFound`, not as a malformed file. */
+    readonly secret?: string,
   ) {
     super(what);
   }
@@ -53,10 +59,16 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 /**
  * Free text, cleaned (`shared/clean.ts`). The only way text leaves a reader,
- * so a formatter handed a reader's output is handed cleaned text.
+ * so a formatter handed a reader's output is handed cleaned text. Scanned for
+ * secrets first, as written, so one a comment hides is refused too.
  */
 export const text: Parser<Cleaned> = (value, at) => {
   if (typeof value !== "string") throw new Malformed(at, `is ${shown(value)}, where text was expected`);
+  const found = findSecrets(value);
+  if (found.length > 0) {
+    const said = foundIn(found.map(({ detector, line }) => ({ detector, where: `line ${line}` })));
+    throw new Malformed(at, `holds what reads as a credential, ${said}, so it was not used. ${NOT_REPEATED}`, said);
+  }
   return clean(value);
 };
 
@@ -252,7 +264,9 @@ export const readDirectory = <F extends DirectoryFiles, const P extends FilePars
         return [name, parser(fs.readFileSync(file, "utf8"), "")];
       } catch (error) {
         if (!(error instanceof Malformed)) throw error;
-        throw new Error(`${where}${error.at === "" ? "" : ` \`${error.at}\``} ${error.message}.`);
+        const field = `${where}${error.at === "" ? "" : ` \`${error.at}\``}`;
+        if (error.secret !== undefined) throw new SecretFound(`${field} ${error.message}`, error.secret);
+        throw new Error(`${field} ${error.message}.`);
       }
     }),
   ) as HandOver<F, P>;

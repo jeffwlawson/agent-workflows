@@ -3,6 +3,7 @@ import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
 import { WriteFailed, type Lease, type Limits, type Writer } from "../engine/writer.js";
 import { checkBundle } from "../shared/bundle.js";
+import { SecretFound } from "../shared/secrets.js";
 import { describe, inWriteLog, issueNumber, tolerated } from "../shared/command-helpers.js";
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS, type DirectoryFiles, type DirectoryInput } from "../shared/contract.js";
@@ -14,7 +15,7 @@ import { renderPrdStatus, renderProgressList, spliceProgressList, spliceStatus, 
 import { BLOCKED_LABEL, FIX_LABEL, IMPLEMENT_LABEL, PROGRESS_END, PROGRESS_START, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { roundCounts, type RoundCounts } from "../shared/round-header.js";
 import { sliceRanges } from "../shared/slice-ranges.js";
-import { keepSetAside, unpushedButKept } from "../shared/rescue.js";
+import { keepSetAside, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
 import { limitEnding, type LimitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote, SNAPSHOT } from "./hand-over.js";
 
@@ -302,7 +303,8 @@ const rescueCommits = async (inputs: Inputs, io: Io, loop: Writer, bundled: bool
     tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.PRD_BRANCH, inputs.BASE_SHA, "rescued", `\`${inputs.PRD_BRANCH}\``);
   } catch (error) {
     console.log(`::warning::${describe(error)}`);
-    return { kind: "none" };
+    // A secret is said in the comment, so its commits are not taken for none (#890).
+    return error instanceof SecretFound ? { kind: "unsaved", why: unsavedForSecret(error) } : { kind: "none" };
   }
 
   let lease: Lease;

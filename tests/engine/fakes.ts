@@ -8,7 +8,7 @@
  * GitHub. A write past its limit is recorded as received, and refused before
  * it reaches the fake.
  */
-import { GitError, type BundleHead, type GitReader } from "../../engine/git.js";
+import { GitError, type BundleHead, type GitReader, type NewCommit } from "../../engine/git.js";
 import { GitHubError, isServerError } from "../../engine/github.js";
 import {
   LABELLED_ISSUES_LIMIT,
@@ -753,12 +753,14 @@ export const fakeWriters = <T extends string>(
  * carries, by path, where `verifyBundle` throws for a path not there, as git
  * does for a bundle that does not verify; and the commits each commit builds
  * on, by commit, each including itself, where `isAncestor` throws for a
- * commit not there, as git does for one the repository lacks. Every call is
+ * commit not there, as git does for one the repository lacks; and the commits
+ * each head brings, by head, none where a test gives none. Every call is
  * recorded, in order.
  */
 export const fakeGit = (holds: {
   readonly bundles?: Readonly<Record<string, readonly BundleHead[]>>;
   readonly history?: Readonly<Record<string, readonly string[]>>;
+  readonly commits?: Readonly<Record<string, readonly NewCommit[]>>;
 }): { readonly git: GitReader; readonly calls: readonly string[] } => {
   const calls: string[] = [];
   return {
@@ -783,6 +785,10 @@ export const fakeGit = (holds: {
       firstParentLog: async (base, head) => {
         calls.push(`firstParentLog ${base} ${head}`);
         return [];
+      },
+      newCommits: async (head, exclude) => {
+        calls.push(`newCommits ${head} ${exclude.join(" ")}`);
+        return holds.commits?.[head] ?? [];
       },
     },
   };

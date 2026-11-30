@@ -12,6 +12,7 @@ import type { COMMANDS } from "../../shared/contract.js";
 import { BLOCKED_LABEL, IMPLEMENT_LABEL } from "../../shared/record.js";
 import { ignoredNote } from "../../shared/rescue.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+import { REAL } from "../secret-fixtures.js";
 
 /**
  * `implement:conclude` (#493), called the way the CLI calls it: its declared
@@ -713,6 +714,29 @@ describe("implement:conclude rescues a stopped run's commits to a side branch", 
     expect(github.branches.has(RESCUE)).toBe(false);
     expect(warnings()).toContain("::warning::The agent's commits don't build on `main` as this run found it, so nothing was rescued.");
     expect(comment()).toContain(UNCHECKED);
+  });
+
+  /** #890: a secret is its own reason, never the ancestry one, and its value is in no comment and no log. */
+  it("says the commits were not saved because they hold what reads as a secret, naming where and never the value", async () => {
+    const secret = REAL[5]?.[1] ?? "";
+    git = fakeGit({
+      bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+      history: { [TIP]: [BASE, TIP] },
+      commits: { [TIP]: [{ sha: TIP, message: "wip\n", added: [{ path: "config.ts", lines: [{ line: 3, text: `key: "${secret}",` }] }] }] },
+    });
+    bundled();
+
+    await run(INPUTS(AGENT("failure")));
+
+    expect(github.branches.has(RESCUE)).toBe(false);
+    expect(writes().filter((w) => w.includes("pushRef"))).toEqual([]);
+    expect(comment()).toContain(
+      unsaved(
+        `they hold what reads as a credential, AWS access key ID (\`config.ts\` line 3, commit ${TIP.slice(0, 7)}), so they were pushed to no branch. The value is not repeated here: remove it, and revoke it if it is real.`,
+      ),
+    );
+    expect(comment()).not.toContain(UNCHECKED);
+    expect([...comments(), ...logged].join("\n")).not.toContain(secret);
   });
 
   it("says the commits were not saved, and why, where the bundle holds another branch", async () => {

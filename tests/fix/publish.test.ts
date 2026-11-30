@@ -17,7 +17,9 @@ import {
   TOP_LEVEL_COMMENT_MARKER,
 } from "../../shared/record.js";
 import { ignoredNote } from "../../shared/rescue.js";
+import { SecretFound } from "../../shared/secrets.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+import { REAL } from "../secret-fixtures.js";
 
 /**
  * `fix:publish` (#468), called the way the CLI calls it: its declared inputs,
@@ -54,6 +56,9 @@ let git: ReturnType<typeof fakeGit>;
 let log: ReturnType<typeof vi.spyOn>;
 
 const bundlePath = (): string => path.join(bundleDir, "branch.bundle");
+
+/** A real-format GitHub token, made when the test runs (`tests/secret-fixtures.ts`). */
+const SECRET = REAL[0]?.[1] ?? "";
 
 beforeEach(() => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fix-publish-"));
@@ -211,7 +216,7 @@ describe("fix:publish writes in today's order", () => {
     expect(writes().find((w) => w.type === "pushRef")?.args).toEqual([
       { ref: `refs/heads/${BRANCH}`, commit: TIP, lease: { tip: HEAD } },
     ]);
-    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${TIP}`]);
+    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${TIP}`, `newCommits ${TIP} ${HEAD}`]);
   });
 
   it("replies into every thread it reported on and resolves none", async () => {
@@ -357,6 +362,22 @@ describe("fix:publish refuses a hand-over it cannot trust, before its first writ
     expect(made).toBeDefined();
   });
 
+  /** #890: a secret in any free text the runner wrote stops the run before its first write. */
+  it("refuses a hand-over whose reply holds what reads as a secret, before anything is written, without the value", async () => {
+    bundle();
+    handOver({ "conversation_outcomes.json": [{ commentId: "IC_maintainer", status: "addressed", reply: `Renamed it.\nToken: ${SECRET}` }] });
+
+    const refused = await run().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(SecretFound);
+    expect(String(refused)).toContain("conversation_outcomes.json `[0].reply` holds what reads as a credential, GitHub token (line 2)");
+    expect(String(refused)).not.toContain(SECRET);
+    expect(made).toBeUndefined();
+    expect(git.calls).toEqual([]);
+  });
+
   describe("the bundle", () => {
     it("refuses one that does not verify", async () => {
       bundle();
@@ -379,6 +400,43 @@ describe("fix:publish refuses a hand-over it cannot trust, before its first writ
       await expect(run()).rejects.toThrow(
         `The agent's commits arrived on a branch other than \`${BRANCH}\`, or beside other branches, so nothing was pushed.`,
       );
+      expect(made).toBeUndefined();
+    });
+
+    /** #890: a secret the agent's commits add, even in a test file and split by invisible operators, is pushed nowhere. */
+    it("refuses one whose commits add what reads as a secret, naming where and never the value", async () => {
+      bundle();
+      handOver();
+      const split = [...SECRET].join("\u2062");
+      git = fakeGit({
+        bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+        history: { [TIP]: [HEAD, TIP] },
+        commits: { [TIP]: [{ sha: TIP, message: "test: a fixture\n", added: [{ path: "tests/a.test.ts", lines: [{ line: 7, text: `const t = "${split}";` }] }] }] },
+      });
+
+      const refused = await run().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(refused).toBeInstanceOf(SecretFound);
+      expect(String(refused)).toContain(
+        `The agent's commits hold what reads as a credential, GitHub token (\`tests/a.test.ts\` line 7, commit ${TIP.slice(0, 7)}), so nothing was pushed.`,
+      );
+      expect(String(refused)).not.toContain(SECRET);
+      expect(made).toBeUndefined();
+      expect(github.branches.get(BRANCH)).toBe(HEAD);
+    });
+
+    it("refuses one whose commit message carries a secret", async () => {
+      bundle();
+      handOver();
+      git = fakeGit({
+        bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+        history: { [TIP]: [HEAD, TIP] },
+        commits: { [TIP]: [{ sha: TIP, message: `fix: use ${SECRET}\n`, added: [] }] },
+      });
+
+      await expect(run()).rejects.toThrow(`GitHub token (the message of commit ${TIP.slice(0, 7)})`);
       expect(made).toBeUndefined();
     });
 

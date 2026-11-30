@@ -16,6 +16,7 @@ import { ignoredNote } from "../../shared/rescue.js";
 import { sliceRanges } from "../../shared/slice-ranges.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+import { REAL } from "../secret-fixtures.js";
 
 /**
  * `implement-prd:conclude` (#505), called the way the CLI calls it: its
@@ -780,6 +781,26 @@ describe("implement-prd:conclude rescues a stopped run's commits to a side branc
     expect(remoteTip(RESCUE)).toBeUndefined();
     expect(warnings().some((w) => w.includes("so nothing was rescued."))).toBe(true);
     expect(comment()).not.toContain("agent/rescue/");
+  }, CEILING);
+
+  /** #890: against a real bundle, a secret the commits add is pushed to no branch, said as its own reason, and never repeated. */
+  it("rescues nothing whose commits add what reads as a secret, and says so without the value", async () => {
+    const secret = REAL[3]?.[1] ?? "";
+    commit(agent, "feat: one");
+    fs.writeFileSync(path.join(agent, "fixture.test.ts"), `export const KEY = "${[...secret].join("\u2063")}";\n`);
+    git(agent, "add", "fixture.test.ts");
+    git(agent, "commit", "--quiet", "-m", "test: a fixture");
+    const fixture = git(agent, "rev-parse", "HEAD");
+    bundle();
+
+    await run(AGENT_FAILED());
+
+    expect(remoteTip(RESCUE)).toBeUndefined();
+    expect(writes().filter((w) => w.includes("pushRef"))).toEqual([]);
+    expect(comment()).toContain(
+      `Its commits were not saved on \`${RESCUE}\`: they hold what reads as a credential, Anthropic API key (\`fixture.test.ts\` line 1, commit ${fixture.slice(0, 7)}), so they were pushed to no branch.`,
+    );
+    expect([...comments(), ...logged].join("\n")).not.toContain(secret);
   }, CEILING);
 
   it("rescues nothing where the loop's token was not minted", async () => {

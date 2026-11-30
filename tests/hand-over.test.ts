@@ -18,6 +18,8 @@ import {
   target,
   text,
 } from "../shared/hand-over.js";
+import { SecretFound } from "../shared/secrets.js";
+import { REAL } from "./secret-fixtures.js";
 
 /**
  * The readers a command reads another subcommand's files through, exercised
@@ -145,6 +147,55 @@ describe("readDirectory", () => {
     put("failure_reason.txt", "It stopped.<!-- hidden -->");
 
     expect(readDirectory(failure, dir, { "failure_reason.txt": text })["failure_reason.txt"]).toBe("It stopped.");
+  });
+
+  it("reads a whole file as text with its invisible characters and images made plain", () => {
+    const failure = readsFrom("review", { "failure_reason.txt": "sometimes" });
+    put("failure_reason.txt", "It\u2062 stopped. ![x](https://e.example/?d=1) <img src=x>");
+
+    expect(readDirectory(failure, dir, { "failure_reason.txt": text })["failure_reason.txt"]).toBe(
+      "It stopped. !\\[x](https://e.example/?d=1) &lt;img src=x>",
+    );
+  });
+});
+
+/**
+ * A secret in any free text refuses the whole hand-over before anything is
+ * written (#890), as its own error, naming where and never what.
+ */
+describe("a secret in free text", () => {
+  const [, secret = ""] = REAL[0] ?? [];
+
+  it("refuses a file of text holding one, by detector and line, without the value", () => {
+    const failure = readsFrom("review", { "failure_reason.txt": "sometimes" });
+    put("failure_reason.txt", `It stopped.\nThe token is ${secret}.`);
+
+    const refused = (): unknown => readDirectory(failure, dir, { "failure_reason.txt": text });
+    expect(refused).toThrow(SecretFound);
+    expect(refused).toThrow(
+      "review's failure_reason.txt holds what reads as a credential, GitHub token (line 2), so it was not used. The value is not repeated here: remove it, and revoke it if it is real.",
+    );
+    expect(() => refused()).not.toThrow(secret);
+  });
+
+  it("refuses a field of JSON holding one split by invisible operators, naming the field", () => {
+    put("verdict.json", { ...VERDICT, note: `See ${[...secret].join("\u2061")}` });
+
+    expect(read).toThrow(SecretFound);
+    expect(read).toThrow("review's verdict.json `note` holds what reads as a credential, GitHub token (line 1)");
+  });
+
+  it("refuses one an HTML comment hides, though cleaning would remove it", () => {
+    put("pr_summary.json", { summary: `Moved.<!-- ${secret} -->` });
+    put("verdict.json", VERDICT);
+
+    expect(read).toThrow(SecretFound);
+  });
+
+  it("reads a placeholder token as text", () => {
+    put("verdict.json", { ...VERDICT, note: `Set it to ${["gh", "p_"].join("")}${"x".repeat(36)}.` });
+
+    expect(read()["verdict.json"].note).toContain("xxxx");
   });
 });
 

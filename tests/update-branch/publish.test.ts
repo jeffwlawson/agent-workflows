@@ -444,7 +444,7 @@ describe("update-branch:publish on a resolution", () => {
     await run(CONFLICTS());
 
     expect(fetches).toEqual(["refs/heads/main refs/remotes/origin/main"]);
-    expect(git.calls).toEqual([`isAncestor ${BASE} ${BASE_TIP}`, `verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${MERGE}`, `isAncestor ${BASE} ${MERGE}`]);
+    expect(git.calls).toEqual([`isAncestor ${BASE} ${BASE_TIP}`, `verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${MERGE}`, `newCommits ${MERGE} ${HEAD} ${BASE}`, `isAncestor ${BASE} ${MERGE}`]);
     expect(merges).toEqual([]);
     expect(writes()).toEqual(["loop pushRef", "workflow comment", "loop removeLabel", "loop removeLabel", "loop addLabel"]);
     expect(made?.writes[0]?.args).toEqual([{ ref: `refs/heads/${BRANCH}`, commit: MERGE, lease: { tip: HEAD } }]);

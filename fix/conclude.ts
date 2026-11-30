@@ -3,6 +3,7 @@ import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
 import { WriteFailed, type Lease, type Limits, type Writer } from "../engine/writer.js";
 import { checkBundle } from "../shared/bundle.js";
+import { SecretFound } from "../shared/secrets.js";
 import { describe, pullRequestNumber, tolerated } from "../shared/command-helpers.js";
 import type { CheckoutIo } from "../shared/command-io.js";
 import { workflowRunUrl } from "../shared/common.js";
@@ -11,7 +12,7 @@ import type { InputValues } from "../shared/env.js";
 import { choice, json, matching, object, optional, readDirectory, text } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
-import { keepSetAside, unpushedButKept } from "../shared/rescue.js";
+import { keepSetAside, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
 import { limitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 
@@ -302,7 +303,8 @@ const rescueCommits = async (
     tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.BRANCH, started, "rescued");
   } catch (error) {
     console.log(`::warning::${describe(error)}`);
-    return { kind: "none" };
+    // A secret is said in the comment, so its commits are not taken for none (#890).
+    return error instanceof SecretFound ? { kind: "unsaved", why: unsavedForSecret(error) } : { kind: "none" };
   }
 
   let lease: Lease;

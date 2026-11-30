@@ -407,6 +407,108 @@ describe("firstParentLog", { timeout: 10 * SUBPROCESS_TIMEOUT }, () => {
 });
 
 /**
+ * The commits a branch brings (#890), in a repository of their own with a
+ * working tree: each one's message and the lines it adds, a merge's being
+ * those in neither parent, and no diff driver a commit's attributes name run.
+ */
+describe("newCommits", { timeout: 20 * SUBPROCESS_TIMEOUT }, () => {
+  let repo: string;
+  const write = (file: string, content: string): void => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), content);
+  };
+  const commitAll = (message: string): string => {
+    git(repo, "add", "-A");
+    git(repo, "commit", "--quiet", "--no-verify", "-m", message);
+    return git(repo, "rev-parse", "HEAD");
+  };
+
+  beforeEach(() => {
+    repo = path.join(scratch, "repo");
+    git(scratch, "init", "--quiet", "--initial-branch=main", repo);
+    write("a.txt", "one\ntwo\nthree\n");
+  });
+
+  it("lists each commit head brings, oldest first, with its message and the lines it adds by file", async () => {
+    const start = commitAll("start");
+    write("a.txt", "one\ntwo changed\nthree\nfour\n");
+    write("dir/b.txt", "new file\n");
+    const first = commitAll("first\n\nWith a body.");
+    git(repo, "rm", "--quiet", "dir/b.txt");
+    const second = commitAll("second");
+
+    expect(await gitReader({ dir: repo, env }).newCommits(second, [start])).toEqual([
+      {
+        sha: first,
+        message: "first\n\nWith a body.\n",
+        added: [
+          { path: "a.txt", lines: [{ line: 2, text: "two changed" }, { line: 4, text: "four" }] },
+          { path: "dir/b.txt", lines: [{ line: 1, text: "new file" }] },
+        ],
+      },
+      { sha: second, message: "second\n", added: [] },
+    ]);
+  });
+
+  it("reads a merge's lines as those in neither parent, and leaves out every commit an excluded one holds", async () => {
+    const start = commitAll("start");
+    git(repo, "checkout", "--quiet", "-b", "base");
+    write("a.txt", "one\nbase two\nthree\n");
+    write("base-only.txt", "from the base\n");
+    const baseTip = commitAll("on the base");
+    git(repo, "checkout", "--quiet", "main");
+    write("a.txt", "one\nhead two\nthree\n");
+    commitAll("on the head");
+    const head = git(repo, "rev-parse", "HEAD");
+    try {
+      git(repo, "merge", "--quiet", "--no-edit", "base");
+    } catch {
+      // The conflict on a.txt, resolved by hand below.
+    }
+    write("a.txt", "one\nresolved two\nthree\n");
+    const merge = commitAll("Merge base");
+
+    const commits = await gitReader({ dir: repo, env }).newCommits(merge, [head, baseTip]);
+
+    expect(commits).toEqual([{ sha: merge, message: "Merge base\n", added: [{ path: "a.txt", lines: [{ line: 2, text: "resolved two" }] }] }]);
+    expect((await gitReader({ dir: repo, env }).newCommits(merge, [start])).map((c) => c.sha)).toContain(baseTip);
+  });
+
+  it("runs no diff driver or text conversion the commit's attributes or the config name, and reads a file marked binary as text", async () => {
+    const start = commitAll("start");
+    const marker = path.join(scratch, "driver-ran");
+    const driver = path.join(scratch, "driver.sh");
+    fs.writeFileSync(driver, `#!/bin/sh\ntouch ${marker}\necho converted\n`, { mode: 0o755 });
+    git(repo, "config", "diff.evil.command", driver);
+    git(repo, "config", "diff.evil.textconv", driver);
+    write(".gitattributes", "*.txt diff=evil\n*.bin -diff\n");
+    commitAll("attributes");
+    git(repo, "checkout", "--quiet", start);
+    write(".gitattributes", "*.txt diff=evil\n*.bin -diff\n");
+    write("a.txt", "one\ntwo\nthree\nadded\n");
+    write("c.bin", "hidden as binary\n");
+    const tip = commitAll("change");
+
+    const commits = await gitReader({ dir: repo, env: { ...env, GIT_EXTERNAL_DIFF: driver } }).newCommits(tip, [start]);
+
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(commits.flatMap((c) => c.added)).toEqual([
+      { path: ".gitattributes", lines: [{ line: 1, text: "*.txt diff=evil" }, { line: 2, text: "*.bin -diff" }] },
+      { path: "a.txt", lines: [{ line: 4, text: "added" }] },
+      { path: "c.bin", lines: [{ line: 1, text: "hidden as binary" }] },
+    ]);
+  });
+
+  it("is empty where head is excluded, and throws where the repository does not hold a commit", async () => {
+    const start = commitAll("start");
+    const reader = gitReader({ dir: repo, env });
+
+    expect(await reader.newCommits(start, [start])).toEqual([]);
+    await expect(reader.newCommits("f".repeat(40), [start])).rejects.toBeInstanceOf(GitError);
+  });
+});
+
+/**
  * The merge of a base branch into a pull request's (#481), against a real
  * origin and a clone of it checked out at the pull request's head, as a
  * workflow's checkout leaves it: detached. Each case spawns git about a

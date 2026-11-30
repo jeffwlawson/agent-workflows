@@ -371,7 +371,7 @@ describe("implement:publish's bundle check", () => {
   it("checks the bundle against the gate's base commit, never the base branch's tip now", async () => {
     await run();
 
-    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${BASE} ${TIP}`]);
+    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${BASE} ${TIP}`, `newCommits ${TIP} ${BASE}`]);
   });
 });
 

@@ -3,6 +3,7 @@ import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
 import { WriteFailed, type Lease, type Limits, type Writer } from "../engine/writer.js";
 import { checkBundle } from "../shared/bundle.js";
+import { SecretFound } from "../shared/secrets.js";
 import { describe, inWriteLog, issueNumber, tolerated } from "../shared/command-helpers.js";
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS, type DirectoryFiles, type DirectoryInput } from "../shared/contract.js";
@@ -10,7 +11,7 @@ import type { InputValues } from "../shared/env.js";
 import { choice, count, json, matching, object, optional, readDirectory, text, type FileParsers, type HandOver, type Parser } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
-import { keepSetAside, unpushedButKept } from "../shared/rescue.js";
+import { keepSetAside, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
 import { limitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 
@@ -324,7 +325,7 @@ const rescueCommits = async (
     tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.BRANCH, inputs.BASE_SHA, "rescued", `\`${inputs.BASE_REF}\``);
   } catch (error) {
     console.log(`::warning::${describe(error)}`);
-    return { kind: "unsaved", why: UNCHECKED(inputs.BASE_REF) };
+    return { kind: "unsaved", why: error instanceof SecretFound ? unsavedForSecret(error) : UNCHECKED(inputs.BASE_REF) };
   }
 
   let lease: Lease;

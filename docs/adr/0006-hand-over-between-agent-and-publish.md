@@ -37,8 +37,20 @@ file that is missing or malformed fails the command through `fail()`. The review
 `commitOID` must equal the reviewed commit from the gate's facts, or the command fails. Both checks
 sit in the readers beside cleanup, so no write is reachable from an unchecked file.
 
-**Threat detection gets a place and nothing more.** #392's check is its own step after the agent
-and before publish. It holds no write token, reads the same hand-over through the same readers,
+**Deterministic checks run inside publish and conclude, before the first write** (amended for
+#890). Cleaning (`shared/clean.ts`: HTML comments, invisible and bidi Unicode, images), the secret
+scan (`shared/secrets.ts`) over every free-text file the readers give out and over every commit a
+bundle brings, and the bundle's tamper checks (`shared/bundle.ts`: intact, one branch, builds on
+the right commit) run in the command that holds the write token, in the readers and in
+`checkBundle`, so no write and no push is reachable from text or commits that failed one. They may
+sit beside the token because they run only the package's own code: no model, and nothing from the
+repository, since the bundle's diff is read with `--no-ext-diff --no-textconv`, so no diff driver
+or text conversion a repository names runs. A rescue in `conclude` goes through the same check, and
+a secret refuses it with a reason of its own. No refusal repeats what it found: it names the
+detector and the place.
+
+**Model-based threat detection gets a place and nothing more.** #392's check is its own step after
+the agent and before publish. It holds no write token, reads the same hand-over through the same readers,
 and writes a ruling. Once it exists, publish declares the ruling as an input and refuses to write
 without it. Whether that step is a job of its own or runs in the posting job before the token's
 mint is #392's.
@@ -58,8 +70,13 @@ and the token are in different jobs.
   "everything" rather than what is used.
 - **Check shape only.** Leaves the gap that exists today: a payload naming a different commit from
   the one the preflight recorded would be posted.
-- **Threat detection inside publish, before the first write.** It would run in the process that
-  holds the write token, and #392 asks for a step with no write credential.
+- **Model-based threat detection inside publish, before the first write.** It would run a model,
+  over text an agent wrote, in the process that holds the write token, and #392 asks for a step
+  with no write credential.
+- **The deterministic checks in that token-less step too** (#890). One more step to keep in line
+  with publish, for code that needs no isolation from the token: it runs nothing a model or the
+  repository chose. And a rescue in `conclude` has no such step before it, so it would push
+  commits no check had read.
 - **Every phase its own process.** Keeps the token out of the agent's process too, but costs a
   process per phase and makes the token no safer than isolating the agent's phase alone.
 
@@ -73,6 +90,10 @@ and the token are in different jobs.
   stops publish before its first write.
 - The agent job's two upload steps are checked against the declared sets of `review:publish` and
   `review:advance`, rather than kept by hand.
+- A hand-over file, or a bundle, holding what reads as a provider's credential stops publish
+  before its first write, and a rescue before its push (#890). The scan has no path exemption and
+  no inline ignore comment, since both would be the agent's to write; its precision comes from
+  each provider's token shape and an entropy floor instead.
 - [ADR 0007](./0007-publish-writes-every-final-string.md) changes what the files hold: decisions
   and raw text, never finished text. That takes review's hand-over from seven files to five, and
   removes the `commitOID` check, since no file names a commit any more.

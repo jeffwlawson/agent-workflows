@@ -2,8 +2,8 @@
  * The engine's door to git, beside `github.ts`'s door to GitHub's API: the
  * write types git makes (`pushRef`, `deleteRef`); a fetch, which reads the
  * remote with a token and changes nothing there; a merge of the base branch,
- * which fetches it so and changes only the checkout; a bundle check, which is
- * a read and holds no token; and a rewrite of commit messages, which makes
+ * which fetches it so and changes only the checkout; a bundle check, and a
+ * read of the commits a branch brings, both reads that hold no token; and a rewrite of commit messages, which makes
  * new commits in the repository, moves no ref and holds no token either.
  *
  * Each runs `git` in a repository the backend is bound to, with the
@@ -178,6 +178,24 @@ export interface LoggedCommit {
   readonly trailers: Readonly<Record<string, readonly string[]>>;
 }
 
+/** The lines a commit adds to one file: where each is in the file as the commit leaves it, from 1, and what it says. */
+export interface AddedLines {
+  readonly path: string;
+  readonly lines: readonly { readonly line: number; readonly text: string }[];
+}
+
+/**
+ * One commit a range brings in: its message, byte for byte, and the lines it
+ * adds, by file. A merge's are the lines in none of its parents, as git's
+ * combined diff reads them, so what a merge takes from one side is that
+ * side's, not the merge's.
+ */
+export interface NewCommit {
+  readonly sha: string;
+  readonly message: string;
+  readonly added: readonly AddedLines[];
+}
+
 /** What git can tell a command without a token. */
 export interface GitReader {
   /**
@@ -204,14 +222,71 @@ export interface GitReader {
    * no record string. Both have to be in the repository.
    */
   firstParentLog(base: string, head: string, keys: readonly string[]): Promise<readonly LoggedCommit[]>;
+  /**
+   * Every commit in `head`'s history and in none of `exclude`'s, oldest
+   * first, with its message and the lines it adds: what a branch brings that
+   * its remote does not hold. Read from the object store, nothing checked
+   * out, and with `--no-ext-diff --no-textconv --text`, so no diff driver or
+   * text conversion a repository's attributes or config name runs, and no
+   * file is read as binary and passed over. Every commit has to be in the
+   * repository.
+   */
+  newCommits(head: string, exclude: readonly string[]): Promise<readonly NewCommit[]>;
 }
+
+/**
+ * The lines `patch`, one commit's `git show` with no header, adds, by file.
+ * A hunk header has one `@` more than the commit has parents, and each line
+ * of the hunk a column per parent: a line with a `-` in any column is in no
+ * version of the file the commit leaves, and one with a `+` in every column
+ * is in none of the parents.
+ */
+const addedLines = (patch: string): AddedLines[] => {
+  const files: { path: string; lines: { line: number; text: string }[] }[] = [];
+  let file: { path: string; lines: { line: number; text: string }[] } | undefined;
+  let columns = 0;
+  let line = 0;
+  let inHunk = false;
+  for (const row of patch.split("\n")) {
+    if (row.startsWith("diff ")) {
+      file = undefined;
+      inHunk = false;
+      continue;
+    }
+    const hunk = /^(@{2,}) (?:-\d+(?:,\d+)? )+\+(\d+)(?:,\d+)? @{2,}/.exec(row);
+    if (hunk !== null) {
+      columns = (hunk[1] ?? "").length - 1;
+      line = Number(hunk[2]);
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) {
+      if (row.startsWith("+++ ")) {
+        const named = row.slice(4);
+        file = named === "/dev/null" ? undefined : { path: named.replace(/^"?b\//, "").replace(/"$/, ""), lines: [] };
+        if (file !== undefined) files.push(file);
+      }
+      continue;
+    }
+    if (row.startsWith("\\")) continue;
+    const prefix = row.slice(0, columns);
+    if (prefix.length < columns || /[^ +-]/.test(prefix)) {
+      inHunk = false;
+      continue;
+    }
+    if (prefix.includes("-")) continue;
+    if (file !== undefined && /^\++$/.test(prefix)) file.lines.push({ line, text: row.slice(columns) });
+    line += 1;
+  }
+  return files.filter((f) => f.lines.length > 0);
+};
 
 /** The reader over `repository`. */
 export const gitReader = (repository: GitRepository): GitReader => {
   const env = { ...repository.env, GIT_TERMINAL_PROMPT: "0" };
   const git = async (args: readonly string[]): Promise<string> => {
     try {
-      return (await run("git", args, { cwd: repository.dir, env, encoding: "utf8" })).stdout;
+      return (await run("git", args, { cwd: repository.dir, env, encoding: "utf8", maxBuffer: Number.POSITIVE_INFINITY })).stdout;
     } catch (error) {
       throw new GitError(lastLine(outputOf(error, "stderr")) || (error instanceof Error ? error.message : String(error)));
     }
@@ -249,6 +324,33 @@ export const gitReader = (repository: GitRepository): GitReader => {
           );
           return { sha, parents: parents.split(" ").filter((parent) => parent !== ""), trailers };
         });
+    },
+    newCommits: async (head, exclude) => {
+      const commits = (await git(["rev-list", "--reverse", "--topo-order", head, ...exclude.map((commit) => `^${commit}`), "--"]))
+        .split("\n")
+        .filter((sha) => sha !== "");
+      const read: NewCommit[] = [];
+      for (const sha of commits) {
+        const raw = await git(["cat-file", "commit", sha]);
+        const split = raw.indexOf("\n\n");
+        const patch = await git([
+          "show",
+          "--format=",
+          "--patch",
+          "--cc",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--text",
+          "--no-color",
+          "--find-renames",
+          "--src-prefix=a/",
+          "--dst-prefix=b/",
+          sha,
+          "--",
+        ]);
+        read.push({ sha, message: split === -1 ? "" : raw.slice(split + 2), added: addedLines(patch) });
+      }
+      return read;
     },
     verifyBundle: async (path) => {
       await git(["bundle", "verify", "--quiet", path]);

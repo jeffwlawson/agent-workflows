@@ -40,6 +40,14 @@ const wholeNumber = (name: string, value: string): number => {
   return Number(value);
 };
 
+/**
+ * How long the worker's held door is given to answer (#887): a read past it
+ * throws, so the status snapshot says the worker is unreachable, and a scan
+ * fails, rather than either waiting out undici's five-minute header timeout on
+ * a worker that took the connection and never answered.
+ */
+export const HELD_TIMEOUT_MS = 5000;
+
 /** A port from a setting, empty for none, or a throw naming it (#883). */
 const optionalPort = (name: string, value: string): number | undefined => {
   if (value === "") return undefined;
@@ -168,8 +176,15 @@ export const serveDispatcher = async (
     postJob: async (body, headers) => (await fetch(settings.WORKER_URL, { method: "POST", headers, body })).status,
     // The worker's held door, beside its job door: `/held` where `WORKER_URL` ends `/jobs`.
     askHeld: async (body, headers) => {
-      const response = await fetch(new URL("held", settings.WORKER_URL), { method: "POST", headers, body });
-      return { status: response.status, body: await response.text() };
+      // Bounded, the body's read with it: an answer that never comes is a throw, not a hang (#887).
+      const signal = AbortSignal.timeout(HELD_TIMEOUT_MS);
+      try {
+        const response = await fetch(new URL("held", settings.WORKER_URL), { method: "POST", headers, body, signal });
+        return { status: response.status, body: await response.text() };
+      } catch (error) {
+        if (signal.aborted) throw new Error(`its held door did not answer within ${HELD_TIMEOUT_MS / 1000} s`);
+        throw error;
+      }
     },
     log,
     webhookSecret: settings.GITHUB_WEBHOOK_SECRET,

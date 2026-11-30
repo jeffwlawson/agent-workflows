@@ -5,7 +5,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { Agent, Server, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { serveDispatcher, serveWorker } from "../../service/serve.js";
+import { HELD_TIMEOUT_MS, serveDispatcher, serveWorker } from "../../service/serve.js";
 import { FLEET_DEFAULTS, REPOSITORY_ONLY, type FleetDefault } from "../../service/settings.js";
 
 let scratch: string;
@@ -495,6 +495,37 @@ describe("the dispatcher's status door", () => {
     const status = await get(door, "/api/status");
     expect(status.status).toBe(200);
     expect(JSON.parse(status.body)).toMatchObject({ worker: { reachable: false }, active: [], queued: [] });
+  });
+
+  it("bounds the held door's read, so a worker that takes the connection and never answers is unreachable, not a hung /api/status", async () => {
+    // A worker that never answers: the fetch settles only when its signal aborts.
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      const where = String(url);
+      if (where.endsWith("/held")) {
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        });
+      }
+      if (where.endsWith("/app")) return new Response(JSON.stringify({ slug: "loop", owner: { login: "owner" }, permissions: {}, events: [] }), { status: 200 });
+      return new Response("[]", { status: 200 });
+    });
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const bounds: number[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+      bounds.push(ms);
+      return timeout(10);
+    });
+    await start("0");
+
+    const status = await get(servers[2] as Server, "/api/status");
+
+    expect(status.status).toBe(200);
+    expect(JSON.parse(status.body)).toMatchObject({
+      worker: { reachable: false, error: `the worker could not be reached: its held door did not answer within ${HELD_TIMEOUT_MS / 1000} s` },
+      active: [],
+      queued: [],
+    });
+    expect(bounds).toContain(HELD_TIMEOUT_MS);
   });
 
   it("serves none of the status door's routes on the webhook door or the token door", async () => {

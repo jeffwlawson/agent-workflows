@@ -1615,10 +1615,10 @@ describe("the build ships every prompt beside its runner", () => {
     try {
       copyAssets(PACKAGE_DIR, out);
 
-      for (const file of ["index.html", "board.css", "board.js", "view.js"]) {
+      for (const file of ["index.html", "board.css", "board.js", "view.js", "theme.js"]) {
         expect(fs.readFileSync(path.join(out, "service", "ui", file), "utf8")).toBe(fs.readFileSync(path.join(PACKAGE_DIR, "service", "ui", file), "utf8"));
       }
-      expect(fs.readdirSync(path.join(out, "service", "ui")).sort()).toEqual(["board.css", "board.js", "index.html", "view.js"]);
+      expect(fs.readdirSync(path.join(out, "service", "ui")).sort()).toEqual(["board.css", "board.js", "index.html", "theme.js", "view.js"]);
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }

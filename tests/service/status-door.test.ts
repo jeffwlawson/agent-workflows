@@ -228,6 +228,7 @@ describe("the status door's routes", () => {
       "/board.css": ["board.css", "text/css; charset=utf-8"],
       "/board.js": ["board.js", "text/javascript; charset=utf-8"],
       "/view.js": ["view.js", "text/javascript; charset=utf-8"],
+      "/theme.js": ["theme.js", "text/javascript; charset=utf-8"],
     } as const;
     for (const [path, [file, type]] of Object.entries(served)) {
       const answer = await ask(s, path);
@@ -247,10 +248,10 @@ describe("the status door's routes", () => {
   it("links only what the door serves, from its own origin", async () => {
     const s = await setup();
     const page = (await ask(s, "/")).body;
-    expect([...page.matchAll(/(?:src|href)="([^"]*)"/g)].map((match) => match[1]).sort()).toEqual(["/board.css", "/board.js"]);
+    expect([...page.matchAll(/(?:src|href)="([^"]*)"/g)].map((match) => match[1]).sort()).toEqual(["/board.css", "/board.js", "/theme.js"]);
     const board = (await ask(s, "/board.js")).body;
     expect([...board.matchAll(/^import .* from "([^"]*)";$/gm)].map((match) => match[1])).toEqual(["./view.js"]);
-    for (const path of ["/", "/board.css", "/board.js", "/view.js"]) {
+    for (const path of ["/", "/board.css", "/board.js", "/view.js", "/theme.js"]) {
       const body = (await ask(s, path)).body;
       expect(body, path).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
       expect(body, path).not.toMatch(/(?:src=|href=|url\(|@import|from )["']?(?:https?:)?\/\//);
@@ -268,6 +269,30 @@ describe("the status door's routes", () => {
     // The board follows a #job-<id> fragment, on load and when it changes.
     expect(board).toMatch(/jobFromHash\(location\.hash\)/);
     expect(board).toMatch(/addEventListener\("hashchange", /);
+  });
+
+  it("serves the theme switch, System by default, and applies a remembered theme before the stylesheet", async () => {
+    const s = await setup();
+    const page = (await ask(s, "/")).body;
+    expect(page.indexOf('<script src="/theme.js"></script>')).toBeLessThan(page.indexOf('<link rel="stylesheet" href="/board.css" />'));
+    expect([...page.matchAll(/<input type="radio" name="theme" value="(\w+)"( checked)? \/>/g)].map((match) => [match[1], match[2] !== undefined])).toEqual([
+      ["system", true],
+      ["light", false],
+      ["dark", false],
+    ]);
+    const theme = (await ask(s, "/theme.js")).body;
+    // A classic script, not a module, so it runs before the page draws; every use of storage is guarded.
+    expect(theme).not.toMatch(/^\s*(?:import|export)\b/m);
+    expect(theme.match(/localStorage\./g)).toHaveLength(3);
+    expect(theme.match(/try \{/g)).toHaveLength(2);
+ 
+    // Dark comes from two blocks, the browser's preference and Dark chosen: they set the same colours.
+    const css = (await ask(s, "/board.css")).body;
+    const tokens = (block: string | undefined) => [...(block ?? "").matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((match) => `${match[1]}=${match[2]}`);
+    const preferred = tokens(/:root:not\(\[data-theme="light"\]\) \{([^}]*)\}/.exec(css)?.[1]);
+    const chosen = tokens(/:root\[data-theme="dark"\] \{([^}]*)\}/.exec(css)?.[1]);
+    expect(preferred.length).toBeGreaterThan(5);
+    expect(chosen).toEqual(preferred);
   });
 
   it("answers 404 on any other path", async () => {

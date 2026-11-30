@@ -64,6 +64,7 @@ const UI_FILES: Readonly<Record<string, { readonly file: string; readonly type: 
   "/board.css": { file: "board.css", type: "text/css; charset=utf-8" },
   "/board.js": { file: "board.js", type: "text/javascript; charset=utf-8" },
   "/view.js": { file: "view.js", type: "text/javascript; charset=utf-8" },
+  "/theme.js": { file: "theme.js", type: "text/javascript; charset=utf-8" },
 };
 
 const UI_DIR = path.join(import.meta.dirname, "ui");

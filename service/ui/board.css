@@ -284,27 +284,26 @@ a {
   height: 12px;
 }
 
-[data-status="running"] .status-icon,
-.job[data-status="running"] .status-icon {
+[data-status="running"] > .line > .status-icon {
   color: var(--blue);
 }
 
-[data-status="queued"] .status-icon,
-[data-status="skipped"] .status-icon {
+[data-status="queued"] > .line > .status-icon,
+[data-status="skipped"] > .line > .status-icon {
   color: var(--neutral);
 }
 
-[data-status="needs-you"] .status-icon {
+[data-status="needs-you"] > .line > .status-icon {
   color: var(--amber);
 }
 
-[data-status="paused"] .status-icon,
-[data-status="failed"] .status-icon,
-[data-status="unreachable"] .status-icon {
+[data-status="paused"] > .line > .status-icon,
+[data-status="failed"] > .line > .status-icon,
+[data-status="unreachable"] > .line > .status-icon {
   color: var(--red);
 }
 
-[data-status="passed"] .status-icon {
+[data-status="passed"] > .line > .status-icon {
   color: var(--green);
 }
 

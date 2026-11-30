@@ -43,6 +43,7 @@ import { renderDiffScope } from "../review/review-diff.js";
 import { renderFixDiffScope } from "../fix/fix-diff.js";
 import { describeHistory } from "../review/review-round.js";
 import { renderSinceBriefForReview } from "../review/since-brief.js";
+import { renderBaseRulesForReview } from "../review/base-rules.js";
 import { SUBPROCESS_TIMEOUT } from "../vitest.config.js";
 
 /**
@@ -384,6 +385,7 @@ describe("the inputs the suites fix", () => {
   const renderers: Record<"review" | "fix", Record<string, () => void>> = {
     review: {
       PULL_REQUEST_KIND: inSource(`\`${(review["PULL_REQUEST_KIND"] ?? "").replace("`main`", "\\`${BASE_REF}\\`")}\``),
+      BASE_RULES: () => expect(review["BASE_RULES"]).toBe(renderBaseRulesForReview({ kind: "read", reviewMd: undefined, claudeMd: [] }, "main")),
       CI_STATUS: inSource(`return ${JSON.stringify(review["CI_STATUS"])};`),
       RED_CHECK: () => expect(review["RED_CHECK"]).toBe(renderRedCheck({ kind: "not-configured" }, "a".repeat(40))),
       HISTORY: () => expect(review["HISTORY"]).toBe(describeHistory({ afterFixRound: false, unreviewedCommits: true })),

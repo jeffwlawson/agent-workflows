@@ -2006,6 +2006,8 @@ inside your architecture and one that invents a new one per issue.
   that state.
 - **`CLAUDE.md`** — commands and conventions. Most importantly the **one command that gates
   everything** (`npm run verify` here). CI runs exactly it; the agent is told to run exactly it.
+- **`REVIEW.md`** (optional): review rules of your own, at the root. The review reads it from the
+  base branch, never from the pull request, so a pull request cannot write its own rules (#889).
 
 ---
 
@@ -2135,6 +2137,8 @@ write reaches a control any more — only the working tree the agent reads, belo
 What is still PR-head-controlled is your `CONTEXT.md` and `CLAUDE.md`: an agent on an old branch
 applies superseded *conventions*. That is a weaker failure than running the wrong code, and the
 remedy is the same — refresh in-flight agent PRs with `agent:update-branch`.
+The review narrows this (#889): where a pull request changes a `CLAUDE.md`, it is handed each one
+as the base branch has it, and told the base's take precedence over the pull request's edits.
 
 **Silence is ambiguous.** GitHub rejects an **entire** review if one line anchor falls outside the
 diff, so a broken placement posts nothing — identical to a review that found nothing. Since #110 an

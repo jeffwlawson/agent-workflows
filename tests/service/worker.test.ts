@@ -4413,6 +4413,12 @@ describe("the worker's telemetry for the status door", () => {
       expect(await outcome(MERGE_JOB, decided("red"))).toBe("ok");
     });
 
+    it("is failed where merge:gate decides to wait but its conclude fails, times out or is refused its token", async () => {
+      expect(await outcome(MERGE_JOB, { ...decided("wait"), "merge:conclude": { exit: 1 } })).toBe("failed");
+      expect(await outcome(MERGE_JOB, { ...decided("wait"), "merge:conclude": { hangs: true } }, { minuteMs: 5 })).toBe("failed");
+      expect(await outcome(MERGE_JOB, decided("wait"), { refused: [2] })).toBe("failed");
+    });
+
     it("is skipped where a follow-ups run filed nothing and had nothing to post, and ok where it wrote", async () => {
       expect(await outcome(FOLLOW_UPS_JOB, {})).toBe("skipped");
       expect(await outcome(FOLLOW_UPS_JOB, { "follow-ups:file": { files: { "write_log.jsonl": finished(0) } } })).toBe("skipped");

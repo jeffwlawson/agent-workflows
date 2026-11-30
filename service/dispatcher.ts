@@ -41,7 +41,8 @@ import {
 
 /**
  * The service orchestrator's dispatcher (#456): the only holder of the GitHub
- * App's key. It has two doors. GitHub's webhook deliveries come in at one, and
+ * App's key. It has two doors, plus a third, read-only status door
+ * (`status-door.ts`) where `STATUS_PORT` names one. GitHub's webhook deliveries come in at one, and
  * a trigger label's delivery on a repository that opted in becomes a job of
  * the kind its label maps to, posted to the worker with no token in it. The
  * worker's token requests come in at the other, and each is answered with a

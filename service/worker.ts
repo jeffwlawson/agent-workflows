@@ -1062,16 +1062,19 @@ const failedOutcome = (outcome: string): boolean => /^(failure|timed out|not run
  * **How a job ended**, for the dispatcher's notice (#882), from the phases
  * `runJob` answered and the hand-over its run left in `runDir`:
  *
- * - `skipped`, a run that ended silently by design: an implement or
+ * - `failed`, any run where a phase failed, timed out or was not run,
+ *   whatever else it decided;
+ * - `skipped`, any other run that ended silently by design: an implement or
  *   implement-prd gate that deferred the other kind's issue shape (it decided
  *   not to go ahead and wrote nothing), a merge gate that decided `wait`, and
  *   a follow-ups run whose filing wrote nothing and whose conclude had
  *   nothing to say;
- * - `failed`, any other run where a phase failed, timed out or was not run;
  * - `ok`, every other.
  */
 export const outcomeOf = (job: Job, phases: readonly Phase[], runDir: string): JobOutcome => {
   const ended = (name: string): string | undefined => phases.findLast((phase) => phase.name === name)?.outcome;
+  // First, so that no silent ending below can hide a phase that failed after it (a waiting merge's conclude).
+  if (phases.some((phase) => failedOutcome(phase.outcome))) return "failed";
   if (job.workflow === "implement" || job.workflow === "implement-prd") {
     const gate = `${job.workflow}:gate` as const;
     const decided = decisions(path.join(runDir, "out", gate.replace(":", "-")), "gate.json");
@@ -1090,7 +1093,7 @@ export const outcomeOf = (job: Job, phases: readonly Phase[], runDir: string): J
   ) {
     return "skipped";
   }
-  return phases.some((phase) => failedOutcome(phase.outcome)) ? "failed" : "ok";
+  return "ok";
 };
 
 /**

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-unraid.sh: read-only checks of the Unraid half of the agent-workflows
 # service orchestrator (the dispatcher container, the agentnet firewall, the
-# Funnel). It changes no file or setting: it only reads them, and makes a few
+# Funnel, the status door's Serve). It changes no file or setting: it only reads them, and makes a few
 # harmless requests (each door's /health, the box's job door, `node --version`
 # in the container). It prints no secret and no log text: setting names, counts,
 # and a fingerprint of the shared secret to compare with check-box.sh's.
@@ -38,6 +38,10 @@ WEBHOOK_PORT=${WEBHOOK_PORT:-8790}
 TOKEN_PORT=${TOKEN_PORT:-8791}
 JOBS_PORT=${JOBS_PORT:-8787}
 FUNNEL_PORT=${FUNNEL_PORT:-10000}
+# The status door (#886), as dispatcher-container.sh defaults it: STATUS_PORT=""
+# in agent-service.conf turns it off, and its checks with it.
+STATUS_PORT=${STATUS_PORT-8792}
+SERVE_PORT=${SERVE_PORT:-8792}
 # The container's user (Unraid's nobody:users), which alone may read the App's key.
 CONTAINER_USER=${CONTAINER_USER:-99:100}
 MIN_NODE=${MIN_NODE:-24.14.0}
@@ -243,6 +247,29 @@ if printf '%s\n' "$funnel" | grep -q ":$FUNNEL_PORT (Funnel on)" &&
   pass "the Funnel publishes :$FUNNEL_PORT to the webhook door"
 else
   fail "the Funnel does not publish :$FUNNEL_PORT to 127.0.0.1:$WEBHOOK_PORT (Settings → Tailscale → Allow Tailscale Funnel must stay Yes)"
+fi
+
+section "The status door"
+if [ -z "$STATUS_PORT" ]; then
+  echo "  INFO  off: STATUS_PORT is empty in agent-service.conf, so neither it nor its Serve is checked"
+else
+  code=$(status "http://127.0.0.1:$STATUS_PORT/health")
+  if [ "$code" = "200" ]; then pass "the status door answers 200"; else fail "the status door, 127.0.0.1:$STATUS_PORT, answered $code (is STATUS_PORT=$STATUS_PORT in $ENV_FILE, and the container recreated since?)"; fi
+  # Its block of `tailscale serve status`: the header naming :SERVE_PORT, and the
+  # proxy lines under it until the next header. As dispatcher-container.sh reads it.
+  serve=$(tailscale serve status 2>/dev/null)
+  block=$(awk -v port=":$SERVE_PORT " 'index($0, port) && /^https?:\/\// { on = 1; print; next } /^https?:\/\// { on = 0 } on' <<<"$serve")
+  if [ "$SERVE_PORT" = "$FUNNEL_PORT" ]; then
+    fail "SERVE_PORT is $SERVE_PORT, the Funnel's port, which is the webhook door's and public: set another in agent-service.conf"
+  elif [ -z "$block" ]; then
+    fail "tailscale serve does not publish :$SERVE_PORT (an upgrade or install-unraid.sh does, or: tailscale serve --bg --https=$SERVE_PORT http://127.0.0.1:$STATUS_PORT)"
+  elif grep -q "(Funnel on)" <<<"$block"; then
+    fail ":$SERVE_PORT is on the Funnel, so the status door, which has no login, is public: tailscale funnel --https=$SERVE_PORT off"
+  elif ! grep -q "proxy http://127.0.0.1:$STATUS_PORT$" <<<"$block"; then
+    fail "tailscale serve publishes :$SERVE_PORT, but not to the status door, http://127.0.0.1:$STATUS_PORT"
+  else
+    pass "tailscale serve publishes :$SERVE_PORT to the status door, on the tailnet alone"
+  fi
 fi
 
 section "Deliveries since the dispatcher started"

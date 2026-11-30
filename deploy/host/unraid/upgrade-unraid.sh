@@ -6,7 +6,10 @@
 # install-unraid.sh would make (#691), with the same drift check and create step
 # (dispatcher-container.sh). Its key, firewall and settings are left as they
 # are, except that a service.env with no STATE_FILE gains the one line the
-# install writes. It asks for no secret. Also moves it back: name the earlier
+# install writes, and one with no STATUS_PORT gains the status door's (#886)
+# unless agent-service.conf sets STATUS_PORT="". Where STATUS_PORT is set, it
+# publishes the status door to the tailnet with Tailscale Serve, as the install
+# does, leaving the Funnel as it is. It asks for no secret. Also moves it back: name the earlier
 # version and its tarball.
 #
 # The half of upgrade.sh that runs on Unraid, which calls its two phases apart
@@ -114,11 +117,20 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "No settings at $ENV_FILE: run install-unraid.sh $version, which makes them. Stopping before the restart." >&2
   exit 1
 fi
-if ! grep -q '^STATE_FILE=' "$ENV_FILE"; then
+# Append the line $1 to service.env, saying why ($2).
+add_setting() {
   # A last line with no newline would otherwise run into the added one.
   if [ -n "$(tail -c1 "$ENV_FILE")" ]; then echo >>"$ENV_FILE"; fi
-  printf '%s\n' "$DISPATCHER_STATE_LINE" >>"$ENV_FILE"
-  echo "  added      $DISPATCHER_STATE_LINE to $ENV_FILE, so the dispatcher keeps its jobs and scan counts across a restart"
+  printf '%s\n' "$1" >>"$ENV_FILE"
+  echo "  added      $1 to $ENV_FILE, $2"
+}
+if ! grep -q '^STATE_FILE=' "$ENV_FILE"; then
+  add_setting "$DISPATCHER_STATE_LINE" "so the dispatcher keeps its jobs and scan counts across a restart"
+fi
+# The status door (#886), the same way: added where it is on and service.env
+# names no STATUS_PORT, so the drift check below recreates the container with it.
+if [ -n "$DISPATCHER_STATUS_LINE" ] && ! grep -q '^STATUS_PORT=' "$ENV_FILE"; then
+  add_setting "$DISPATCHER_STATUS_LINE" "so the dispatcher opens its status door"
 fi
 dispatcher_state_dir
 wrong=$(dispatcher_drift | paste -sd, -)
@@ -146,6 +158,11 @@ if [ -z "$ready" ]; then
   echo "The dispatcher did not say it was listening at $version within $WAIT_SECONDS seconds. Its log: docker logs --tail 20 $CONTAINER" >&2
   status=1
 fi
+# The status door's Serve, once the dispatcher is up: the Funnel is not touched.
+# Where it fails it says why, but the restart did finish: the check that follows
+# (here, or upgrade.sh's) is what fails, naming the door, rather than upgrade.sh
+# reporting a dispatcher restart that did not finish.
+dispatcher_serve || true
 if [ "$phase" = restart ]; then exit "${status:-0}"; fi
 
 echo

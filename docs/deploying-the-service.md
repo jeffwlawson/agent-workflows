@@ -1383,6 +1383,7 @@ WEBHOOK_PORT=8790
 TOKEN_HOST=192.168.250.1
 TOKEN_PORT=8791
 STATE_FILE=/state/dispatcher.json
+STATUS_PORT=8792
 ```
 
 It runs as a container with host networking, since libvirt's NAT network admits new connections
@@ -1396,6 +1397,8 @@ scan's counts across a restart (*What it does not keep*, above):
 ```bash
 docker run -d --name agent-dispatcher --restart unless-stopped --network host \
   --user 99:100 -w /tmp -e HOME=/tmp \
+  --health-cmd 'wget -q -T 5 -O /dev/null http://127.0.0.1:8790/health || exit 1' \
+  --health-interval 30s --health-timeout 10s --health-retries 3 \
   --env-file /mnt/user/appdata/agent-dispatcher/service.env \
   -v /mnt/user/appdata/agent-dispatcher:/app:ro \
   -v /mnt/user/appdata/agent-dispatcher/state:/state node:24-alpine \
@@ -1403,7 +1406,9 @@ docker run -d --name agent-dispatcher --restart unless-stopped --network host \
 ```
 
 `install-unraid.sh` makes `state/`, sets `STATE_FILE` in `service.env` and creates the container
-with the mount, replacing one created before it without.
+with the mount, replacing one created before it without. The health check asks the webhook door's
+`/health` with the image's `wget`, so Unraid's Docker tab shows the container healthy or not
+rather than only running.
 
 Docker reads `--env-file` when it creates a container, not when it restarts one, so a change to
 `service.env` means a new container. An upgrade is an install at the new version into `pkg/` and a
@@ -1411,7 +1416,8 @@ Docker reads `--env-file` when it creates a container, not when it restarts one,
 container made as the install makes it: both use the one drift check and create step in
 `dispatcher-container.sh` (#691). So an upgrade gives a container made before the state file its
 `/state` mount by itself, adding the install's `STATE_FILE` line to a `service.env` without one
-and making `state/`; it changes no other line and asks for nothing. The worker is moved to the same version alongside, since a worker refuses jobs
+and making `state/`, and a container made before the health check gets one the same way; it
+changes no other line but the status door's, below, and asks for nothing. The worker is moved to the same version alongside, since a worker refuses jobs
 from a dispatcher of another release (*Upgrading both*, below). **Tailscale Funnel** publishes the webhook door, on port 10000 (the server's `serve` already
 holds 8443):
 
@@ -1422,6 +1428,24 @@ tailscale funnel --bg --https=10000 http://127.0.0.1:8790
 The App's webhook URL is then the server's Funnel name, `https://<node>.<tailnet>.ts.net:10000/github`.
 Leave *Settings → Tailscale → Allow Tailscale Funnel* at **Yes**, or the plugin's watcher removes
 the Funnel.
+
+**The status door** ([*The status door*](#the-status-door), above) is on here, though the package
+leaves `STATUS_PORT` empty: `install-unraid.sh` writes `STATUS_PORT=8792` into `service.env`, an
+upgrade adds that line to a `service.env` without one and recreates the container for it, and both
+publish the door to the tailnet alone with **Tailscale Serve**, never the Funnel, where it is not
+already so:
+
+```bash
+tailscale serve --bg --https=8792 http://127.0.0.1:8792
+```
+
+The Priority Board is then at `https://<node>.<tailnet>.ts.net:8792`, from a laptop or phone on the
+tailnet; the door has no login, so the Funnel stays the webhook door's alone, and a `SERVE_PORT`
+equal to `FUNNEL_PORT` is refused. `agent-service.sh check` asks the door's
+`http://127.0.0.1:8792/health` for `200` and reads `tailscale serve status` for `:8792` proxied to
+it and not on the Funnel, failing on either. `STATUS_PORT` and `SERVE_PORT` in `agent-service.conf`
+move it; `STATUS_PORT=""` there turns it off, so the install writes no line, neither script runs
+`tailscale serve`, and the check skips the door.
 
 **Upgrading both** is one command, run as root on Unraid, and needs no token:
 

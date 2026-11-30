@@ -11,7 +11,10 @@
 #   - the agentnet-firewall User Script, which keeps the box off the LAN;
 #   - the dispatcher: its settings (making the shared secret), the package in
 #     appdata, the writable state/ folder its STATE_FILE is in, its container;
-#   - the Tailscale Funnel that publishes the dispatcher's webhook door.
+#   - the Tailscale Funnel that publishes the dispatcher's webhook door;
+#   - the status door (#886): STATUS_PORT in its settings, and Tailscale Serve
+#     publishing it to the tailnet alone on SERVE_PORT, unless agent-service.conf
+#     sets STATUS_PORT="".
 #
 # It does not create the VM: make it in the VM form (docs/deploying-the-service.md's
 # worked example lists the settings), with its network card on agentnet. Run this before the VM
@@ -37,8 +40,8 @@ load_conf
 conf=$AGENT_SERVICE_CONF
 
 # The container's settings (APPDATA, ENV_FILE, CONTAINER, IMAGE, CONTAINER_USER,
-# STATE_DIR, TZ_NAME), its drift check and its create step, shared with
-# upgrade-unraid.sh.
+# STATE_DIR, TZ_NAME, WEBHOOK_PORT, STATUS_PORT, SERVE_PORT), its drift check,
+# its create step and the status door's Serve step, shared with upgrade-unraid.sh.
 shared="$(dirname "$0")/dispatcher-container.sh"
 if [ ! -f "$shared" ]; then
   echo "dispatcher-container.sh is not beside this script ($shared): copy it here first. Nothing was changed." >&2
@@ -283,6 +286,8 @@ else
   secret=$(openssl rand -hex 32)
   echo "  made       WORKER_SECRET (install-box.sh asks for it)"
 fi
+# The status door's line follows the state file's, where STATUS_PORT is set.
+nl=$'\n'
 # put returns 1 for "unchanged", which set -e would otherwise stop on; the
 # container step below compares the settings itself.
 put "$ENV_FILE" 600 "$(cat <<EOF
@@ -295,7 +300,7 @@ WEBHOOK_PORT=$WEBHOOK_PORT
 TOKEN_HOST=$HOST_IP
 TOKEN_PORT=$TOKEN_PORT
 WORKER_SECRET=$secret
-$DISPATCHER_STATE_LINE
+$DISPATCHER_STATE_LINE${DISPATCHER_STATUS_LINE:+$nl$DISPATCHER_STATUS_LINE}
 EOF
 )" || true
 unset webhook secret
@@ -390,6 +395,10 @@ else
 fi
 echo "  REMEMBER   Settings → Tailscale → Allow Tailscale Funnel must stay Yes; the App's webhook URL"
 echo "             is https://$(tailscale status --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -n1):$FUNNEL_PORT/github"
+
+echo "== The status door"
+dispatcher_serve || status=1
+[ -z "$STATUS_PORT" ] || echo "  REMEMBER   it has no login: keep :$SERVE_PORT off the Funnel, which is the webhook door's alone"
 
 echo
 bash "$check_script" || status=${status:-$?}

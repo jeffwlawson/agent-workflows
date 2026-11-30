@@ -36,6 +36,20 @@
 # The Funnel port GitHub's webhooks arrive on.
 #FUNNEL_PORT=10000
 
+# The dispatcher's status door (ADR 0014): the read-only Priority Board, on
+# loopback at STATUS_PORT, published to the tailnet alone by Tailscale Serve on
+# SERVE_PORT, never on the Funnel. On by default: the install and each upgrade
+# add STATUS_PORT to service.env where it is missing, recreate the container,
+# and run `tailscale serve --bg --https=SERVE_PORT http://127.0.0.1:STATUS_PORT`
+# where it is not already so; the check asks its /health and `tailscale serve
+# status`. Open it at https://<this server's Tailscale name>:SERVE_PORT, from a
+# machine on the tailnet. It has no login: SERVE_PORT may not be FUNNEL_PORT.
+# Set STATUS_PORT="" (uncommented) to leave it off; on a server where it was on,
+# also delete STATUS_PORT from service.env, recreate the container with the next
+# upgrade, and run: tailscale serve --https=SERVE_PORT off
+#STATUS_PORT=8792
+#SERVE_PORT=8792
+
 # --- agentnet, both machines --------------------------------------------------
 
 # The private network between Unraid and the box: Unraid's address on it and

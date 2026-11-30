@@ -132,6 +132,7 @@ case "$1" in
           --network) echo "$2" >"$c/network"; shift 2 ;;
           --user) echo "$2" >"$c/user"; shift 2 ;;
           -w) echo "$2" >"$c/workdir"; shift 2 ;;
+          --health-cmd|--health-interval|--health-timeout|--health-retries) echo "$2" >"$c/\${1#--}"; shift 2 ;;
           -e) echo "$2" >>"$c/env"; shift 2 ;;
           --env-file) grep -Ev '^[[:space:]]*(#|$)' "$2" >>"$c/env"; shift 2 ;;
           -v) dst=\${2#*:}; rw=true; case "$dst" in *:ro) rw=false; dst=\${dst%:ro} ;; esac
@@ -190,6 +191,8 @@ case "$1" in
       *WorkingDir*) cat "$c/workdir" ;;
       *Mounts*) cat "$c/mounts" ;;
       *Config.Env*) cat "$c/env" ;;
+      # As {{with .Config.Healthcheck}} answers: nothing for a container made without one.
+      *Healthcheck*) if [ -f "$c/health-cmd" ]; then printf 'CMD-SHELL %s|%s|%s|%s\n' "$(cat "$c/health-cmd")" "$(cat "$c/health-interval")" "$(cat "$c/health-timeout")" "$(cat "$c/health-retries")"; else echo; fi ;;
     esac ;;
   logs) echo "dispatcher $(cat "$FAKE/state/dispatcher-running") listening" ;;
 esac`,
@@ -205,7 +208,9 @@ esac`,
   chown: ``,
   // What install-unraid.sh reads of the rest of Unraid, all already set up:
   // agentnet reserving the box's address for the VM's card, the firewall's
-  // chain in, and the Funnel public.
+  // chain in, and the Funnel public. Tailscale Serve answers with the Funnel and
+  // whatever state/serve holds, which serve --bg writes (#886), as the real one
+  // lists both; FAKE_SERVE_FAIL fails serve --bg.
   virsh: `
 case "$1" in
   domiflist) printf ' Interface  Type  Source  Model  MAC\\n vnet0  bridge  agentnet  virtio  52:54:00:aa:bb:cc\\n' ;;
@@ -215,8 +220,13 @@ esac`,
   iptables: ``,
   openssl: `echo made-by-openssl`,
   tailscale: `
+funnel() { printf 'https://unraid.example:10000 (Funnel on)\\n|-- / proxy http://127.0.0.1:8790\\n'; }
 case "$1 $2" in
-  "funnel status") printf 'https://unraid.example:10000 (Funnel on)\\n|-- / proxy http://127.0.0.1:8790\\n' ;;
+  "funnel status") funnel ;;
+  "serve status") funnel; if [ -f "$FAKE/state/serve" ]; then printf '\\n'; cat "$FAKE/state/serve"; fi ;;
+  "serve --bg")
+    if [ -n "\${FAKE_SERVE_FAIL:-}" ]; then echo "serve: not logged in" >&2; exit 1; fi
+    printf 'https://unraid.example:%s (tailnet only)\\n|-- / proxy %s\\n' "\${3#--https=}" "$4" >"$FAKE/state/serve" ;;
   "status --json") echo '"DNSName": "unraid.example.",' ;;
 esac`,
 };
@@ -234,15 +244,27 @@ const SERVICE_ENV_BEFORE_STATE = [
   `WORKER_SECRET=${SECRET}`,
   "",
 ].join("\n");
-const SERVICE_ENV = `${SERVICE_ENV_BEFORE_STATE}STATE_FILE=/state/dispatcher.json\n`;
+/** As install-unraid.sh wrote them before the status door (#886): no STATUS_PORT line. */
+const SERVICE_ENV_BEFORE_STATUS = `${SERVICE_ENV_BEFORE_STATE}STATE_FILE=/state/dispatcher.json\n`;
+const SERVICE_ENV = `${SERVICE_ENV_BEFORE_STATUS}STATUS_PORT=8792\n`;
+/** The dispatcher container's health check (#886), as `docker run` is given it. */
+const HEALTH = {
+  "health-cmd": "wget -q -T 5 -O /dev/null http://127.0.0.1:8790/health || exit 1",
+  "health-interval": "30s",
+  "health-timeout": "10s",
+  "health-retries": "3",
+};
+const HEALTH_FLAGS = `--health-cmd ${HEALTH["health-cmd"]} --health-interval 30s --health-timeout 10s --health-retries 3`;
 const DISPATCHER_CMD = "node /app/pkg/node_modules/@jeffwlawson/agent-workflows/dist/cli.js dispatcher";
 
 /**
  * The dispatcher's container the run starts with (#691): as install-unraid.sh
  * makes it, one made before the state file (#618), with no `/state` mount and
- * no `STATE_FILE`, one on another image, or none.
+ * no `STATE_FILE`, one made before the status door (#886), with no health
+ * check and no `STATUS_PORT`, one with no health check alone, one on another
+ * image, or none.
  */
-type Container = "clean" | "before-state" | "other-image" | "missing";
+type Container = "clean" | "before-state" | "before-status" | "no-health" | "other-image" | "missing";
 
 // FAKE_BROKEN_VERSION is a release whose dispatcher, once it runs, reports another secret.
 const CHECK_UNRAID = `#!/usr/bin/env bash
@@ -314,6 +336,7 @@ const writeContainer = (root: string, container: Container, serviceEnv: string):
     cmd: DISPATCHER_CMD,
     env: ["HOME=/tmp", "TZ=UTC", ...settings].join("\n"),
     mounts: [`${appdata} /app false`, ...(container === "before-state" ? [] : [`${appdata}/state /state true`])].join("\n"),
+    ...(container === "clean" || container === "other-image" ? HEALTH : {}),
   };
   for (const [name, answer] of Object.entries(answers)) fs.writeFileSync(path.join(dir, name), `${answer}\n`);
 };
@@ -368,7 +391,8 @@ const setUp = (setup: Setup = {}): string => {
     fs.writeFileSync(path.join(root, "appdata", "pkg", "package.json"), `{\n  "dependencies": {\n    "${NAME}": "${setup.installed ?? "1.2.2"}"\n  }\n}\n`);
   }
   const container = setup.container ?? "clean";
-  const serviceEnv = setup.serviceEnv ?? (container === "before-state" ? SERVICE_ENV_BEFORE_STATE : SERVICE_ENV);
+  const serviceEnv =
+    setup.serviceEnv ?? (container === "before-state" ? SERVICE_ENV_BEFORE_STATE : container === "before-status" ? SERVICE_ENV_BEFORE_STATUS : SERVICE_ENV);
   fs.mkdirSync(path.join(root, "appdata"), { recursive: true });
   fs.writeFileSync(path.join(root, "appdata", "service.env"), serviceEnv, { mode: 0o600 });
   fs.writeFileSync(path.join(root, "appdata", "app.pem"), "the App's key\n", { mode: 0o600 });
@@ -1481,9 +1505,9 @@ describe("the dispatcher's container on an upgrade (#691)", { concurrent: true }
     expect(status).toBe(0);
     expect(changes(root, calls)).toEqual([
       "docker rm -f agent-dispatcher",
-      `docker run -d --name agent-dispatcher --restart unless-stopped --network host --user 99:100 -w /tmp -e HOME=/tmp -e TZ=UTC --env-file <root>/appdata/service.env -v <root>/appdata:/app:ro -v <root>/appdata/state:/state node:24-alpine ${DISPATCHER_CMD}`,
+      `docker run -d --name agent-dispatcher --restart unless-stopped --network host --user 99:100 -w /tmp -e HOME=/tmp -e TZ=UTC ${HEALTH_FLAGS} --env-file <root>/appdata/service.env -v <root>/appdata:/app:ro -v <root>/appdata/state:/state node:24-alpine ${DISPATCHER_CMD}`,
     ]);
-    expect(output).toContain("removed    agent-dispatcher, whose state mount,settings differed");
+    expect(output).toContain("removed    agent-dispatcher, whose state mount,health check,settings differed");
     expect(output).toContain("The dispatcher 1.2.2 is listening.");
     expect(output).not.toContain("Run install-unraid.sh");
     // What it was created with is what the install's container has.
@@ -1496,7 +1520,7 @@ describe("the dispatcher's container on an upgrade (#691)", { concurrent: true }
     const { status, output, calls } = await runScript(root, "unraid/upgrade-unraid.sh", ["--restart", "1.2.2"]);
 
     expect(status).toBe(0);
-    expect(serviceEnv(root)).toBe(`${SERVICE_ENV_BEFORE_STATE}STATE_FILE=/state/dispatcher.json\n`);
+    expect(serviceEnv(root)).toBe(SERVICE_ENV);
     expect(output).toContain(`added      STATE_FILE=/state/dispatcher.json to ${root}/appdata/service.env`);
     expect(output).toContain(`made       ${stateDir(root)}`);
     expect(fs.statSync(stateDir(root)).mode & 0o777).toBe(0o700);
@@ -1508,7 +1532,7 @@ describe("the dispatcher's container on an upgrade (#691)", { concurrent: true }
     const { status } = await runScript(root, "unraid/upgrade-unraid.sh", ["--restart", "1.2.2"]);
 
     expect(status).toBe(0);
-    expect(serviceEnv(root)).toBe(`${SERVICE_ENV_BEFORE_STATE}STATE_FILE=/state/dispatcher.json\n`);
+    expect(serviceEnv(root)).toBe(SERVICE_ENV);
   });
 
   it("restarts a container with no drift, removing and creating nothing, and leaves service.env byte for byte", async () => {
@@ -1624,6 +1648,165 @@ describe("the dispatcher's container on an upgrade (#691)", { concurrent: true }
     expect(JSON.stringify(container(upgraded)).replaceAll(upgraded, "<root>")).toBe(JSON.stringify(container(installedRoot)).replaceAll(installedRoot, "<root>"));
     expect(fs.statSync(stateDir(installedRoot)).mode & 0o777).toBe(0o700);
     expect(install.calls).toContain(`chown 99:100 ${stateDir(installedRoot)}`);
+  });
+});
+
+describe("the status door on Unraid (#886)", { concurrent: true }, () => {
+  const serviceEnv = (root: string) => fs.readFileSync(path.join(root, "appdata", "service.env"), "utf8");
+  const containerFile = (root: string, name: string) => fs.readFileSync(path.join(root, "state", "container", name), "utf8");
+  const SERVE = "tailscale serve --bg --https=8792 http://127.0.0.1:8792";
+  /** The calls that change Tailscale: anything but reading a status. */
+  const tailscaleChanges = (calls: readonly string[]) => calls.filter((call) => call.startsWith("tailscale ") && !/^tailscale (funnel |serve )?status\b/.test(call));
+  const OPT_OUT = 'PACKAGE_SOURCE=owner/repo\nSTATUS_PORT=""';
+  const upgrade = (root: string, env: Record<string, string> = {}) => runScript(root, "unraid/upgrade-unraid.sh", ["--restart", "1.2.2"], env);
+  const install = (root: string, env: Record<string, string> = {}) => runScript(root, "unraid/install-unraid.sh", ["1.2.2"], env);
+
+  it("adds STATUS_PORT=8792 to a service.env without it, recreates the container with it and its health check, and publishes the door with Serve alone", async () => {
+    const root = setUp({ container: "before-status" });
+    const { status, output, calls } = await upgrade(root);
+
+    expect(status).toBe(0);
+    expect(serviceEnv(root)).toBe(SERVICE_ENV);
+    expect(output).toContain(`added      STATUS_PORT=8792 to ${root}/appdata/service.env, so the dispatcher opens its status door`);
+    expect(output).toContain("removed    agent-dispatcher, whose health check,settings differed");
+    expect(calls.find((call) => call.startsWith("docker run -d"))).toContain(HEALTH_FLAGS);
+    expect(containerFile(root, "env")).toContain("STATUS_PORT=8792\n");
+    expect(tailscaleChanges(calls)).toEqual([SERVE]);
+    expect(output).toContain("published  https://<this server's Tailscale name>:8792 → the status door, on the tailnet alone");
+  });
+
+  it("changes nothing a second time: the line, the container and the Serve are already so", async () => {
+    const root = setUp({ container: "before-status" });
+    expect((await upgrade(root)).status).toBe(0);
+    fs.rmSync(path.join(root, "state", "calls"));
+    const { status, output, calls } = await upgrade(root);
+
+    expect(status).toBe(0);
+    expect(serviceEnv(root)).toBe(SERVICE_ENV);
+    expect(calls.filter((call) => /^docker (rm|run -d|restart)/.test(call))).toEqual(["docker restart agent-dispatcher"]);
+    expect(tailscaleChanges(calls)).toEqual([]);
+    expect(output).toContain("unchanged  :8792 serves the status door to the tailnet");
+  });
+
+  it("recreates a container whose only drift is a missing health check", async () => {
+    const root = setUp({ container: "no-health" });
+    const { status, output } = await upgrade(root);
+
+    expect(status).toBe(0);
+    expect(output).toContain("removed    agent-dispatcher, whose health check differed");
+    expect(containerFile(root, "health-cmd")).toBe(`${HEALTH["health-cmd"]}\n`);
+    expect(serviceEnv(root)).toBe(SERVICE_ENV);
+  });
+
+  it('opts out with STATUS_PORT="" in agent-service.conf: no line is added and Serve is neither read nor changed', async () => {
+    const root = setUp({ container: "before-status", conf: OPT_OUT });
+    const { status, output, calls } = await upgrade(root);
+
+    expect(status).toBe(0);
+    expect(serviceEnv(root)).toBe(SERVICE_ENV_BEFORE_STATUS);
+    expect(output).not.toContain("STATUS_PORT=8792");
+    expect(output).toContain('off        the status door: STATUS_PORT is empty in agent-service.conf');
+    expect(calls.filter((call) => call.startsWith("tailscale "))).toEqual([]);
+    // The health check is the container's whatever the status door is.
+    expect(output).toContain("removed    agent-dispatcher, whose health check differed");
+  });
+
+  it("re-points a Serve that names another port, and moves the door's port where SERVE_PORT and STATUS_PORT say", async () => {
+    const root = setUp({ conf: "PACKAGE_SOURCE=owner/repo\nSTATUS_PORT=8800\nSERVE_PORT=8443", serviceEnv: `${SERVICE_ENV_BEFORE_STATUS}STATUS_PORT=8800\n` });
+    fs.writeFileSync(path.join(root, "state", "serve"), "https://unraid.example:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:9999\n");
+    const { status, calls } = await upgrade(root);
+
+    expect(status).toBe(0);
+    expect(tailscaleChanges(calls)).toEqual(["tailscale serve --bg --https=8443 http://127.0.0.1:8800"]);
+  });
+
+  // A Serve that fails is said, but leaves --restart's status alone: the
+  // dispatcher did restart, and the check after it is what fails, naming the door.
+  it("refuses to publish the door on the Funnel's port, leaving the Funnel as it is", async () => {
+    const root = setUp({ conf: "PACKAGE_SOURCE=owner/repo\nSERVE_PORT=10000" });
+    const { status, output, calls } = await upgrade(root);
+
+    expect(status).toBe(0);
+    expect(output).toContain("SERVE_PORT is 10000, the Funnel's port, which is public and the webhook door's");
+    expect(tailscaleChanges(calls)).toEqual([]);
+  });
+
+  it("says what to run where Tailscale will not serve, the dispatcher's restart still finished", async () => {
+    const root = setUp();
+    const { status, output, calls } = await upgrade(root, { FAKE_SERVE_FAIL: "1" });
+
+    expect(status).toBe(0);
+    expect(output).toContain("The dispatcher 1.2.2 is listening.");
+    expect(calls).toContain("docker restart agent-dispatcher");
+    expect(output).toContain(`tailscale serve could not publish :8792 to the status door, 127.0.0.1:8792: is Tailscale up? Run it by hand: ${SERVE}`);
+  });
+
+  it("touches neither the line nor Serve on --install, which restarts nothing", async () => {
+    const root = setUp({ container: "before-status" });
+    const { status, calls } = await runScript(root, "unraid/upgrade-unraid.sh", ["--install", "1.2.3", path.join(root, "release", TARBALL)]);
+
+    expect(status).toBe(0);
+    expect(serviceEnv(root)).toBe(SERVICE_ENV_BEFORE_STATUS);
+    expect(calls.filter((call) => call.startsWith("tailscale "))).toEqual([]);
+  });
+
+  it("does it within upgrade.sh, the Funnel left as it is", async () => {
+    const root = setUp({ container: "before-status" });
+    const { status, calls } = await run(root);
+
+    expect(status).toBe(0);
+    expect(serviceEnv(root)).toBe(SERVICE_ENV);
+    expect(tailscaleChanges(calls)).toEqual([SERVE]);
+  });
+
+  describe("install-unraid.sh", () => {
+    it("fails where Tailscale will not serve", async () => {
+      const { status, output } = await install(setUp(), { FAKE_SERVE_FAIL: "1" });
+
+      expect(status).toBe(1);
+      expect(output).toContain("tailscale serve could not publish :8792 to the status door");
+    });
+
+    it("writes STATUS_PORT=8792 after STATE_FILE, creates the container with its health check, and publishes the door with Serve, the Funnel unchanged", async () => {
+      const root = setUp({ container: "missing", serviceEnv: SERVICE_ENV_BEFORE_STATUS });
+      const { status, output, calls } = await install(root);
+
+      expect(status).toBe(0);
+      expect(serviceEnv(root)).toBe(SERVICE_ENV);
+      expect(calls.find((call) => call.startsWith("docker run -d"))).toContain(HEALTH_FLAGS);
+      expect(tailscaleChanges(calls)).toEqual([SERVE]);
+      expect(output).toContain("unchanged  :10000 is public, to the webhook door");
+      expect(output).toContain("== The status door");
+    });
+
+    it("leaves the Serve that is already so", async () => {
+      const root = setUp();
+      fs.writeFileSync(path.join(root, "state", "serve"), "https://unraid.example:8792 (tailnet only)\n|-- / proxy http://127.0.0.1:8792\n");
+      const { status, output, calls } = await install(root);
+
+      expect(status).toBe(0);
+      expect(tailscaleChanges(calls)).toEqual([]);
+      expect(output).toContain("unchanged  :8792 serves the status door to the tailnet");
+    });
+
+    it("publishes again a :8792 someone put on the Funnel, so it is the tailnet's alone", async () => {
+      const root = setUp();
+      fs.writeFileSync(path.join(root, "state", "serve"), "https://unraid.example:8792 (Funnel on)\n|-- / proxy http://127.0.0.1:8792\n");
+      const { status, calls } = await install(root);
+
+      expect(status).toBe(0);
+      expect(tailscaleChanges(calls)).toEqual([SERVE]);
+    });
+
+    it('opts out with STATUS_PORT="": no STATUS_PORT line and no Serve', async () => {
+      const root = setUp({ conf: OPT_OUT });
+      const { status, output, calls } = await install(root);
+
+      expect(status).toBe(0);
+      expect(serviceEnv(root)).toBe(SERVICE_ENV_BEFORE_STATUS);
+      expect(calls.filter((call) => call.startsWith("tailscale serve"))).toEqual([]);
+      expect(output).toContain("off        the status door");
+    });
   });
 });
 

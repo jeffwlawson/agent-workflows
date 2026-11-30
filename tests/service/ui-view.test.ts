@@ -211,6 +211,16 @@ describe("sections", () => {
     ]);
   });
 
+  it("says a queued hand-off waits for the light lane, where the worker starts it, and is paused only where that lane is", () => {
+    const handOff = held({ id: "q1", workflow: "update-branch", number: 42, lane: "hand-off" });
+    const idle = buildBoard(snapshot({ queued: [handOff] }));
+    expect(idle.sections["up-next"][0]?.headline).toMatchObject({ status: "queued", laneText: "Hand-off", waitReason: "waiting for the Light lane" });
+
+    const light = LANES.map((lane) => (lane.name === "light" ? { ...lane, paused: true } : lane));
+    const lightHeld = buildBoard(snapshot({ worker: { reachable: true, version: "9.9.9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: null, lanes: light }, queued: [handOff] }));
+    expect(lightHeld.sections["up-next"][0]).toMatchObject({ status: "paused", headline: { waitReason: "paused by the usage limit" } });
+  });
+
   it("shows a hand-off waiting for the agent lane as working, and says what it waits for", () => {
     const board = buildBoard(snapshot({ active: [held({ id: "a1", workflow: "update-branch", number: 42, lane: "hand-off", state: "waiting", startedAt: "2026-11-30T10:00:00.000Z" })] }));
 

@@ -627,7 +627,8 @@ reads no GitHub:
   (at `SCAN_DISPATCH_LIMIT`), **Working now**, **Up next** and **Recently finished**. An item is an
   issue and the pull request a loop opened for it, read off the branch, or a pull request on any
   other branch on its own; a click on its card lists its jobs, newest first, each with its phases
-  in the order they ran.
+  in the order they ran, except its `skipped` jobs, which stay hidden until its "Show N skipped"
+  box is ticked.
 - `GET /health` answers `200` `"ok"`.
 - `GET /api/status` answers the status snapshot as JSON: the dispatcher's release, instance and
   start; the worker's reachability, release, start, lanes and usage-limit hold, read off its held

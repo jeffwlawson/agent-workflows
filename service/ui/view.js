@@ -132,17 +132,25 @@ const livePhases = (job) => [
   ...(job.phase === undefined ? [] : [{ name: job.phase.name, startedAt: job.phase.startedAt, running: true }]),
 ];
 
+/**
+ * The lane a queued job waits for: its own, except a queued hand-off, which
+ * the worker's `pump` (`service/worker.ts`) starts in the light lane. A
+ * hand-off only waits on the agent lane once its merge is checked
+ * (`state: "waiting"`), which is not queued.
+ */
+const waitingLane = (job) => (job.lane === "hand-off" ? "light" : job.lane);
+
 /** Why a queued job waits, in words. */
 const waitReason = (job, lanes, paused) => {
   if (job.blockedByItem) return "behind an earlier job on this item";
-  if (paused.has(job.lane)) return "paused by the usage limit";
-  return `waiting for the ${laneLabel(job.lane, lanes)}`;
+  if (paused.has(waitingLane(job))) return "paused by the usage limit";
+  return `waiting for the ${laneLabel(waitingLane(job), lanes)}`;
 };
 
 /** A job off the worker's held door, as the board shows it. */
 const liveJob = (job, lanes, pausedNames, position) => {
   const queued = job.state === "queued";
-  const paused = queued && pausedNames.has(job.lane);
+  const paused = queued && pausedNames.has(waitingLane(job));
   return {
     id: job.id,
     workflow: job.workflow,

@@ -12,8 +12,15 @@
     <header class="topbar">
       <h1>Agent Workflows</h1>
       <span class="pill" id="pill" data-state="disconnected">Connecting</span>
+      <label class="repo-filter">
+        <span class="visually-hidden">Repository</span>
+        <select id="repo" data-all="true">
+          <option value="" class="all">All repositories</option>
+        </select>
+      </label>
       <span class="version" id="version"></span>
     </header>
+    <div class="banners" id="banners"></div>
     <main class="board">
       <section class="section needs-you" id="needs-you" hidden>
         <h2>Needs you</h2>

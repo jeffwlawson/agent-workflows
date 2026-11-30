@@ -353,3 +353,92 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+/* #885: the repository filter, the red banners, the Paused lane card, Show skipped. */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.repo-filter select {
+  font: inherit;
+  font-size: 13px;
+  max-width: 260px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.repo-filter select[data-all="true"],
+.repo-filter option.all {
+  font-weight: 600;
+}
+
+.repo-filter option:not(.all) {
+  font-weight: 400;
+}
+
+.banners {
+  display: grid;
+  gap: 8px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.banners:not(:empty) {
+  padding-top: 16px;
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--red);
+  border-radius: 8px;
+  background: var(--red-tint);
+  color: var(--red);
+  font-weight: 600;
+}
+
+.banner .status-icon {
+  color: var(--red);
+}
+
+.banner .detail {
+  font-weight: 400;
+}
+
+.banner .timer {
+  font-weight: 600;
+}
+
+.card.paused-lane {
+  cursor: default;
+}
+
+.section[data-unavailable="true"] {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.skipped-toggle {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.show-skipped {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}

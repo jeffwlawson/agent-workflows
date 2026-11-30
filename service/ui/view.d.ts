@@ -61,6 +61,8 @@ export interface ItemView {
   readonly attention?: { readonly label: string; readonly dispatches: number };
   /** Newest first. */
   readonly jobs: readonly JobView[];
+  /** How many of its jobs are `skipped`, which an open card hides until asked. */
+  readonly skipped: number;
 }
 
 export interface LaneSummaryView {
@@ -69,9 +71,40 @@ export interface LaneSummaryView {
   readonly paused: boolean;
 }
 
+export interface RepositoryOption {
+  /** The repository, or `ALL_REPOSITORIES`. */
+  readonly value: string;
+  /** `All repositories`, or `owner/repo (3)`. */
+  readonly text: string;
+  /** Its items in the snapshot, never 0; none on `All repositories`. */
+  readonly count?: number;
+}
+
+export interface PausedLaneView {
+  readonly name: string;
+  /** `Agent lane`. */
+  readonly text: string;
+  /** When the usage limit resets, where the worker says. */
+  readonly until?: string;
+}
+
 export interface Board {
   readonly sections: Readonly<Record<Section, readonly ItemView[]>>;
   readonly lanes: readonly LaneSummaryView[];
+  readonly filter: { readonly selected: string; readonly options: readonly RepositoryOption[] };
+  /** Each lane a usage limit holds, for its own card in **Working now**. */
+  readonly paused: readonly PausedLaneView[];
+  /** The worker's error, where it is unreachable: **Working now** and **Up next** are unavailable. */
+  readonly unreachable?: string;
+}
+
+export interface Banner {
+  readonly kind: "disconnected" | "unreachable" | "paused";
+  readonly text: string;
+  /** When the last snapshot arrived, ticked as `last update 12s ago`. */
+  readonly since?: string;
+  /** When the usage limit resets, counted down. */
+  readonly until?: string;
 }
 
 export const SECTIONS: readonly Section[];
@@ -84,7 +117,15 @@ export function connectionPill(
   snapshot: StatusSnapshot | undefined,
   connected: boolean,
 ): { readonly state: "online" | "paused" | "unreachable" | "disconnected"; readonly text: string };
-export function buildBoard(snapshot: StatusSnapshot): Board;
+export const ALL_REPOSITORIES: "";
+export function buildBoard(snapshot: StatusSnapshot, options?: { readonly repo?: string }): Board;
+export function banners(snapshot: StatusSnapshot | undefined, state: { readonly connected: boolean; readonly lastUpdate?: string | undefined }): readonly Banner[];
+export function visibleJobs(item: ItemView, showSkipped: boolean): readonly JobView[];
+export function jobFromHash(hash: string): string | undefined;
+export function findJob(
+  snapshot: StatusSnapshot,
+  id: string,
+): { readonly key: string; readonly repo: string; readonly section: Section; readonly status: JobStatus } | undefined;
 
 /** What `listen` needs of an `EventSource`. */
 export interface StreamSource {

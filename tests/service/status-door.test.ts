@@ -257,6 +257,19 @@ describe("the status door's routes", () => {
     }
   });
 
+  it("serves the top bar's repository filter, on All repositories, and a place for the red banners", async () => {
+    const s = await setup();
+    const page = (await ask(s, "/")).body;
+
+    expect(page).toMatch(/<select id="repo" data-all="true">\s*<option value="" class="all">All repositories<\/option>\s*<\/select>/);
+    expect(page).not.toMatch(/<optgroup/);
+    expect(page).toMatch(/<div class="banners" id="banners"><\/div>/);
+    const board = (await ask(s, "/board.js")).body;
+    // The board follows a #job-<id> fragment, on load and when it changes.
+    expect(board).toMatch(/jobFromHash\(location\.hash\)/);
+    expect(board).toMatch(/addEventListener\("hashchange", /);
+  });
+
   it("answers 404 on any other path", async () => {
     const s = await setup();
     for (const path of ["/index.html", "/view.d.ts", "/ui/view.js", "/../status-door.ts", "/github", "/token", "/api", "/api/jobs", "/held"]) expect((await ask(s, path)).status, path).toBe(404);

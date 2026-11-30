@@ -81,6 +81,18 @@ export const laneSummaries = (lanes) =>
   }));
 
 /**
+ * The lanes a usage-limit hold has stopped, by name: each lane the worker
+ * says is paused, or the agent lane where it reports a hold (`heldUntil`) on
+ * no lane by name.
+ */
+const pausedLanes = (worker) => {
+  if (!worker.reachable) return new Set();
+  const paused = new Set(worker.lanes.filter((lane) => lane.paused).map((lane) => lane.name));
+  if (paused.size === 0 && worker.heldUntil !== null) paused.add("agent");
+  return paused;
+};
+
+/**
  * The top bar's pill: `Disconnected` where the browser has lost the event
  * stream, `Worker unreachable` where the dispatcher has lost the worker,
  * `Agent lane paused` while a lane is held, `Online` otherwise.
@@ -88,12 +100,30 @@ export const laneSummaries = (lanes) =>
 export const connectionPill = (snapshot, connected) => {
   if (!connected || snapshot === undefined) return { state: "disconnected", text: "Disconnected" };
   if (!snapshot.worker.reachable) return { state: "unreachable", text: "Worker unreachable" };
-  const paused = snapshot.worker.lanes.filter((lane) => lane.paused);
-  if (paused.length > 0 || snapshot.worker.heldUntil !== null) {
-    const names = paused.length > 0 ? paused.map((lane) => `${lane.label} lane`).join(", ") : "Agent lane";
-    return { state: "paused", text: `${names} paused` };
-  }
+  const paused = [...pausedLanes(snapshot.worker)];
+  if (paused.length > 0) return { state: "paused", text: `${paused.map((name) => laneLabel(name, snapshot.worker.lanes)).join(", ")} paused` };
   return { state: "online", text: "Online" };
+};
+
+/**
+ * The red banners across the top of the board, most critical first, each
+ * shown only while its state holds: the browser has lost the dispatcher's
+ * stream (with when the last snapshot arrived, `since`, which the board ticks
+ * as `last update 12s ago`), the dispatcher has lost the worker (with its
+ * error), or a usage limit holds a lane (with when it resets, `until`, which
+ * the board counts down). A disconnected board's snapshot is stale, so it
+ * says only that.
+ */
+export const banners = (snapshot, { connected, lastUpdate }) => {
+  if (!connected || snapshot === undefined) {
+    return [{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", ...(lastUpdate === undefined ? {} : { since: lastUpdate }) }];
+  }
+  const worker = snapshot.worker;
+  if (!worker.reachable) return [{ kind: "unreachable", text: `Worker unreachable: ${worker.error}` }];
+  const paused = [...pausedLanes(worker)];
+  if (paused.length === 0) return [];
+  const names = paused.map((name) => laneLabel(name, worker.lanes)).join(", ");
+  return [{ kind: "paused", text: `Claude usage limit: the ${names} ${paused.length > 1 ? "are" : "is"} paused.`, ...(worker.heldUntil === null ? {} : { until: worker.heldUntil }) }];
 };
 
 /** A live job's phases in execution order: those that ended, then the one running. */
@@ -103,16 +133,16 @@ const livePhases = (job) => [
 ];
 
 /** Why a queued job waits, in words. */
-const waitReason = (job, lanes) => {
+const waitReason = (job, lanes, paused) => {
   if (job.blockedByItem) return "behind an earlier job on this item";
-  if (lanes.some((lane) => lane.name === job.lane && lane.paused)) return "paused by the usage limit";
+  if (paused.has(job.lane)) return "paused by the usage limit";
   return `waiting for the ${laneLabel(job.lane, lanes)}`;
 };
 
 /** A job off the worker's held door, as the board shows it. */
-const liveJob = (job, lanes, position) => {
+const liveJob = (job, lanes, pausedNames, position) => {
   const queued = job.state === "queued";
-  const paused = queued && lanes.some((lane) => lane.name === job.lane && lane.paused);
+  const paused = queued && pausedNames.has(job.lane);
   return {
     id: job.id,
     workflow: job.workflow,
@@ -125,7 +155,7 @@ const liveJob = (job, lanes, position) => {
     phases: livePhases(job),
     ...(job.phase === undefined ? {} : { current: job.phase }),
     completedCount: (job.completedPhases ?? []).length,
-    ...(queued ? { position, waitReason: waitReason(job, lanes) } : {}),
+    ...(queued ? { position, waitReason: waitReason(job, lanes, pausedNames) } : {}),
     ...(job.state === "waiting" ? { waitReason: "merge checked, waiting for the agent lane" } : {}),
   };
 };
@@ -149,18 +179,39 @@ const endedJob = (job, lanes) => ({
 /** The section an item is drawn in, in the board's priority order. */
 export const SECTIONS = ["needs-you", "working", "up-next", "finished"];
 
+/** The repository filter's value that filters nothing. */
+export const ALL_REPOSITORIES = "";
+
 /**
  * The board: every job in the snapshot grouped into items, and each item put
  * in the one section of highest priority it qualifies for: **Needs you**
  * (an item at `SCAN_DISPATCH_LIMIT`), **Working now** (a job running),
  * **Up next** (a job queued), **Recently finished** (only jobs that ended).
- * Each item's jobs are newest first, each job's phases in execution order.
+ * Each item's jobs are newest first, each job's phases in execution order,
+ * and each item counts its `skipped` ones, which an open card hides until
+ * asked (`visibleJobs`).
+ *
+ * `repo` filters every section to one repository's items. The filter offers
+ * `All repositories`, then only each repository with an item in the snapshot,
+ * with its count, so a repository with nothing is never offered; one selected
+ * that has since left the snapshot falls back to `All repositories`, and
+ * `filter.selected` says which applied.
+ *
+ * Where the worker is unreachable its jobs are not live, so **Working now**
+ * and **Up next** are unavailable (`unreachable`) and draw none, while
+ * **Needs you** and **Recently finished** stand. A lane a usage limit holds
+ * is in `paused`, for its own card in **Working now** beside any job still
+ * running in another lane.
  */
-export const buildBoard = (snapshot) => {
+export const buildBoard = (snapshot, { repo = ALL_REPOSITORIES } = {}) => {
   const lanes = snapshot.worker.lanes;
+  const reachable = snapshot.worker.reachable;
+  const pausedNames = pausedLanes(snapshot.worker);
+  const active = reachable ? snapshot.active : [];
+  const queuedJobs = reachable ? snapshot.queued : [];
   /** Each pull request a job's branch tied to an issue: `repo#pr` to the issue's number. */
   const prIssue = new Map();
-  for (const job of [...snapshot.active, ...snapshot.queued, ...snapshot.recent]) {
+  for (const job of [...active, ...queuedJobs, ...snapshot.recent]) {
     if (ISSUE_WORKFLOWS.has(job.workflow) || job.branch === undefined) continue;
     const issue = branchIssue(job.branch);
     if (issue !== undefined) prIssue.set(`${job.repo}#${job.number}`, issue);
@@ -187,13 +238,13 @@ export const buildBoard = (snapshot) => {
   };
 
   const ended = new Set(snapshot.recent.map((job) => job.id));
-  snapshot.active.forEach((job) => {
+  active.forEach((job) => {
     if (ended.has(job.id)) return;
-    itemOf(job.repo, job.number, ISSUE_WORKFLOWS.has(job.workflow), job.title).jobs.push(liveJob(job, lanes));
+    itemOf(job.repo, job.number, ISSUE_WORKFLOWS.has(job.workflow), job.title).jobs.push(liveJob(job, lanes, pausedNames));
   });
-  snapshot.queued.forEach((job, index) => {
+  queuedJobs.forEach((job, index) => {
     if (ended.has(job.id)) return;
-    itemOf(job.repo, job.number, ISSUE_WORKFLOWS.has(job.workflow), job.title).jobs.push(liveJob(job, lanes, index + 1));
+    itemOf(job.repo, job.number, ISSUE_WORKFLOWS.has(job.workflow), job.title).jobs.push(liveJob(job, lanes, pausedNames, index + 1));
   });
   for (const job of snapshot.recent) itemOf(job.repo, job.number, ISSUE_WORKFLOWS.has(job.workflow), job.title).jobs.push(endedJob(job, lanes));
   for (const ask of snapshot.attention) {
@@ -228,12 +279,61 @@ export const buildBoard = (snapshot) => {
       ...(headline === undefined ? {} : { headline }),
       ...(item.attention === undefined ? {} : { attention: item.attention }),
       jobs,
+      skipped: jobs.filter((job) => job.status === "skipped").length,
     });
   }
   const at = (item) => Date.parse(item.headline?.endedAt ?? item.headline?.at ?? "") || 0;
   sections["up-next"].sort((a, b) => (a.headline?.position ?? 0) - (b.headline?.position ?? 0));
   sections.finished.sort((a, b) => at(b) - at(a));
-  return { sections, lanes: laneSummaries(lanes) };
+
+  const counts = new Map();
+  for (const items of Object.values(sections)) for (const item of items) counts.set(item.repo, (counts.get(item.repo) ?? 0) + 1);
+  const selected = repo !== ALL_REPOSITORIES && counts.has(repo) ? repo : ALL_REPOSITORIES;
+  const options = [
+    { value: ALL_REPOSITORIES, text: "All repositories" },
+    ...[...counts.keys()].sort().map((name) => ({ value: name, text: `${name} (${counts.get(name)})`, count: counts.get(name) })),
+  ];
+  if (selected !== ALL_REPOSITORIES) for (const section of SECTIONS) sections[section] = sections[section].filter((item) => item.repo === selected);
+
+  return {
+    sections,
+    lanes: laneSummaries(lanes),
+    filter: { selected, options },
+    paused: [...pausedNames].map((name) => ({ name, text: laneLabel(name, lanes), ...(snapshot.worker.heldUntil === null ? {} : { until: snapshot.worker.heldUntil }) })),
+    ...(reachable ? {} : { unreachable: snapshot.worker.error }),
+  };
+};
+
+/** An open card's jobs: its `skipped` ones only where `showSkipped` asks for them. */
+export const visibleJobs = (item, showSkipped) => (showSkipped ? item.jobs : item.jobs.filter((job) => job.status !== "skipped"));
+
+/**
+ * The job a `#job-<id>` fragment names, as `serviceRunUrl` (`service/worker.ts`)
+ * writes it, its id URI-encoded; undefined for any other fragment.
+ */
+export const jobFromHash = (hash) => {
+  const match = /^#job-(.+)$/.exec(hash);
+  if (match === null) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The item holding job `id`, whether it is running, queued or ended, and in
+ * which repository and section, read off the whole board whatever the filter;
+ * undefined where no item does.
+ */
+export const findJob = (snapshot, id) => {
+  for (const items of Object.values(buildBoard(snapshot).sections)) {
+    for (const item of items) {
+      const job = item.jobs.find((each) => each.id === id);
+      if (job !== undefined) return { key: item.key, repo: item.repo, section: item.section, status: job.status };
+    }
+  }
+  return undefined;
 };
 
 /** How long the board waits before it opens a stream the browser closed for good, at each failure in a row. */

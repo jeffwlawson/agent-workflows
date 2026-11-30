@@ -1,4 +1,4 @@
-import { buildBoard, connectionPill, formatDuration, listen } from "./view.js";
+import { ALL_REPOSITORIES, banners, buildBoard, connectionPill, findJob, formatDuration, jobFromHash, listen, visibleJobs } from "./view.js";
 
 /**
  * **The Priority Board** (#884, ADR 0014): the status door's snapshot, drawn.
@@ -66,8 +66,13 @@ const STATE_WORDS = {
   skipped: "Skipped",
 };
 
-/** What the board knows: the last snapshot, whether the stream is open, which cards are open, and the server's clock. */
-const state = { snapshot: undefined, connected: false, open: new Set(), skew: 0 };
+/**
+ * What the board knows: the last snapshot and when it arrived (by the
+ * server's clock), whether the stream is open, which cards are open, which
+ * show their skipped jobs, the repository filtered to, the server's clock,
+ * and the `#job-<id>` still to be found.
+ */
+const state = { snapshot: undefined, lastUpdate: undefined, connected: false, open: new Set(), showSkipped: new Set(), repo: ALL_REPOSITORIES, skew: 0, seek: undefined };
 
 const now = () => Date.now() + state.skew;
 
@@ -83,10 +88,19 @@ const timer = (since, suffix = "") => {
   return node;
 };
 
+/** A countdown: its text ticks each second in place, down to `until`. */
+const countdown = (until) => {
+  const node = element("span", "timer");
+  node.dataset.until = until;
+  node.textContent = formatDuration(Date.parse(until) - now());
+  return node;
+};
+
 const tick = () => {
   for (const node of document.querySelectorAll("[data-since]")) {
     node.textContent = `${formatDuration(now() - Date.parse(node.dataset.since))}${node.dataset.suffix ?? ""}`;
   }
+  for (const node of document.querySelectorAll("[data-until]")) node.textContent = formatDuration(Date.parse(node.dataset.until) - now());
 };
 
 const lanePill = (text) => element("span", "lane-pill", text);
@@ -180,7 +194,23 @@ const card = (item) => {
   node.append(first, second, detail(item));
   if (open) {
     const jobs = element("ol", "jobs");
-    for (const job of item.jobs) jobs.append(jobEntry(job));
+    const showSkipped = state.showSkipped.has(item.key);
+    if (item.skipped > 0) {
+      const label = element("label", "show-skipped");
+      const box = element("input");
+      box.type = "checkbox";
+      box.checked = showSkipped;
+      box.addEventListener("change", () => {
+        if (box.checked) state.showSkipped.add(item.key);
+        else state.showSkipped.delete(item.key);
+        render();
+      });
+      label.append(box, ` Show ${item.skipped} skipped`);
+      const row = element("li", "skipped-toggle");
+      row.append(label);
+      jobs.append(row);
+    }
+    for (const job of visibleJobs(item, showSkipped)) jobs.append(jobEntry(job));
     node.append(jobs);
   }
   node.addEventListener("click", (event) => {
@@ -193,6 +223,67 @@ const card = (item) => {
   return node;
 };
 
+/** The red card **Working now** gives a lane a usage limit holds, counting down to its reset. */
+const pausedCard = (lane) => {
+  const node = element("article", "card paused-lane");
+  node.dataset.status = "paused";
+  const first = element("div", "line");
+  first.append(icon("paused", "status-icon"), element("span", "state", "Paused"), lanePill(lane.text));
+  const second = element("div", "line", "Claude usage limit");
+  const third = element("div", "line detail");
+  if (lane.until === undefined) third.append("until the limit resets");
+  else third.append("resets in ", countdown(lane.until));
+  node.append(first, second, third);
+  return node;
+};
+
+/** A red banner across the board. */
+const banner = (each) => {
+  const node = element("div", "banner");
+  node.dataset.kind = each.kind;
+  node.append(icon(each.kind === "paused" ? "paused" : "unreachable", "status-icon"), element("span", "", each.text));
+  if (each.since !== undefined) node.append(element("span", "detail", "last update"), timer(each.since, " ago"));
+  if (each.until !== undefined) node.append(element("span", "detail", "resets in"), countdown(each.until));
+  return node;
+};
+
+/** The repository filter's options, redrawn only when they change, so an open list is not closed by a snapshot. */
+let offered;
+
+const filter = (board) => {
+  const select = document.getElementById("repo");
+  const options = JSON.stringify(board.filter.options);
+  if (options !== offered) {
+    offered = options;
+    select.replaceChildren(
+      ...board.filter.options.map((option) => {
+        const node = element("option", option.value === ALL_REPOSITORIES ? "all" : "", option.text);
+        node.value = option.value;
+        return node;
+      }),
+    );
+  }
+  select.value = board.filter.selected;
+  select.dataset.all = String(board.filter.selected === ALL_REPOSITORIES);
+};
+
+/**
+ * The job a `#job-<id>` fragment names, once a snapshot holds it: its card
+ * opened, its skipped jobs shown where it is one, the filter cleared where
+ * it would hide it, and the job scrolled into view.
+ */
+const seek = () => {
+  if (state.seek === undefined || state.snapshot === undefined) return undefined;
+  const found = findJob(state.snapshot, state.seek);
+  if (found === undefined) return undefined;
+  const id = state.seek;
+  state.seek = undefined;
+  state.open.add(found.key);
+  if (found.status === "skipped") state.showSkipped.add(found.key);
+  if (state.repo !== ALL_REPOSITORIES && state.repo !== found.repo) state.repo = ALL_REPOSITORIES;
+  return id;
+};
+
 const EMPTY = {
   "needs-you": "",
   working: "Nothing is running.",
@@ -200,14 +291,21 @@ const EMPTY = {
   finished: "Nothing has finished since the dispatcher started.",
 };
 
+const UNAVAILABLE = "Unavailable while the worker is unreachable.";
+
 const render = () => {
   const pill = connectionPill(state.snapshot, state.connected);
   const pillNode = document.getElementById("pill");
   pillNode.dataset.state = pill.state;
   pillNode.textContent = pill.text;
+  document.getElementById("banners").replaceChildren(...banners(state.snapshot, { connected: state.connected, lastUpdate: state.lastUpdate }).map(banner));
   if (state.snapshot === undefined) return;
   document.getElementById("version").textContent = `dispatcher ${state.snapshot.dispatcher.version}`;
-  const board = buildBoard(state.snapshot);
+  const sought = seek();
+  const board = buildBoard(state.snapshot, { repo: state.repo });
+  // A repository that left the snapshot leaves the filter on All repositories.
+  state.repo = board.filter.selected;
+  filter(board);
   // The cards are drawn anew, so a card's toggle that held focus would lose it to <body>: note whose it was.
   const focused = document.activeElement?.closest?.(".card .toggle") ? document.activeElement.closest(".card").dataset.key : undefined;
   const lanes = document.getElementById("lanes");
@@ -222,12 +320,21 @@ const render = () => {
     const container = document.getElementById(section);
     if (section === "needs-you") container.hidden = items.length === 0;
     const cards = container.querySelector(".cards");
-    cards.replaceChildren(...(items.length === 0 ? [element("p", "empty", EMPTY[section])] : items.map(card)));
+    const live = section === "working" || section === "up-next";
+    if (live && board.unreachable !== undefined) {
+      container.dataset.unavailable = "true";
+      cards.replaceChildren(element("p", "empty", UNAVAILABLE));
+      continue;
+    }
+    delete container.dataset.unavailable;
+    const shown = [...(section === "working" ? board.paused.map(pausedCard) : []), ...items.map(card)];
+    cards.replaceChildren(...(shown.length === 0 ? [element("p", "empty", EMPTY[section])] : shown));
   }
   if (focused !== undefined) {
     const again = [...document.querySelectorAll(".card")].find((node) => node.dataset.key === focused);
     again?.querySelector(".toggle")?.focus();
   }
+  if (sought !== undefined) document.getElementById(`job-${sought}`)?.scrollIntoView({ block: "center" });
 };
 
 /** The last snapshot drawn, without its `asOf`: a poll that changed nothing else redraws nothing. */
@@ -235,12 +342,14 @@ let drawn;
 
 const show = (snapshot) => {
   state.snapshot = snapshot;
+  state.lastUpdate = snapshot.asOf;
   state.skew = Date.parse(snapshot.asOf) - Date.now();
   // The door sends a snapshot every few seconds whether or not anything changed. Redrawing the
   // cards for one that did not would take a reader's focus and selection for nothing; the
   // timers tick from the new skew in place.
+  // A board without its stream redraws anyway, so its banner ticks from this last update.
   const seen = JSON.stringify({ ...snapshot, asOf: undefined });
-  if (seen === drawn) return;
+  if (seen === drawn && state.connected) return;
   drawn = seen;
   render();
 };
@@ -272,6 +381,17 @@ const connect = () => {
   });
 };
 
+const follow = () => {
+  state.seek = jobFromHash(location.hash);
+  render();
+};
+
+document.getElementById("repo").addEventListener("change", (event) => {
+  state.repo = event.target.value;
+  render();
+});
+window.addEventListener("hashchange", follow);
+state.seek = jobFromHash(location.hash);
 render();
 connect();
 setInterval(tick, 1000);

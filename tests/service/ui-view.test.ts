@@ -2,7 +2,23 @@ import { describe, expect, it } from "vitest";
 import type { StatusSnapshot } from "../../service/dispatcher.js";
 import type { EndedNotice, HeldJobDetail, LaneSummary } from "../../service/job.js";
 import { branchIssue as recordBranchIssue } from "../../shared/record.js";
-import { branchIssue, buildBoard, connectionPill, formatDuration, githubUrl, laneLabel, laneSummaries, listen, RETRY_MS } from "../../service/ui/view.js";
+import {
+  ALL_REPOSITORIES,
+  banners,
+  branchIssue,
+  buildBoard,
+  connectionPill,
+  findJob,
+  formatDuration,
+  githubUrl,
+  jobFromHash,
+  laneLabel,
+  laneSummaries,
+  listen,
+  RETRY_MS,
+  visibleJobs,
+} from "../../service/ui/view.js";
+import { serviceRunUrl } from "../../service/worker.js";
 
 /**
  * The Priority Board's view-model (#884), the pure ESM module the browser
@@ -300,6 +316,171 @@ describe("the top bar's pill", () => {
     expect(connectionPill(snapshot({ worker: { reachable: false, error: "ECONNREFUSED", heldUntil: null, lanes: [] } }), true).text).toBe("Worker unreachable");
     expect(connectionPill(paused, true)).toEqual({ state: "paused", text: "Agent lane paused" });
     expect(connectionPill(snapshot(), true)).toEqual({ state: "online", text: "Online" });
+  });
+});
+
+const PAUSED_LANES: readonly LaneSummary[] = LANES.map((lane) => (lane.name === "agent" ? { ...lane, paused: true } : lane));
+const pausedWorker = { reachable: true, version: "9.9.9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: "2026-11-30T12:00:00.000Z", lanes: PAUSED_LANES } as const;
+const unreachableWorker = { reachable: false, error: "the worker could not be reached: connect ECONNREFUSED", heldUntil: null, lanes: [] } as const;
+
+describe("the repository filter", () => {
+  const several = () =>
+    snapshot({
+      attention: [{ repo: "owner/c", number: 5, label: "agent:implement", dispatches: 2, told: true }],
+      active: [held({ id: "a1", workflow: "implement", number: 1, repo: "owner/b", state: "agent", startedAt: "2026-11-30T10:00:00.000Z" })],
+      queued: [held({ id: "q1", workflow: "implement", number: 2, repo: "owner/b" })],
+      recent: [ended({ id: "r1", workflow: "implement", number: 3, repo: "owner/a" }), ended({ id: "r2", workflow: "review", number: 9, repo: "owner/b", branch: "agent/issue-1-x" })],
+    });
+
+  it("offers All repositories, with no count, then only each repository with an item in the snapshot, with its count", () => {
+    const board = buildBoard(several());
+
+    expect(board.filter).toEqual({
+      selected: ALL_REPOSITORIES,
+      options: [
+        { value: ALL_REPOSITORIES, text: "All repositories" },
+        { value: "owner/a", text: "owner/a (1)", count: 1 },
+        { value: "owner/b", text: "owner/b (2)", count: 2 },
+        { value: "owner/c", text: "owner/c (1)", count: 1 },
+      ],
+    });
+    expect(buildBoard(snapshot()).filter.options).toEqual([{ value: ALL_REPOSITORIES, text: "All repositories" }]);
+  });
+
+  it("filters all four sections to the selected repository's items", () => {
+    const sections = (repo: string) => Object.fromEntries(Object.entries(buildBoard(several(), { repo }).sections).map(([section, items]) => [section, items.map((item) => item.key)]));
+
+    expect(sections("owner/b")).toEqual({ "needs-you": [], working: ["owner/b#issue:1"], "up-next": ["owner/b#issue:2"], finished: [] });
+    expect(sections("owner/c")).toEqual({ "needs-you": ["owner/c#issue:5"], working: [], "up-next": [], finished: [] });
+    expect(sections("owner/a")).toEqual({ "needs-you": [], working: [], "up-next": [], finished: ["owner/a#issue:3"] });
+    expect(buildBoard(several(), { repo: "owner/b" }).filter.selected).toBe("owner/b");
+    // The options stay every repository's, whichever is selected.
+    expect(buildBoard(several(), { repo: "owner/b" }).filter.options).toHaveLength(4);
+  });
+
+  it("falls back to All repositories where the selected one has no item left", () => {
+    const board = buildBoard(several(), { repo: "owner/gone" });
+
+    expect(board.filter.selected).toBe(ALL_REPOSITORIES);
+    expect(Object.values(board.sections).flat()).toHaveLength(4);
+  });
+});
+
+describe("skipped jobs", () => {
+  it("counts each item's skipped jobs, hides them from its open card by default, and shows them when asked", () => {
+    const board = buildBoard(
+      snapshot({
+        recent: [
+          ended({ id: "r3", workflow: "merge", number: 42, branch: "agent/issue-15-x", outcome: "skipped", startedAt: "2026-11-30T09:40:00.000Z" }),
+          ended({ id: "r2", workflow: "review", number: 42, branch: "agent/issue-15-x", outcome: "ok", startedAt: "2026-11-30T09:30:00.000Z" }),
+          ended({ id: "r1", workflow: "implement", number: 15, outcome: "skipped", startedAt: "2026-11-30T09:00:00.000Z" }),
+          ended({ id: "r4", workflow: "implement", number: 16, outcome: "ok" }),
+        ],
+      }),
+    );
+    const item = board.sections.finished.find((each) => each.key === `${REPO}#issue:15`)!;
+
+    expect(item.skipped).toBe(2);
+    expect(visibleJobs(item, false).map((job) => job.id)).toEqual(["r2"]);
+    expect(visibleJobs(item, true).map((job) => job.id)).toEqual(["r3", "r2", "r1"]);
+    expect(board.sections.finished.find((each) => each.key === `${REPO}#issue:16`)?.skipped).toBe(0);
+  });
+});
+
+describe("a usage-limit pause", () => {
+  it("gives the paused lane its own card in Working now, beside a Light lane job still running", () => {
+    const board = buildBoard(
+      snapshot({
+        worker: pausedWorker,
+        active: [held({ id: "a1", workflow: "follow-ups", number: 7, lane: "light", state: "light", startedAt: "2026-11-30T10:00:00.000Z" })],
+        queued: [held({ id: "q1", workflow: "merge", number: 8, lane: "light" }), held({ id: "q2", workflow: "fix", number: 9, lane: "agent" })],
+      }),
+    );
+
+    expect(board.paused).toEqual([{ name: "agent", text: "Agent lane", until: "2026-11-30T12:00:00.000Z" }]);
+    expect(board.sections.working.map((item) => [item.ref, item.status])).toEqual([["PR #7", "running"]]);
+    expect(board.sections["up-next"].map((item) => [item.ref, item.status])).toEqual([
+      ["PR #8", "queued"],
+      ["PR #9", "paused"],
+    ]);
+  });
+
+  it("reads a hold on no lane by name as the agent lane's", () => {
+    const board = buildBoard(snapshot({ worker: { ...pausedWorker, lanes: LANES }, queued: [held({ id: "q1", workflow: "fix", number: 9, lane: "agent" })] }));
+
+    expect(board.paused.map((lane) => lane.name)).toEqual(["agent"]);
+    expect(board.sections["up-next"][0]?.status).toBe("paused");
+    expect(buildBoard(snapshot()).paused).toEqual([]);
+  });
+
+  it("shows a red banner counting down to the reset, and a red pill", () => {
+    expect(banners(snapshot({ worker: pausedWorker }), { connected: true })).toEqual([
+      { kind: "paused", text: "Claude usage limit: the Agent lane is paused.", until: "2026-11-30T12:00:00.000Z" },
+    ]);
+    expect(connectionPill(snapshot({ worker: pausedWorker }), true)).toEqual({ state: "paused", text: "Agent lane paused" });
+    expect(banners(snapshot(), { connected: true })).toEqual([]);
+  });
+});
+
+describe("an unreachable worker", () => {
+  it("shows a red banner with its error", () => {
+    expect(banners(snapshot({ worker: unreachableWorker }), { connected: true })).toEqual([
+      { kind: "unreachable", text: "Worker unreachable: the worker could not be reached: connect ECONNREFUSED" },
+    ]);
+  });
+
+  it("makes Working now and Up next unavailable, never drawing a job as live, and keeps Needs you and Recently finished", () => {
+    const board = buildBoard(
+      snapshot({
+        worker: unreachableWorker,
+        // A snapshot the door never sends, holding jobs anyway: still none is drawn as live.
+        active: [held({ id: "a1", workflow: "implement", number: 1, state: "agent", startedAt: "2026-11-30T10:00:00.000Z" })],
+        queued: [held({ id: "q1", workflow: "implement", number: 2 })],
+        attention: [{ repo: REPO, number: 5, label: "agent:implement", dispatches: 2, told: true }],
+        recent: [ended({ id: "r1", workflow: "implement", number: 3 })],
+      }),
+    );
+
+    expect(board.unreachable).toBe("the worker could not be reached: connect ECONNREFUSED");
+    expect(board.sections.working).toEqual([]);
+    expect(board.sections["up-next"]).toEqual([]);
+    expect(board.sections["needs-you"].map((item) => item.key)).toEqual([`${REPO}#issue:5`]);
+    expect(board.sections.finished.map((item) => item.key)).toEqual([`${REPO}#issue:3`]);
+    expect(board.paused).toEqual([]);
+    expect(buildBoard(snapshot()).unreachable).toBeUndefined();
+  });
+});
+
+describe("a dropped stream", () => {
+  it("shows only a red Disconnected banner, ticking from the last update", () => {
+    expect(banners(snapshot({ worker: unreachableWorker }), { connected: false, lastUpdate: "2026-11-30T10:05:00.000Z" })).toEqual([
+      { kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", since: "2026-11-30T10:05:00.000Z" },
+    ]);
+    expect(banners(undefined, { connected: true })).toEqual([{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting." }]);
+    expect(connectionPill(snapshot(), false)).toEqual({ state: "disconnected", text: "Disconnected" });
+  });
+});
+
+describe("#job-<id>", () => {
+  it("reads the job id off the fragment serviceRunUrl writes, and nothing off any other", () => {
+    const id = "bb9f4664-5950-49ae-8432-4c30e15659c9";
+    expect(jobFromHash(new URL(serviceRunUrl("loop[bot]", id)).hash)).toBe(id);
+    expect(jobFromHash(new URL(serviceRunUrl("loop", "a b/c")).hash)).toBe("a b/c");
+    for (const hash of ["", "#", "#job-", "#jobs-1", "#item-1", "#job-%E0%A4%A"]) expect(jobFromHash(hash), hash).toBeUndefined();
+  });
+
+  it("finds the item holding a job that is running, queued or ended, in any repository", () => {
+    const found = snapshot({
+      active: [held({ id: "a1", workflow: "fix", number: 42, branch: "agent/issue-15-x", state: "agent", startedAt: "2026-11-30T10:00:00.000Z" })],
+      queued: [held({ id: "q1", workflow: "implement", number: 2, repo: "owner/other" })],
+      recent: [ended({ id: "r1", workflow: "implement", number: 15, outcome: "skipped" }), ended({ id: "r2", workflow: "implement", number: 3, repo: "owner/third" })],
+    });
+
+    expect(findJob(found, "a1")).toEqual({ key: `${REPO}#issue:15`, repo: REPO, section: "working", status: "running" });
+    expect(findJob(found, "r1")).toEqual({ key: `${REPO}#issue:15`, repo: REPO, section: "working", status: "skipped" });
+    expect(findJob(found, "q1")).toEqual({ key: "owner/other#issue:2", repo: "owner/other", section: "up-next", status: "queued" });
+    expect(findJob(found, "r2")).toEqual({ key: "owner/third#issue:3", repo: "owner/third", section: "finished", status: "passed" });
+    expect(findJob(found, "nope")).toBeUndefined();
   });
 });
 

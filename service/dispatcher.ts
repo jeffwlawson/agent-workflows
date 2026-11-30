@@ -786,12 +786,29 @@ export const createDispatcher = (edges: DispatcherEdges) => {
       edges.log(`state: ${message(error)}. The dispatcher goes on, and the next change tries again`);
     }
   };
+  /** Who is told at each change the status door shows (#883), each by `watch`. */
+  const watchers = new Set<() => void>();
   /**
-   * Called at each change to `jobs` or `asks`: writes the state file at once,
+   * Tells each watcher that what the status snapshot holds may have changed:
+   * a job dispatched or forgotten, a scan's count, a job's end, or the
+   * worker's start. A watcher that throws is logged and stops nothing.
+   */
+  const notify = (): void => {
+    for (const watcher of watchers) {
+      try {
+        watcher();
+      } catch (error) {
+        edges.log(`status: a watcher failed: ${message(error)}`);
+      }
+    }
+  };
+  /**
+   * Called at each change to `jobs` or `asks`: tells the watchers, and writes the state file at once,
    * or, during a scan's pass, once at its end, so a scan over many items is
    * one write.
    */
   const changed = (): void => {
+    notify();
     if (edges.state === undefined) return;
     if (scanning) unwritten = true;
     else write();
@@ -1806,6 +1823,8 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     if (!verifySignature(edges.workerSecret, request.body, text(request.headers, SIGNATURE_HEADER))) {
       return { response: answer(401, { refusal: "bad signature" }), scanned: Promise.resolve() };
     }
+    // The worker's queue is new, so what it holds is too (#883).
+    notify();
     return { response: answer(202, { accepted: true }), scanned: scan() };
   };
 
@@ -1825,7 +1844,9 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     if (typeof notice === "string") return answer(400, { refusal: notice });
     recent.unshift(notice);
     recent.splice(RECENT_RUNS);
+    // The recent runs changed whether or not the job was still remembered (#883).
     if (jobs.delete(notice.id)) changed();
+    else notify();
     return answer(202, { accepted: notice.id });
   };
 
@@ -1870,7 +1891,19 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     };
   };
 
-  return { delivery, token, scan, started, ended, status, redeliver, instance };
+  /**
+   * Calls `watcher` at each change the status door shows (#883): a dispatch,
+   * a job forgotten, a scan's count, a job's end and the worker's start. Its
+   * answer stops the calls.
+   */
+  const watch = (watcher: () => void): (() => void) => {
+    watchers.add(watcher);
+    return () => {
+      watchers.delete(watcher);
+    };
+  };
+
+  return { delivery, token, scan, started, ended, status, watch, redeliver, instance };
 };
 
 export type Dispatcher = ReturnType<typeof createDispatcher>;

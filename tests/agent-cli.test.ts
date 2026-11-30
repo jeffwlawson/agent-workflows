@@ -915,6 +915,8 @@ describe("the CLI starts the dispatcher", () => {
         REDELIVERY_INTERVAL_MINUTES: "5",
         REDELIVERY_WINDOW_MINUTES: "30",
         STATE_FILE: "",
+        STATUS_HOST: "127.0.0.1",
+        STATUS_PORT: "",
         // #824: the fleet defaults, and the names it refuses as one, each read.
         ...Object.fromEntries([...FLEET_DEFAULTS, ...Object.keys(REPOSITORY_ONLY)].map((name) => [name, ""])),
         AGENT_MODEL: "a-fleet-model",

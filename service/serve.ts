@@ -9,13 +9,15 @@ import { appGaps, createDispatcher, parseOwners, type AppRecord, type DoorReques
 import { liveAppGitHub } from "./github-app.js";
 import type { Job } from "./job.js";
 import { FLEET_DEFAULTS, REPOSITORY_ONLY, type DISPATCHER, type WORKER } from "./settings.js";
+import { statusDoor } from "./status-door.js";
 import { admit, endedNotice, heldDoor, jobDoor, lanes, outcomeOf, runJob, SUMMARY_FILE, type Progress } from "./worker.js";
 import { announceEnded, announceStart, installCli, liveGit, liveLauncher, liveSandbox, liveTokens, routeThroughProxy } from "./worker-live.js";
 
 /**
- * The service's two processes behind HTTP. The dispatcher's two doors, each
- * on its own address, over the live GitHub and the worker's address; and the
- * worker's job door, over the live edges in `worker-live.ts`. Each resolves
+ * The service's two processes behind HTTP. The dispatcher's two doors, and
+ * its read-only status door where `STATUS_PORT` names one, each on its own
+ * address, over the live GitHub and the worker's address; and the worker's
+ * job door, over the live edges in `worker-live.ts`. Each resolves
  * once it listens; the process then lives as long as its doors do.
  */
 
@@ -36,6 +38,14 @@ const proxyUrl = (name: string, value: string): string => {
 const wholeNumber = (name: string, value: string): number => {
   if (!/^[0-9]+$/.test(value)) throw new Error(`\`${name}\` is \`${value}\`, which is not a whole number.`);
   return Number(value);
+};
+
+/** A port from a setting, empty for none, or a throw naming it (#883). */
+const optionalPort = (name: string, value: string): number | undefined => {
+  if (value === "") return undefined;
+  const port = wholeNumber(name, value);
+  if (port > 65535) throw new Error(`\`${name}\` is \`${value}\`, which is not a port: it must be at most 65535, or empty for none.`);
+  return port;
 };
 
 const read = (request: IncomingMessage): Promise<Buffer | undefined> =>
@@ -89,6 +99,7 @@ export const serveDispatcher = async (
   const log = (line: string): void => stdout(`${new Date().toISOString()} ${line}\n`);
   const webhookPort = wholeNumber("WEBHOOK_PORT", settings.WEBHOOK_PORT);
   const tokenPort = wholeNumber("TOKEN_PORT", settings.TOKEN_PORT);
+  const statusPort = optionalPort("STATUS_PORT", settings.STATUS_PORT);
   const margin = wholeNumber("JOB_DEADLINE_MARGIN_MINUTES", settings.JOB_DEADLINE_MARGIN_MINUTES);
   const scanLimit = wholeNumber("SCAN_DISPATCH_LIMIT", settings.SCAN_DISPATCH_LIMIT);
   if (scanLimit === 0) {
@@ -209,9 +220,12 @@ export const serveDispatcher = async (
 
   await listen(webhook, settings.WEBHOOK_HOST, webhookPort);
   await listen(tokens, settings.TOKEN_HOST, tokenPort);
+  // The status door (#883), a third listener only where STATUS_PORT names its port.
+  if (statusPort !== undefined) await listen(statusDoor({ source: dispatcher, host: settings.STATUS_HOST, log }), settings.STATUS_HOST, statusPort);
   log(
     `dispatcher ${VERSION} listening: webhooks at http://${settings.WEBHOOK_HOST}:${webhookPort}/github, ` +
-      `tokens at http://${settings.TOKEN_HOST}:${tokenPort}/token; jobs to ${settings.WORKER_URL}; ` +
+      `tokens at http://${settings.TOKEN_HOST}:${tokenPort}/token; ` +
+      `${statusPort === undefined ? "no status door, STATUS_PORT is empty" : `status at http://${settings.STATUS_HOST}:${statusPort}/api/status`}; jobs to ${settings.WORKER_URL}; ` +
       `serving installations on ${owners.join(", ")}; instance ${dispatcher.instance}`,
   );
   // The names only: a fleet default's value is not logged (#824).

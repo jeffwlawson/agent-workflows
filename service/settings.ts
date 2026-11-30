@@ -59,7 +59,7 @@ export const REPOSITORY_ONLY = {
 
 /**
  * **The dispatcher's settings** (#456). It is the only holder of the GitHub
- * App's key, so everything it reads is about the App, the two doors it opens
+ * App's key, so everything it reads is about the App, the doors it opens
  * and the worker it posts to.
  *
  * - `GITHUB_APP_ID`: the App's ID, which signs as the App.
@@ -115,6 +115,11 @@ export const REPOSITORY_ONLY = {
  *   (a full disk, a read-only mount, no permission) warns, and the state is
  *   held in memory until a write succeeds (#806); any other error is refused
  *   at start. One dispatcher per file.
+ * - `STATUS_HOST` and `STATUS_PORT`: where the status door listens (#883,
+ *   `status-door.ts`), the dispatcher's third, read-only door, for whatever
+ *   publishes it privately. `STATUS_PORT` empty is none: no third door opens.
+ *   A `Host` header naming `STATUS_HOST` is one the door answers, beside
+ *   loopback's and a `*.ts.net` name.
  * - **Fleet defaults** (#824): each name of `FLEET_DEFAULTS`, which a job's
  *   variable of that name takes where the repository has no such variable.
  *   Empty is none. Passed on as the repository's own would have been, so the
@@ -140,6 +145,8 @@ export const DISPATCHER = {
   REDELIVERY_INTERVAL_MINUTES: { required: false, default: "5" },
   REDELIVERY_WINDOW_MINUTES: { required: false, default: "30" },
   STATE_FILE: { required: false, default: "" },
+  STATUS_HOST: { required: false, default: "127.0.0.1" },
+  STATUS_PORT: UNSET,
   AGENT_MODEL: UNSET,
   AGENT_MODEL_REVIEW: UNSET,
   AGENT_MODEL_FIX: UNSET,

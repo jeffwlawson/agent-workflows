@@ -1,0 +1,407 @@
+import { request, type IncomingHttpHeaders, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDispatcher, type AppGitHub, type StatusSnapshot } from "../../service/dispatcher.js";
+import { sign, SIGNATURE_HEADER, type Job } from "../../service/job.js";
+import { CONTENT_SECURITY_POLICY, KEEPALIVE_MS, MAX_EVENT_CLIENTS, STATUS_POLL_MS, statusDoor } from "../../service/status-door.js";
+import { admit, heldDoor, jobDoor, lanes } from "../../service/worker.js";
+import { ORCHESTRATOR_VARIABLE, REVIEW_LABEL, SERVICE_ORCHESTRATOR } from "../../shared/record.js";
+
+/**
+ * The status door (#883), observed over real HTTP: the door listening on an
+ * ephemeral loopback port, over a real dispatcher whose held-door question
+ * reaches the worker's real held door and lanes. What is asserted is each
+ * answer and event, and what reached the worker's held door.
+ */
+
+const WEBHOOK_SECRET = "the-webhook-secret";
+const WORKER_SECRET = "the-worker-secret";
+const REPO = "owner/repo";
+const HEAD = "a".repeat(40);
+const STATUS_HOST = "status.lan";
+
+const servers: Server[] = [];
+
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const server of servers.splice(0)) {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+const github: AppGitHub = {
+  app: async () => ({ slug: "loop-app", owner: "owner", permissions: {}, events: [] }),
+  installation: async () => "owner",
+  variable: async (_, name) => (name === ORCHESTRATOR_VARIABLE ? SERVICE_ORCHESTRATOR : undefined),
+  permission: async () => "write",
+  mint: async () => ({ token: "a-token", expiresAt: "2026-10-11T13:00:00Z" }),
+  installations: async () => [],
+  repositories: async () => [],
+  labelled: async () => [],
+  mergedLabelled: async () => [],
+  labeller: async () => undefined,
+  comments: async () => [],
+  defaultBranch: async () => "main",
+  pullsAt: async () => [],
+  comment: async () => {},
+  repoLabels: async () => [],
+  createLabel: async () => {},
+  editLabel: async () => {},
+  labels: async () => [],
+  deliveries: async () => [],
+  redeliver: async () => {},
+};
+
+/** A dispatcher over the real worker's doors and lanes, and the status door over it, listening. */
+const setup = async () => {
+  const worker = { down: false, asked: [] as string[], hold: undefined as Promise<void> | undefined };
+  const queue = lanes(
+    () => new Promise<void>(() => {}),
+    () => {},
+  );
+  const jobs = jobDoor({ secret: WORKER_SECRET, version: "9.9.9", accept: (job) => void admit(queue, job) });
+  const held = heldDoor({
+    secret: WORKER_SECRET,
+    held: queue.held,
+    drop: queue.drop,
+    reply: () => ({ version: "9.9.9", startedAt: "2026-10-11T12:00:00.000Z", heldUntil: queue.heldUntil()?.toISOString() ?? null, ...queue.report() }),
+  });
+  let ids = 0;
+  const dispatcher = createDispatcher({
+    github,
+    postJob: async (body, headers) => jobs({ headers, body: Buffer.from(body) }).status,
+    askHeld: async (body, headers) => {
+      worker.asked.push(body);
+      if (worker.hold !== undefined) await worker.hold;
+      if (worker.down) throw new Error("connect ECONNREFUSED");
+      return held({ headers, body: Buffer.from(body) });
+    },
+    log: () => {},
+    webhookSecret: WEBHOOK_SECRET,
+    workerSecret: WORKER_SECRET,
+    owners: ["owner"],
+    deadlineMarginMinutes: 30,
+    scanLimit: 2,
+    mergedWindowDays: 7,
+    redeliveryWindowMinutes: 30,
+    version: "9.9.9",
+    instance: "dispatcher-1",
+    newId: () => `job-${(ids += 1)}`,
+  });
+  const server = statusDoor({ source: dispatcher, host: STATUS_HOST, log: () => {} });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return { dispatcher, queue, worker, port };
+};
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+
+/** One request to the door, and its whole answer. */
+const ask = (
+  s: Setup,
+  path: string,
+  { method = "GET", headers = {} }: { method?: string; headers?: Readonly<Record<string, string>> } = {},
+): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> =>
+  new Promise((resolve, reject) => {
+    const sent = request({ host: "127.0.0.1", port: s.port, path, method, headers: { host: `127.0.0.1:${s.port}`, ...headers } }, (response) => {
+      let body = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk: string) => (body += chunk));
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body }));
+    });
+    sent.on("error", reject);
+    sent.end();
+  });
+
+/** An open event stream: its answer's head, the events and comments it has sent, and a way to wait for one and to close it. */
+const subscribe = (s: Setup, headers: Readonly<Record<string, string>> = {}) =>
+  new Promise<{
+    status: number;
+    headers: IncomingHttpHeaders;
+    blocks: string[];
+    statuses: () => StatusSnapshot[];
+    until: (count: (blocks: readonly string[]) => boolean) => Promise<void>;
+    close: () => Promise<void>;
+  }>((resolve, reject) => {
+    const sent = request({ host: "127.0.0.1", port: s.port, path: "/api/events", headers: { host: `localhost:${s.port}`, ...headers } }, (response) => {
+      const blocks: string[] = [];
+      let buffer = "";
+      const waiters: (() => void)[] = [];
+      response.setEncoding("utf8");
+      response.on("data", (chunk: string) => {
+        buffer += chunk;
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() ?? "";
+        blocks.push(...parts);
+        for (const waiter of waiters.splice(0)) waiter();
+      });
+      const until = (done: (blocks: readonly string[]) => boolean): Promise<void> =>
+        new Promise((settle) => {
+          const check = (): void => (done(blocks) ? settle() : void waiters.push(check));
+          check();
+        });
+      resolve({
+        status: response.statusCode ?? 0,
+        headers: response.headers,
+        blocks,
+        statuses: () => blocks.filter((block) => block.startsWith("event: status\n")).map((block) => JSON.parse(block.slice(block.indexOf("data: ") + 6)) as StatusSnapshot),
+        until,
+        close: () =>
+          new Promise((done) => {
+            response.on("close", () => done());
+            sent.destroy();
+          }),
+      });
+    });
+    sent.on("error", reject);
+    sent.end();
+  });
+
+const statusEvents = (count: number) => (blocks: readonly string[]) => blocks.filter((block) => block.startsWith("event: status\n")).length >= count;
+
+/** A signed `agent:review` delivery for pull request 7, as GitHub sends it. */
+const deliverReview = async (s: Setup, pr = 7) => {
+  const body = Buffer.from(
+    JSON.stringify({
+      action: "labeled",
+      label: { name: REVIEW_LABEL },
+      sender: { login: "maintainer" },
+      repository: { full_name: REPO },
+      pull_request: { number: pr, title: "Fix a thing", state: "open", merged: false, head: { ref: `agent/issue-${pr}-a-thing`, sha: HEAD, repo: { full_name: REPO } }, base: { ref: "main" } },
+    }),
+  );
+  const { outcome } = s.dispatcher.delivery({ headers: { "x-github-event": "pull_request", "x-hub-signature-256": sign(WEBHOOK_SECRET, body) }, body });
+  return outcome;
+};
+
+const signedNotice = (notice: unknown) => {
+  const body = JSON.stringify(notice);
+  return { headers: { [SIGNATURE_HEADER]: sign(WORKER_SECRET, body) }, body: Buffer.from(body) };
+};
+
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+describe("the status door's routes", () => {
+  it("answers GET /health with 200 ok, and HEAD with its head alone", async () => {
+    const s = await setup();
+    expect(await ask(s, "/health")).toMatchObject({ status: 200, body: '"ok"\n' });
+    expect(await ask(s, "/health", { method: "HEAD" })).toMatchObject({ status: 200, body: "" });
+  });
+
+  it("answers GET /api/status with the live snapshot of the worker's real lanes", async () => {
+    const s = await setup();
+    expect(await deliverReview(s, 7)).toMatch(/^dispatched /);
+    expect(await deliverReview(s, 8)).toMatch(/^dispatched /);
+
+    const answer = await ask(s, "/api/status");
+
+    expect(answer.status).toBe(200);
+    expect(answer.headers["content-type"]).toBe("application/json");
+    const snapshot = JSON.parse(answer.body) as StatusSnapshot;
+    expect(snapshot.worker).toMatchObject({ reachable: true, version: "9.9.9" });
+    expect(snapshot.active).toEqual([expect.objectContaining({ id: "job-1", workflow: "review", number: 7, title: "Fix a thing", state: "agent" })]);
+    expect(snapshot.queued).toEqual([expect.objectContaining({ id: "job-2", number: 8, state: "queued" })]);
+    expect(snapshot.dispatcher).toMatchObject({ version: "9.9.9", instance: "dispatcher-1" });
+  });
+
+  it("says the worker is unreachable, and shows no job it remembers posting as live", async () => {
+    const s = await setup();
+    await deliverReview(s);
+    s.worker.down = true;
+
+    const snapshot = JSON.parse((await ask(s, "/api/status")).body) as StatusSnapshot;
+
+    expect(snapshot.worker).toEqual({ reachable: false, error: "the worker could not be reached: connect ECONNREFUSED", heldUntil: null, lanes: [] });
+    expect(snapshot.active).toEqual([]);
+    expect(snapshot.queued).toEqual([]);
+  });
+
+  it("answers 404 on any other path", async () => {
+    const s = await setup();
+    for (const path of ["/", "/github", "/token", "/api", "/api/jobs", "/held"]) expect((await ask(s, path)).status, path).toBe(404);
+  });
+});
+
+describe("the status door's read-only hardening", () => {
+  it.each(["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])("refuses %s with 405, on every route", async (method) => {
+    const s = await setup();
+    for (const path of ["/health", "/api/status", "/api/events", "/"]) {
+      const answer = await ask(s, path, { method });
+      expect(answer.status, path).toBe(405);
+      expect(answer.headers.allow).toBe("GET, HEAD");
+    }
+  });
+
+  it("sends the strict security headers on every answer, no-store on /api/, and never Access-Control-Allow-Origin", async () => {
+    const s = await setup();
+    const answers = { health: await ask(s, "/health"), status: await ask(s, "/api/status", { headers: { origin: "https://evil.example" } }), missing: await ask(s, "/nope") };
+    for (const [name, answer] of Object.entries(answers)) {
+      expect(answer.headers["content-security-policy"], name).toBe(CONTENT_SECURITY_POLICY);
+      expect(answer.headers["x-content-type-options"], name).toBe("nosniff");
+      expect(answer.headers["referrer-policy"], name).toBe("no-referrer");
+      expect(answer.headers["access-control-allow-origin"], name).toBeUndefined();
+    }
+    expect(CONTENT_SECURITY_POLICY).toBe(
+      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+    );
+    expect(answers.status.headers["cache-control"]).toBe("no-store");
+  });
+
+  it.each(["evil.example", "evil.example:8792", "127.0.0.1.evil.example", "ts.net", "box.ts.net.evil.example", "evil.example/.ts.net", "evil.example@box.ts.net", ".ts.net", "status.lan.evil.example"])(
+    "refuses a Host of %s with 403, on every route",
+    async (host) => {
+      const s = await setup();
+      for (const path of ["/health", "/api/status", "/api/events"]) expect((await ask(s, path, { headers: { host } })).status, path).toBe(403);
+    },
+  );
+
+  it.each(["127.0.0.1", "localhost", "[::1]", "box.tail1234.ts.net", "BOX.TAIL1234.TS.NET", STATUS_HOST])("answers a Host of %s, with or without a port", async (name) => {
+    const s = await setup();
+    expect((await ask(s, "/api/status", { headers: { host: name } })).status).toBe(200);
+    expect((await ask(s, "/api/status", { headers: { host: `${name}:${s.port}` } })).status).toBe(200);
+  });
+
+  it("refuses Sec-Fetch-Site: cross-site on /api/ with 403, and answers same-origin, none and no header", async () => {
+    const s = await setup();
+    expect((await ask(s, "/api/status", { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await ask(s, "/api/events", { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    for (const site of ["same-origin", "none"]) expect((await ask(s, "/api/status", { headers: { "sec-fetch-site": site } })).status, site).toBe(200);
+    expect((await ask(s, "/api/status")).status).toBe(200);
+  });
+});
+
+describe("the status door's event stream", () => {
+  it("sends its head at once, before any snapshot is read, then a status event", async () => {
+    const s = await setup();
+    let release = (): void => {};
+    s.worker.hold = new Promise<void>((resolve) => (release = resolve));
+
+    const stream = await subscribe(s);
+
+    expect(stream.status).toBe(200);
+    expect(stream.headers["content-type"]).toBe("text/event-stream");
+    expect(stream.headers["x-accel-buffering"]).toBe("no");
+    expect(stream.headers["cache-control"]).toBe("no-store");
+    expect(stream.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(stream.blocks).toEqual([]);
+    release();
+    await stream.until(statusEvents(1));
+    expect(stream.statuses()[0]?.worker.reachable).toBe(true);
+    await stream.close();
+  });
+
+  it("pushes a fresh snapshot at once on a dispatch, a job's end and the worker's start", async () => {
+    const s = await setup();
+    const stream = await subscribe(s);
+    await stream.until(statusEvents(1));
+
+    await deliverReview(s);
+    await stream.until((blocks) => stream.statuses().some((snapshot) => snapshot.active.some((job) => job.id === "job-1")) && blocks.length > 0);
+
+    s.dispatcher.ended(
+      signedNotice({
+        id: "job-1",
+        workflow: "review",
+        repo: REPO,
+        number: 7,
+        lane: "agent",
+        startedAt: "2026-10-11T12:01:00.000Z",
+        endedAt: "2026-10-11T12:05:00.000Z",
+        outcome: "ok",
+        phases: [],
+      }),
+    );
+    await stream.until(() => stream.statuses().some((snapshot) => snapshot.recent.some((run) => run.id === "job-1")));
+
+    const before = stream.statuses().length;
+    await s.dispatcher.started(signedNotice({ version: "9.9.9" })).scanned;
+    await stream.until(statusEvents(before + 1));
+    await stream.close();
+  });
+
+  it("asks the worker nothing while no stream is open, whatever changes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const s = await setup();
+
+    await deliverReview(s);
+    await vi.advanceTimersByTimeAsync(10 * STATUS_POLL_MS);
+    await settle();
+
+    expect(s.worker.asked).toEqual([]);
+  });
+
+  it("polls the worker every 3 seconds once for every open stream, and stops when the last closes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const s = await setup();
+    const first = await subscribe(s);
+    await first.until(statusEvents(1));
+    const second = await subscribe(s);
+    await second.until(statusEvents(1));
+    const asked = s.worker.asked.length;
+
+    expect(STATUS_POLL_MS).toBe(3000);
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS);
+    await first.until(statusEvents(3));
+    await second.until(statusEvents(2));
+    expect(s.worker.asked).toHaveLength(asked + 1);
+
+    await first.close();
+    await vi.advanceTimersByTimeAsync(STATUS_POLL_MS);
+    await second.until(statusEvents(3));
+    expect(s.worker.asked).toHaveLength(asked + 2);
+
+    await second.close();
+    await settle();
+    await vi.advanceTimersByTimeAsync(10 * STATUS_POLL_MS);
+    await settle();
+    expect(s.worker.asked).toHaveLength(asked + 2);
+  });
+
+  it("never names an instance to the worker's held door, so its polling drops nothing queued", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const s = await setup();
+    await deliverReview(s, 7);
+    await deliverReview(s, 8);
+    const stream = await subscribe(s);
+    await stream.until(statusEvents(1));
+    await vi.advanceTimersByTimeAsync(3 * STATUS_POLL_MS);
+    await stream.until(statusEvents(4));
+    await stream.close();
+    await ask(s, "/api/status");
+
+    expect(s.worker.asked.length).toBeGreaterThanOrEqual(5);
+    for (const body of s.worker.asked) expect(Object.keys(JSON.parse(body) as object)).not.toContain("instance");
+    expect(s.queue.held().map((job: Job) => job.id)).toEqual(["job-1", "job-2"]);
+  });
+
+  it("sends a keepalive comment every 20 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const s = await setup();
+    const stream = await subscribe(s);
+    await stream.until(statusEvents(1));
+
+    expect(KEEPALIVE_MS).toBe(20_000);
+    await vi.advanceTimersByTimeAsync(KEEPALIVE_MS);
+    await stream.until((blocks) => blocks.includes(": keepalive"));
+    await stream.close();
+  });
+
+  it("refuses a stream past 20 open with 503, and takes one again once one closes", async () => {
+    const s = await setup();
+    expect(MAX_EVENT_CLIENTS).toBe(20);
+    const open = await Promise.all(Array.from({ length: MAX_EVENT_CLIENTS }, () => subscribe(s)));
+    for (const stream of open) expect(stream.status).toBe(200);
+
+    expect((await ask(s, "/api/events")).status).toBe(503);
+
+    await open[0]?.close();
+    await settle();
+    const again = await subscribe(s);
+    expect(again.status).toBe(200);
+    await Promise.all([...open.slice(1), again].map((stream) => stream.close()));
+  });
+});

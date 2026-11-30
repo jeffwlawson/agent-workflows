@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { generateKeyPairSync } from "node:crypto";
-import { Server } from "node:http";
+import { Agent, Server, request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serveDispatcher, serveWorker } from "../../service/serve.js";
 import { FLEET_DEFAULTS, REPOSITORY_ONLY, type FleetDefault } from "../../service/settings.js";
@@ -113,6 +114,8 @@ describe("the dispatcher's start", () => {
     REDELIVERY_INTERVAL_MINUTES: "5",
     REDELIVERY_WINDOW_MINUTES: "30",
     STATE_FILE: "",
+    STATUS_HOST: "127.0.0.1",
+    STATUS_PORT: "",
     ...NO_FLEET_DEFAULTS,
   } as const;
 
@@ -179,6 +182,11 @@ describe("the dispatcher's start", () => {
     ["SCAN_INTERVAL_MINUTES", "-60", /`SCAN_INTERVAL_MINUTES` is `-60`, which is not a whole number/],
     ["SCAN_INTERVAL_MINUTES", "an hour", /`SCAN_INTERVAL_MINUTES` is `an hour`, which is not a whole number/],
     ["SCAN_INTERVAL_MINUTES", "1441", /`SCAN_INTERVAL_MINUTES` is `1441`, more than a day.*at most 1440; `0` turns the timed scan off/],
+    // #883: the status door's port, empty for none.
+    ["STATUS_PORT", "a port", /`STATUS_PORT` is `a port`, which is not a whole number/],
+    ["STATUS_PORT", "-1", /`STATUS_PORT` is `-1`, which is not a whole number/],
+    ["STATUS_PORT", "87.92", /`STATUS_PORT` is `87.92`, which is not a whole number/],
+    ["STATUS_PORT", "65536", /`STATUS_PORT` is `65536`, which is not a port: it must be at most 65535, or empty for none/],
   ])("refuses a %s of %s, naming the setting, before it reads the App's key", async (name, value, refusal) => {
     const lines: string[] = [];
     const key = path.join(scratch, "no-such-key.pem");
@@ -275,6 +283,8 @@ const DISPATCHER_START = {
   REDELIVERY_INTERVAL_MINUTES: "0",
   REDELIVERY_WINDOW_MINUTES: "30",
   STATE_FILE: "",
+  STATUS_HOST: "127.0.0.1",
+  STATUS_PORT: "",
   ...NO_FLEET_DEFAULTS,
 } as const;
 
@@ -409,5 +419,90 @@ describe("the dispatcher's timed scan", () => {
     await vi.advanceTimersByTimeAsync(24 * HOUR);
     await settle();
     expect(asks).toHaveLength(0);
+  });
+});
+
+/**
+ * The status door (#883) at the dispatcher's start, with the network stubbed
+ * and the worker unreachable: a third listener only where STATUS_PORT names
+ * a port, and none of its routes on the other two doors.
+ */
+describe("the dispatcher's status door", () => {
+  const servers: Server[] = [];
+
+  beforeEach(() => {
+    const listen = Server.prototype.listen;
+    vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args: unknown[]) {
+      servers.push(this);
+      return (listen as (...a: unknown[]) => Server).apply(this, args);
+    });
+    vi.stubGlobal("fetch", async (url: string | URL) => {
+      const where = String(url);
+      if (where.endsWith("/held")) throw new Error("connect ECONNREFUSED");
+      if (where.endsWith("/app")) return new Response(JSON.stringify({ slug: "loop", owner: { login: "owner" }, permissions: {}, events: [] }), { status: 200 });
+      return new Response("[]", { status: 200 });
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    for (const server of servers.splice(0)) {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  const start = async (statusPort: string): Promise<string[]> => {
+    const lines: string[] = [];
+    const key = path.join(scratch, "app.pem");
+    fs.writeFileSync(key, generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }));
+    await serveDispatcher({ ...DISPATCHER_START, GITHUB_APP_PRIVATE_KEY_FILE: key, SCAN_INTERVAL_MINUTES: "0", STATUS_PORT: statusPort }, (text) => lines.push(text));
+    return lines;
+  };
+
+  /**
+   * A GET to `server`, by node:http, since `fetch` is stubbed: its status and
+   * body. Through an agent of its own, past the proxy a worker's start in this
+   * file may have set for the whole process.
+   */
+  const get = (server: Server, where: string): Promise<{ status: number; body: string }> =>
+    new Promise((resolve, reject) => {
+      const { port } = server.address() as AddressInfo;
+      const sent = request({ host: "127.0.0.1", port, path: where, agent: new Agent() }, (response) => {
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => (body += chunk));
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+      });
+      sent.on("error", reject);
+      sent.end();
+    });
+
+  it("opens no third listener where STATUS_PORT is empty, and says so", async () => {
+    const lines = await start("");
+
+    expect(servers).toHaveLength(2);
+    expect(lines.join("")).toContain("no status door, STATUS_PORT is empty");
+  });
+
+  it("opens the status door where STATUS_PORT is set, answering /health and a degraded /api/status", async () => {
+    await start("0");
+
+    expect(servers).toHaveLength(3);
+    const door = servers[2] as Server;
+    expect(await get(door, "/health")).toEqual({ status: 200, body: '"ok"\n' });
+    const status = await get(door, "/api/status");
+    expect(status.status).toBe(200);
+    expect(JSON.parse(status.body)).toMatchObject({ worker: { reachable: false }, active: [], queued: [] });
+  });
+
+  it("serves none of the status door's routes on the webhook door or the token door", async () => {
+    await start("0");
+
+    for (const door of servers.slice(0, 2)) {
+      for (const where of ["/api/status", "/api/events", "/", "/index.html"]) expect((await get(door, where)).status, where).toBe(404);
+      expect((await get(door, "/health")).status).toBe(200);
+    }
   });
 });

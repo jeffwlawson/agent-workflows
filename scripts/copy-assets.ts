@@ -40,9 +40,10 @@ import { fileURLToPath } from "node:url";
 const SKIPPED_DIRS = new Set(["dist", "node_modules", "output", "docs", "evals"]);
 
 /**
- * What counts as an asset: a prompt, a reference caller, or the `bwrap`
+ * What counts as an asset: a prompt, a reference caller, the `bwrap`
  * sandbox's inside relay, `engine/relay.mjs`, which runs alone inside the
- * sandbox and so is plain JavaScript `tsc` does not emit (#461).
+ * sandbox and so is plain JavaScript `tsc` does not emit (#461), or a file of
+ * the status door's Priority Board.
  *
  * The `.yml` half is scoped to `examples/` rather than written as an extension
  * rule, and that is not tidiness. `.github/workflows/` is a sibling directory
@@ -51,7 +52,7 @@ const SKIPPED_DIRS = new Set(["dist", "node_modules", "output", "docs", "evals"]
  * "copy every .yml" would put eleven workflow files into the tarball and make
  * this walk the thing that publishes them.
  *
- * The status door's Priority Board (#884) is the third: static HTML, CSS and
+ * The status door's Priority Board (#884) is the fourth: static HTML, CSS and
  * plain ESM JavaScript in `service/ui/`, which the door serves from beside its
  * own module and the browser runs unbuilt. Scoped to that directory for the
  * `.yml` reason, and by extension, so `view.d.ts`, the view-model's contract
@@ -64,7 +65,8 @@ const isAsset = (rel: string, name: string): boolean =>
   (rel.startsWith("service/ui/") && /\.(?:html|css|js)$/.test(name));
 
 /**
- * Relative paths of every asset under `packageDir` that a runner may resolve.
+ * Relative paths of every asset under `packageDir` that a runner or the status
+ * door may resolve.
  *
  * Root-level `.md` is deliberately excluded: the only one is the package's own
  * README, which npm serves from the tarball root anyway, and which no runner

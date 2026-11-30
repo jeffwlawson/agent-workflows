@@ -235,3 +235,48 @@ export const buildBoard = (snapshot) => {
   sections.finished.sort((a, b) => at(b) - at(a));
   return { sections, lanes: laneSummaries(lanes) };
 };
+
+/** How long the board waits before it opens a stream the browser closed for good, at each failure in a row. */
+export const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000];
+
+/** `EventSource.CLOSED`: the browser failed the stream and will not open it again. */
+const CLOSED = 2;
+
+/**
+ * The board's live connection, apart from the DOM so it can be tested:
+ * `source()` opens `GET /api/events`, `show` takes each snapshot, `connected`
+ * hears whether the stream is open, `read` reads `GET /api/status` once, and
+ * `later` waits.
+ *
+ * A dropped connection leaves the stream `CONNECTING`, and the browser opens
+ * it again by itself. An answer that is not `200` (the door's `503` past
+ * `MAX_EVENT_CLIENTS`, a proxy's `502` while the dispatcher restarts) fails
+ * it for good, `CLOSED`, and the browser never retries: then the board opens
+ * a new one itself, after `RETRY_MS`, longer at each failure in a row. Either
+ * way it reads the snapshot once meanwhile.
+ */
+export const listen = ({ source, show, connected, read, later }) => {
+  let failures = 0;
+  const open = () => {
+    const events = source();
+    events.addEventListener("open", () => {
+      failures = 0;
+      connected(true);
+    });
+    events.addEventListener("status", (event) => {
+      failures = 0;
+      connected(true);
+      show(JSON.parse(event.data));
+    });
+    events.addEventListener("error", () => {
+      connected(false);
+      read();
+      if (events.readyState !== CLOSED) return;
+      events.close();
+      const ms = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)];
+      failures += 1;
+      later(open, ms);
+    });
+  };
+  open();
+};

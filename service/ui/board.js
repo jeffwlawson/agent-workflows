@@ -1,4 +1,4 @@
-import { buildBoard, connectionPill, formatDuration } from "./view.js";
+import { buildBoard, connectionPill, formatDuration, listen } from "./view.js";
 
 /**
  * **The Priority Board** (#884, ADR 0014): the status door's snapshot, drawn.
@@ -161,6 +161,7 @@ const card = (item) => {
   const node = element("article", "card");
   const open = state.open.has(item.key);
   node.dataset.status = item.status;
+  node.dataset.key = item.key;
   node.dataset.open = String(open);
 
   const first = element("div", "line");
@@ -207,6 +208,8 @@ const render = () => {
   if (state.snapshot === undefined) return;
   document.getElementById("version").textContent = `dispatcher ${state.snapshot.dispatcher.version}`;
   const board = buildBoard(state.snapshot);
+  // The cards are drawn anew, so a card's toggle that held focus would lose it to <body>: note whose it was.
+  const focused = document.activeElement?.closest?.(".card .toggle") ? document.activeElement.closest(".card").dataset.key : undefined;
   const lanes = document.getElementById("lanes");
   lanes.replaceChildren(
     ...board.lanes.map((lane, index) => {
@@ -221,11 +224,24 @@ const render = () => {
     const cards = container.querySelector(".cards");
     cards.replaceChildren(...(items.length === 0 ? [element("p", "empty", EMPTY[section])] : items.map(card)));
   }
+  if (focused !== undefined) {
+    const again = [...document.querySelectorAll(".card")].find((node) => node.dataset.key === focused);
+    again?.querySelector(".toggle")?.focus();
+  }
 };
+
+/** The last snapshot drawn, without its `asOf`: a poll that changed nothing else redraws nothing. */
+let drawn;
 
 const show = (snapshot) => {
   state.snapshot = snapshot;
   state.skew = Date.parse(snapshot.asOf) - Date.now();
+  // The door sends a snapshot every few seconds whether or not anything changed. Redrawing the
+  // cards for one that did not would take a reader's focus and selection for nothing; the
+  // timers tick from the new skew in place.
+  const seen = JSON.stringify({ ...snapshot, asOf: undefined });
+  if (seen === drawn) return;
+  drawn = seen;
   render();
 };
 
@@ -243,20 +259,16 @@ const connect = () => {
     setInterval(read, 5000);
     return;
   }
-  const events = new EventSource("/api/events");
-  events.addEventListener("open", () => {
-    state.connected = true;
-    render();
-  });
-  events.addEventListener("status", (event) => {
-    state.connected = true;
-    show(JSON.parse(event.data));
-  });
-  events.addEventListener("error", () => {
-    // The browser opens the stream again by itself; until then the board says so, and reads once.
-    state.connected = false;
-    render();
-    read();
+  listen({
+    source: () => new EventSource("/api/events"),
+    show,
+    connected: (open) => {
+      if (state.connected === open) return;
+      state.connected = open;
+      render();
+    },
+    read,
+    later: (then, ms) => setTimeout(then, ms),
   });
 };
 

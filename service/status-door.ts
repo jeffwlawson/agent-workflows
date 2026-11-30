@@ -110,8 +110,15 @@ export const statusDoor = (edges: StatusDoorEdges): Server => {
   let reading = false;
   let owed = false;
 
+  /**
+   * One event or comment to one stream. A stream whose last write has not
+   * drained is skipped: each event is a whole snapshot, so the next one sent
+   * once it drains says all a skipped one would have, and a client that stops
+   * reading (a laptop asleep behind Tailscale Serve) holds one snapshot in the
+   * dispatcher's memory rather than one per change.
+   */
   const write = (client: ServerResponse, text: string): void => {
-    if (client.destroyed || client.writableEnded) return;
+    if (client.destroyed || client.writableEnded || client.writableNeedDrain) return;
     client.write(text);
   };
 

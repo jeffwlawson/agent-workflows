@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StatusSnapshot } from "../../service/dispatcher.js";
 import type { EndedNotice, HeldJobDetail, LaneSummary } from "../../service/job.js";
 import { branchIssue as recordBranchIssue } from "../../shared/record.js";
-import { branchIssue, buildBoard, connectionPill, formatDuration, githubUrl, laneLabel, laneSummaries } from "../../service/ui/view.js";
+import { branchIssue, buildBoard, connectionPill, formatDuration, githubUrl, laneLabel, laneSummaries, listen, RETRY_MS } from "../../service/ui/view.js";
 
 /**
  * The Priority Board's view-model (#884), the pure ESM module the browser
@@ -306,5 +306,92 @@ describe("the top bar's pill", () => {
 describe("formatDuration", () => {
   it("reads seconds, minutes and hours at a glance", () => {
     expect([0, 42_000, 185_000, 3_725_000, -5].map(formatDuration)).toEqual(["0s", "42s", "3m 05s", "1h 02m", "0s"]);
+  });
+});
+
+/** An `EventSource` as the board sees one: its listeners, its `readyState`, and whether it was closed. */
+class FakeSource {
+  readyState = 0;
+  closed = false;
+  readonly listeners = new Map<string, ((event: { data?: string }) => void)[]>();
+  addEventListener(type: string, listener: (event: { data?: string }) => void): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  close(): void {
+    this.closed = true;
+    this.readyState = 2;
+  }
+  emit(type: string, event: { data?: string } = {}): void {
+    if (type === "open") this.readyState = 1;
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
+  }
+}
+
+/** The board's connection over fake sources: each opened, every `connected` heard, every read, and every wait asked for. */
+const listening = () => {
+  const sources: FakeSource[] = [];
+  const heard: boolean[] = [];
+  const shown: StatusSnapshot[] = [];
+  const waits: { then: () => void; ms: number }[] = [];
+  let reads = 0;
+  listen({
+    source: () => {
+      const made = new FakeSource();
+      sources.push(made);
+      return made;
+    },
+    show: (seen: StatusSnapshot) => void shown.push(seen),
+    connected: (open: boolean) => void heard.push(open),
+    read: () => void (reads += 1),
+    later: (then: () => void, ms: number) => void waits.push({ then, ms }),
+  });
+  return { sources, heard, shown, waits, reads: () => reads };
+};
+
+describe("listen, the board's live connection", () => {
+  it("shows each status event and says the stream is open", () => {
+    const live = listening();
+    live.sources[0]?.emit("open");
+    live.sources[0]?.emit("status", { data: JSON.stringify(snapshot()) });
+    expect(live.heard).toEqual([true, true]);
+    expect(live.shown).toEqual([snapshot()]);
+  });
+
+  it("leaves a stream the browser is reopening to the browser, and reads once meanwhile", () => {
+    const live = listening();
+    live.sources[0]?.emit("open");
+    // A dropped connection: the browser sets CONNECTING and retries by itself.
+    live.sources[0]!.readyState = 0;
+    live.sources[0]?.emit("error");
+    expect(live.heard).toEqual([true, false]);
+    expect(live.reads()).toBe(1);
+    expect(live.sources).toHaveLength(1);
+    expect(live.waits).toEqual([]);
+  });
+
+  it("opens the stream again itself, backing off, where an answer that is not 200 closed it for good", () => {
+    const live = listening();
+    // A 503 past MAX_EVENT_CLIENTS, or a proxy's 502: the browser fails the stream, CLOSED, and never retries.
+    for (const [attempt, ms] of RETRY_MS.entries()) {
+      const failed = live.sources[attempt]!;
+      failed.readyState = 2;
+      failed.emit("error");
+      expect(failed.closed).toBe(true);
+      expect(live.waits.map((wait) => wait.ms)).toEqual(RETRY_MS.slice(0, attempt + 1));
+      live.waits[attempt]?.then();
+      expect(live.sources).toHaveLength(attempt + 2);
+    }
+    // Past the last step it waits the longest, and an open stream starts the steps again.
+    const last = live.sources.at(-1)!;
+    last.readyState = 2;
+    last.emit("error");
+    expect(live.waits.at(-1)?.ms).toBe(RETRY_MS.at(-1));
+    live.waits.at(-1)?.then();
+    live.sources.at(-1)?.emit("open");
+    const reopened = live.sources.at(-1)!;
+    reopened.readyState = 2;
+    reopened.emit("error");
+    expect(live.waits.at(-1)?.ms).toBe(RETRY_MS[0]);
+    expect(live.reads()).toBe(RETRY_MS.length + 2);
   });
 });

@@ -85,3 +85,20 @@ export function connectionPill(
   connected: boolean,
 ): { readonly state: "online" | "paused" | "unreachable" | "disconnected"; readonly text: string };
 export function buildBoard(snapshot: StatusSnapshot): Board;
+
+/** What `listen` needs of an `EventSource`. */
+export interface StreamSource {
+  readonly readyState: number;
+  addEventListener(type: string, listener: (event: { data?: string }) => void): void;
+  close(): void;
+}
+
+/** How long the board waits before it opens a stream the browser closed for good, at each failure in a row. */
+export const RETRY_MS: readonly number[];
+export function listen(edges: {
+  readonly source: () => StreamSource;
+  readonly show: (snapshot: StatusSnapshot) => void;
+  readonly connected: (open: boolean) => void;
+  readonly read: () => void;
+  readonly later: (then: () => void, ms: number) => void;
+}): void;

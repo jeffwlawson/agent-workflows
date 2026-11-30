@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
-import { request, type IncomingHttpHeaders, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { request, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
+import { connect, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDispatcher, type AppGitHub, type StatusSnapshot } from "../../service/dispatcher.js";
 import { sign, SIGNATURE_HEADER, type Job } from "../../service/job.js";
@@ -440,5 +440,38 @@ describe("the status door's event stream", () => {
     const again = await subscribe(s);
     expect(again.status).toBe(200);
     await Promise.all([...open.slice(1), again].map((stream) => stream.close()));
+  });
+
+  it("sends a stream that stops reading nothing more until it drains, so it never piles snapshots up in memory", async () => {
+    // A snapshot of a megabyte, many times the socket's buffers, sent at each change.
+    const big = { asOf: "2026-10-11T12:00:00.000Z", padding: "x".repeat(1024 * 1024) } as unknown as StatusSnapshot;
+    let changed = (): void => {};
+    const server = statusDoor({
+      source: { status: async () => big, watch: (watcher) => ((changed = watcher), () => {}) },
+      host: STATUS_HOST,
+      log: () => {},
+    });
+    servers.push(server);
+    const streams: ServerResponse[] = [];
+    server.on("request", (_, response: ServerResponse) => void streams.push(response));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+
+    // A client that asks for the stream and then never reads a byte: a laptop asleep behind a proxy.
+    const asleep = connect(port, "127.0.0.1");
+    await new Promise<void>((resolve) => asleep.once("connect", resolve));
+    asleep.write(`GET /api/events HTTP/1.1\r\nHost: localhost:${port}\r\n\r\n`);
+    asleep.pause();
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    for (let change = 0; change < 30; change++) {
+      changed();
+      await settle();
+    }
+    const stream = streams[0]!;
+    expect(stream.writableEnded).toBe(false);
+    // At most the one snapshot that filled it is held, not one per change.
+    expect(stream.writableLength).toBeLessThan(2 * JSON.stringify(big).length);
+    asleep.destroy();
   });
 });

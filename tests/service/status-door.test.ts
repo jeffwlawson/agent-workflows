@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import { request, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -220,9 +221,45 @@ describe("the status door's routes", () => {
     expect(snapshot.queued).toEqual([]);
   });
 
+  it("serves the board at /, and its stylesheet and modules beside it, each with its type and the strict headers", async () => {
+    const s = await setup();
+    const served = {
+      "/": ["index.html", "text/html; charset=utf-8"],
+      "/board.css": ["board.css", "text/css; charset=utf-8"],
+      "/board.js": ["board.js", "text/javascript; charset=utf-8"],
+      "/view.js": ["view.js", "text/javascript; charset=utf-8"],
+    } as const;
+    for (const [path, [file, type]] of Object.entries(served)) {
+      const answer = await ask(s, path);
+      expect(answer.status, path).toBe(200);
+      expect(answer.headers["content-type"], path).toBe(type);
+      expect(answer.headers["content-security-policy"], path).toBe(CONTENT_SECURITY_POLICY);
+      expect(answer.headers["x-content-type-options"], path).toBe("nosniff");
+      expect(answer.headers["access-control-allow-origin"], path).toBeUndefined();
+      expect(answer.body, path).toBe(fs.readFileSync(new URL(`../../service/ui/${file}`, import.meta.url), "utf8"));
+      expect(await ask(s, path, { method: "HEAD" }), path).toMatchObject({ status: 200, body: "" });
+    }
+    // Every file the board is made of is one the door serves, and the type contract is not.
+    const files = fs.readdirSync(new URL("../../service/ui/", import.meta.url)).filter((file) => !file.endsWith(".d.ts"));
+    expect(files.sort()).toEqual(Object.values(served).map(([file]) => file).sort());
+  });
+
+  it("links only what the door serves, from its own origin", async () => {
+    const s = await setup();
+    const page = (await ask(s, "/")).body;
+    expect([...page.matchAll(/(?:src|href)="([^"]*)"/g)].map((match) => match[1]).sort()).toEqual(["/board.css", "/board.js"]);
+    const board = (await ask(s, "/board.js")).body;
+    expect([...board.matchAll(/^import .* from "([^"]*)";$/gm)].map((match) => match[1])).toEqual(["./view.js"]);
+    for (const path of ["/", "/board.css", "/board.js", "/view.js"]) {
+      const body = (await ask(s, path)).body;
+      expect(body, path).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
+      expect(body, path).not.toMatch(/(?:src=|href=|url\(|@import|from )["']?(?:https?:)?\/\//);
+    }
+  });
+
   it("answers 404 on any other path", async () => {
     const s = await setup();
-    for (const path of ["/", "/github", "/token", "/api", "/api/jobs", "/held"]) expect((await ask(s, path)).status, path).toBe(404);
+    for (const path of ["/index.html", "/view.d.ts", "/ui/view.js", "/../status-door.ts", "/github", "/token", "/api", "/api/jobs", "/held"]) expect((await ask(s, path)).status, path).toBe(404);
   });
 });
 

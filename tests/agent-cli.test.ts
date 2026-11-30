@@ -1605,6 +1605,26 @@ describe("the build ships every prompt beside its runner", () => {
   });
 
   /**
+   * The status door serves the Priority Board from `ui/` beside its own
+   * module (#884), and its HTML, CSS and JavaScript are files `tsc` leaves
+   * behind: a published dispatcher would answer `GET /` with a 500. The
+   * view-model's type contract, `view.d.ts`, is for the tests and stays out.
+   */
+  it("ships the status door's board beside the module that serves it", () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "agent-assets-"));
+    try {
+      copyAssets(PACKAGE_DIR, out);
+
+      for (const file of ["index.html", "board.css", "board.js", "view.js"]) {
+        expect(fs.readFileSync(path.join(out, "service", "ui", file), "utf8")).toBe(fs.readFileSync(path.join(PACKAGE_DIR, "service", "ui", file), "utf8"));
+      }
+      expect(fs.readdirSync(path.join(out, "service", "ui")).sort()).toEqual(["board.css", "board.js", "index.html", "view.js"]);
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  /**
    * The package's own README is documentation for whoever installs it, not an
    * asset a runner resolves — shipping it into `dist/` would put a second copy
    * beside `cli.js` for npm to serve from the tarball root anyway.

@@ -336,7 +336,7 @@ so does an App whose own record cannot be read, since that is where the App's ow
 | `REDELIVERY_WINDOW_MINUTES` | optional | `30` | how many minutes back a failed delivery is redelivered; one older is left lost, so an event long past is never sent again. A positive whole number: `0` is refused at start |
 | `STATE_FILE` | optional | `""` | the path of the file the dispatcher keeps its dispatched jobs and the scan's counts in, so a restart keeps them (*What it does not keep*, below). Empty is none: both are held in memory only. A full disk, read-only mount or no permission at start warns once and runs from memory until a write succeeds (*What it does not keep*, below); any other error is refused at start, naming the setting. One dispatcher per file |
 | `STATUS_HOST` | optional | `127.0.0.1` | the address the status door listens on (*The status door*, below), and a name its `Host` check accepts beside loopback's and a `*.ts.net` one |
-| `STATUS_PORT` | optional | `""` | the status door's port: read-only, `GET /health`, `GET /api/status` and `GET /api/events` (*The status door*, below). Empty is none: no third door opens. A whole number at most `65535`; anything else is refused at start, naming the setting |
+| `STATUS_PORT` | optional | `""` | the status door's port: read-only, the Priority Board at `GET /`, `GET /health`, `GET /api/status` and `GET /api/events` (*The status door*, below). Empty is none: no third door opens. A whole number at most `65535`; anything else is refused at start, naming the setting |
 | `AGENT_MODEL` | optional | `""` | a fleet default: the value a job's `AGENT_MODEL` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
 | `AGENT_MODEL_REVIEW` | optional | `""` | a fleet default: the value a job's `AGENT_MODEL_REVIEW` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
 | `AGENT_MODEL_FIX` | optional | `""` | a fleet default: the value a job's `AGENT_MODEL_FIX` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
@@ -621,6 +621,13 @@ With `STATUS_PORT` set, the dispatcher opens a third door (#883,
 the webhook door and the token door, neither of which answers any of its routes. It is read-only and
 reads no GitHub:
 
+- `GET /` is the **Priority Board** (#884): a page of static HTML, CSS and JavaScript, served from
+  `service/ui/` beside the door with nothing fetched from anywhere else, which listens on
+  `GET /api/events` and draws each item in the first of four sections it belongs in: **Needs you**
+  (at `SCAN_DISPATCH_LIMIT`), **Working now**, **Up next** and **Recently finished**. An item is an
+  issue and the pull request a loop opened for it, read off the branch, or a pull request on any
+  other branch on its own; a click on its card lists its jobs, newest first, each with its phases
+  in the order they ran.
 - `GET /health` answers `200` `"ok"`.
 - `GET /api/status` answers the status snapshot as JSON: the dispatcher's release, instance and
   start; the worker's reachability, release, start, lanes and usage-limit hold, read off its held

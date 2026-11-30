@@ -1,0 +1,310 @@
+import { describe, expect, it } from "vitest";
+import type { StatusSnapshot } from "../../service/dispatcher.js";
+import type { EndedNotice, HeldJobDetail, LaneSummary } from "../../service/job.js";
+import { branchIssue as recordBranchIssue } from "../../shared/record.js";
+import { branchIssue, buildBoard, connectionPill, formatDuration, githubUrl, laneLabel, laneSummaries } from "../../service/ui/view.js";
+
+/**
+ * The Priority Board's view-model (#884), the pure ESM module the browser
+ * runs: a status snapshot in, the board's items, sections, lanes and links
+ * out.
+ */
+
+const REPO = "owner/repo";
+const LANES: readonly LaneSummary[] = [
+  { name: "agent", label: "Agent", capacity: 1, active: 1, paused: false },
+  { name: "light", label: "Light", capacity: 1, active: 0, paused: false },
+];
+
+const held = (fields: Partial<HeldJobDetail> & Pick<HeldJobDetail, "id" | "workflow" | "number">): HeldJobDetail => ({
+  repo: REPO,
+  lane: "agent",
+  state: "queued",
+  queuedAt: "2026-11-30T10:00:00.000Z",
+  deadline: "2026-11-30T14:00:00.000Z",
+  ...fields,
+});
+
+const ended = (fields: Partial<EndedNotice> & Pick<EndedNotice, "id" | "workflow" | "number">): EndedNotice => ({
+  repo: REPO,
+  lane: "agent",
+  startedAt: "2026-11-30T09:00:00.000Z",
+  endedAt: "2026-11-30T09:10:00.000Z",
+  outcome: "ok",
+  phases: [],
+  ...fields,
+});
+
+const snapshot = (fields: Partial<StatusSnapshot> = {}): StatusSnapshot => ({
+  asOf: "2026-11-30T10:05:00.000Z",
+  dispatcher: { version: "9.9.9", instance: "dispatcher-1", startedAt: "2026-11-30T08:00:00.000Z" },
+  worker: { reachable: true, version: "9.9.9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: null, lanes: LANES },
+  active: [],
+  queued: [],
+  attention: [],
+  recent: [],
+  ...fields,
+});
+
+describe("branchIssue", () => {
+  it("reads a branch as shared/record.ts does", () => {
+    for (const branch of ["agent/issue-15-a-slug", "agent/prd-880-the-prd", "agent/issue-0-x", "agent/issue-15", "feature/x", "agent/prd-12x-y", ""]) {
+      expect(branchIssue(branch), branch).toBe(recordBranchIssue(branch));
+    }
+  });
+});
+
+describe("items", () => {
+  it("groups an issue's job and its loop pull request's jobs into one item, `#15 → PR #42`", () => {
+    const board = buildBoard(
+      snapshot({
+        recent: [
+          ended({ id: "r2", workflow: "review", number: 42, branch: "agent/issue-15-thing", title: "feat: the thing", endedAt: "2026-11-30T09:30:00.000Z", startedAt: "2026-11-30T09:20:00.000Z" }),
+          ended({ id: "r1", workflow: "implement", number: 15, title: "The thing" }),
+        ],
+      }),
+    );
+
+    expect(board.sections.finished).toHaveLength(1);
+    expect(board.sections.finished[0]).toMatchObject({
+      key: `${REPO}#issue:15`,
+      issue: 15,
+      pr: 42,
+      ref: "#15 → PR #42",
+      title: "The thing",
+      links: [
+        { text: "#15", url: "https://github.com/owner/repo/issues/15" },
+        { text: "PR #42", url: "https://github.com/owner/repo/pull/42" },
+      ],
+    });
+  });
+
+  it("groups a PRD chain's pull request, and a follow-ups job on it, with the parent issue", () => {
+    const board = buildBoard(
+      snapshot({
+        active: [held({ id: "a1", workflow: "follow-ups", number: 887, branch: "agent/prd-880-status-door", state: "light", lane: "light", startedAt: "2026-11-30T10:01:00.000Z" })],
+        recent: [ended({ id: "r1", workflow: "implement-prd", number: 880, title: "Service status door" })],
+      }),
+    );
+
+    expect(board.sections.working.map((item) => [item.key, item.ref, item.title])).toEqual([[`${REPO}#issue:880`, "#880 → PR #887", "Service status door"]]);
+    expect(board.sections.finished).toEqual([]);
+  });
+
+  it("makes a pull request on any other branch an item of its own, `PR #88`, its jobs together", () => {
+    const board = buildBoard(
+      snapshot({
+        queued: [held({ id: "q1", workflow: "fix", number: 88, branch: "feature/by-hand", title: "A human's PR" })],
+        recent: [ended({ id: "r1", workflow: "review", number: 88, branch: "feature/by-hand", title: "A human's PR", outcome: "failed" })],
+      }),
+    );
+
+    expect(board.sections["up-next"]).toHaveLength(1);
+    expect(board.sections["up-next"][0]).toMatchObject({ key: `${REPO}#pr:88`, ref: "PR #88", links: [{ text: "PR #88", url: "https://github.com/owner/repo/pull/88" }] });
+    expect(board.sections["up-next"][0]?.jobs.map((job) => job.id)).toEqual(["q1", "r1"]);
+  });
+
+  it("keeps items of the same numbers in different repositories apart", () => {
+    const board = buildBoard(snapshot({ recent: [ended({ id: "r1", workflow: "implement", number: 15 }), ended({ id: "r2", workflow: "implement", number: 15, repo: "owner/other" })] }));
+
+    expect(board.sections.finished.map((item) => item.key).sort()).toEqual(["owner/other#issue:15", "owner/repo#issue:15"]);
+  });
+
+  it("ties an ask on a pull request to its issue's item where a job's branch says which", () => {
+    const board = buildBoard(
+      snapshot({
+        attention: [{ repo: REPO, number: 42, label: "agent:fix", dispatches: 2, told: true }],
+        recent: [ended({ id: "r1", workflow: "review", number: 42, branch: "agent/issue-15-x" })],
+      }),
+    );
+
+    expect(board.sections["needs-you"].map((item) => [item.key, item.status, item.attention])).toEqual([[`${REPO}#issue:15`, "needs-you", { label: "agent:fix", dispatches: 2 }]]);
+    expect(board.sections.finished).toEqual([]);
+  });
+
+  it("counts a job the worker has said has ended once, as ended", () => {
+    const board = buildBoard(
+      snapshot({
+        active: [held({ id: "j1", workflow: "implement", number: 15, state: "agent", startedAt: "2026-11-30T09:00:00.000Z" })],
+        recent: [ended({ id: "j1", workflow: "implement", number: 15 })],
+      }),
+    );
+
+    expect(board.sections.working).toEqual([]);
+    expect(board.sections.finished[0]?.jobs.map((job) => [job.id, job.status])).toEqual([["j1", "passed"]]);
+  });
+});
+
+describe("sections", () => {
+  it("puts each item in the one section of highest priority: Needs you, Working now, Up next, Recently finished", () => {
+    const board = buildBoard(
+      snapshot({
+        attention: [{ repo: REPO, number: 1, label: "agent:implement", dispatches: 2, told: true }],
+        active: [
+          held({ id: "a1", workflow: "implement", number: 1, state: "agent", startedAt: "2026-11-30T10:00:00.000Z" }),
+          held({ id: "a2", workflow: "implement", number: 2, state: "agent", startedAt: "2026-11-30T10:00:00.000Z" }),
+        ],
+        queued: [held({ id: "q1", workflow: "review", number: 20, branch: "agent/issue-2-x" }), held({ id: "q2", workflow: "implement", number: 3 })],
+        recent: [ended({ id: "r1", workflow: "implement", number: 3 }), ended({ id: "r2", workflow: "implement", number: 4 })],
+      }),
+    );
+
+    expect(Object.fromEntries(Object.entries(board.sections).map(([section, items]) => [section, items.map((item) => item.key)]))).toEqual({
+      "needs-you": [`${REPO}#issue:1`],
+      working: [`${REPO}#issue:2`],
+      "up-next": [`${REPO}#issue:3`],
+      finished: [`${REPO}#issue:4`],
+    });
+  });
+
+  it("lists Up next in the worker's arrival order, numbered, with why each waits", () => {
+    const paused = LANES.map((lane) => (lane.name === "agent" ? { ...lane, paused: true } : lane));
+    const board = buildBoard(
+      snapshot({
+        worker: { reachable: true, version: "9.9.9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: "2026-11-30T12:00:00.000Z", lanes: paused },
+        queued: [
+          held({ id: "q1", workflow: "follow-ups", number: 7, lane: "light", queuedAt: "2026-11-30T10:03:00.000Z" }),
+          held({ id: "q2", workflow: "implement", number: 8, lane: "agent", queuedAt: "2026-11-30T10:01:00.000Z" }),
+          held({ id: "q3", workflow: "implement", number: 9, lane: "agent", blockedByItem: true }),
+        ],
+      }),
+    );
+
+    expect(board.sections["up-next"].map((item) => [item.ref, item.status, item.headline?.position, item.headline?.waitReason, item.headline?.laneText])).toEqual([
+      ["PR #7", "queued", 1, "waiting for the Light lane", "Light lane"],
+      ["#8", "paused", 2, "paused by the usage limit", "Agent lane"],
+      ["#9", "paused", 3, "behind an earlier job on this item", "Agent lane"],
+    ]);
+  });
+
+  it("lists Recently finished newest first, each with its outcome as a status", () => {
+    const board = buildBoard(
+      snapshot({
+        recent: [
+          ended({ id: "r1", workflow: "implement", number: 1, outcome: "skipped", endedAt: "2026-11-30T09:50:00.000Z" }),
+          ended({ id: "r2", workflow: "implement", number: 2, outcome: "failed", endedAt: "2026-11-30T09:55:00.000Z" }),
+          ended({ id: "r3", workflow: "implement", number: 3, outcome: "ok", endedAt: "2026-11-30T09:40:00.000Z" }),
+        ],
+      }),
+    );
+
+    expect(board.sections.finished.map((item) => [item.ref, item.status])).toEqual([
+      ["#2", "failed"],
+      ["#1", "skipped"],
+      ["#3", "passed"],
+    ]);
+  });
+
+  it("shows a hand-off waiting for the agent lane as working, and says what it waits for", () => {
+    const board = buildBoard(snapshot({ active: [held({ id: "a1", workflow: "update-branch", number: 42, lane: "hand-off", state: "waiting", startedAt: "2026-11-30T10:00:00.000Z" })] }));
+
+    expect(board.sections.working[0]).toMatchObject({ status: "running", headline: { laneText: "Hand-off", waitReason: "merge checked, waiting for the agent lane" } });
+  });
+});
+
+describe("jobs and phases", () => {
+  it("orders an item's jobs newest first, and each job's phases in execution order with the running one last", () => {
+    const board = buildBoard(
+      snapshot({
+        active: [
+          held({
+            id: "fix",
+            workflow: "fix",
+            number: 42,
+            branch: "agent/issue-15-x",
+            state: "agent",
+            startedAt: "2026-11-30T10:00:00.000Z",
+            completedPhases: [
+              { name: "gate", outcome: "ok" },
+              { name: "checkout", outcome: "ok" },
+            ],
+            phase: { name: "toolchain", startedAt: "2026-11-30T10:02:00.000Z" },
+          }),
+        ],
+        recent: [
+          ended({ id: "review", workflow: "review", number: 42, branch: "agent/issue-15-x", startedAt: "2026-11-30T09:30:00.000Z" }),
+          ended({
+            id: "implement",
+            workflow: "implement",
+            number: 15,
+            startedAt: "2026-11-30T09:00:00.000Z",
+            phases: [
+              { name: "gate", outcome: "ok" },
+              { name: "implement", outcome: "ok" },
+              { name: "conclude", outcome: "ok" },
+            ],
+          }),
+        ],
+      }),
+    );
+    const item = board.sections.working[0];
+
+    expect(item?.jobs.map((job) => job.id)).toEqual(["fix", "review", "implement"]);
+    expect(item?.jobs[0]?.phases).toEqual([
+      { name: "gate", outcome: "ok", running: false },
+      { name: "checkout", outcome: "ok", running: false },
+      { name: "toolchain", startedAt: "2026-11-30T10:02:00.000Z", running: true },
+    ]);
+    expect(item?.headline).toMatchObject({ id: "fix", completedCount: 2, current: { name: "toolchain" }, startedAt: "2026-11-30T10:00:00.000Z" });
+    expect(item?.jobs[2]?.phases.map((phase) => phase.name)).toEqual(["gate", "implement", "conclude"]);
+  });
+});
+
+describe("lanes", () => {
+  it("reads every lane the worker reports, however many, and never assumes two", () => {
+    const three: LaneSummary[] = [...LANES, { name: "agent-2", label: "Agent 2", capacity: 2, active: 1, paused: true }];
+
+    expect(laneSummaries(three)).toEqual([
+      { name: "agent", text: "Agent lane 1/1", paused: false },
+      { name: "light", text: "Light lane 0/1", paused: false },
+      { name: "agent-2", text: "Agent 2 lane 1/2 · paused", paused: true },
+    ]);
+    expect(laneSummaries([])).toEqual([]);
+    expect(buildBoard(snapshot({ worker: { reachable: true, version: "9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: null, lanes: three } })).lanes).toHaveLength(3);
+  });
+
+  it("labels a lane's pill from the worker's own labels", () => {
+    expect(laneLabel("agent", LANES)).toBe("Agent lane");
+    expect(laneLabel("light", LANES)).toBe("Light lane");
+    expect(laneLabel("hand-off", LANES)).toBe("Hand-off");
+    expect(laneLabel("light", [])).toBe("Light lane");
+  });
+});
+
+describe("links", () => {
+  it("builds GitHub's issue and pull request URLs", () => {
+    expect(githubUrl("owner/repo", "issue", 15)).toBe("https://github.com/owner/repo/issues/15");
+    expect(githubUrl("my-org/my.repo_x", "pr", 42)).toBe("https://github.com/my-org/my.repo_x/pull/42");
+  });
+
+  it("builds none from a repository or a number that is not one", () => {
+    for (const repo of ["owner", "owner/repo/extra", "../x", "owner/..", "javascript:alert(1)//x", "owner/re po", "https://evil.example/x"]) {
+      expect(githubUrl(repo, "issue", 1), repo).toBeUndefined();
+    }
+    for (const number of [0, -1, 1.5, Number.NaN]) expect(githubUrl("owner/repo", "pr", number), String(number)).toBeUndefined();
+  });
+
+  it("keeps an item's ref without a link where its repository is not owner/name", () => {
+    const board = buildBoard(snapshot({ recent: [ended({ id: "r1", workflow: "implement", number: 3, repo: "not a repo" })] }));
+
+    expect(board.sections.finished[0]?.links).toEqual([{ text: "#3" }]);
+  });
+});
+
+describe("the top bar's pill", () => {
+  it("says Disconnected, Worker unreachable, Agent lane paused or Online, in that order", () => {
+    const paused = snapshot({ worker: { reachable: true, version: "9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: "2026-11-30T12:00:00.000Z", lanes: [{ ...LANES[0]!, paused: true }] } });
+
+    expect(connectionPill(snapshot(), false).text).toBe("Disconnected");
+    expect(connectionPill(undefined, true).text).toBe("Disconnected");
+    expect(connectionPill(snapshot({ worker: { reachable: false, error: "ECONNREFUSED", heldUntil: null, lanes: [] } }), true).text).toBe("Worker unreachable");
+    expect(connectionPill(paused, true)).toEqual({ state: "paused", text: "Agent lane paused" });
+    expect(connectionPill(snapshot(), true)).toEqual({ state: "online", text: "Online" });
+  });
+});
+
+describe("formatDuration", () => {
+  it("reads seconds, minutes and hours at a glance", () => {
+    expect([0, 42_000, 185_000, 3_725_000, -5].map(formatDuration)).toEqual(["0s", "42s", "3m 05s", "1h 02m", "0s"]);
+  });
+});

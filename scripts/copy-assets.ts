@@ -50,11 +50,18 @@ const SKIPPED_DIRS = new Set(["dist", "node_modules", "output", "docs", "evals"]
  * reusable halves are referenced over the network, not shipped — so a bare
  * "copy every .yml" would put eleven workflow files into the tarball and make
  * this walk the thing that publishes them.
+ *
+ * The status door's Priority Board (#884) is the third: static HTML, CSS and
+ * plain ESM JavaScript in `service/ui/`, which the door serves from beside its
+ * own module and the browser runs unbuilt. Scoped to that directory for the
+ * `.yml` reason, and by extension, so `view.d.ts`, the view-model's contract
+ * for the tests, stays behind.
  */
 const isAsset = (rel: string, name: string): boolean =>
   name.endsWith(".md") ||
   (rel.startsWith("examples/") && name.endsWith(".yml")) ||
-  (rel.startsWith("engine/") && name.endsWith(".mjs"));
+  (rel.startsWith("engine/") && name.endsWith(".mjs")) ||
+  (rel.startsWith("service/ui/") && /\.(?:html|css|js)$/.test(name));
 
 /**
  * Relative paths of every asset under `packageDir` that a runner may resolve.
@@ -91,5 +98,5 @@ export const copyAssets = (packageDir: string, outDir: string): readonly string[
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const packageDir = path.resolve(import.meta.dirname, "..", "..");
   const copied = copyAssets(packageDir, path.join(packageDir, "dist"));
-  console.log(`Copied ${copied.length} prompt file(s) into dist.`);
+  console.log(`Copied ${copied.length} asset file(s) into dist.`);
 }

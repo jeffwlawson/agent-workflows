@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import * as path from "node:path";
 import type { StatusSnapshot } from "./dispatcher.js";
 
 /**
@@ -9,6 +11,9 @@ import type { StatusSnapshot } from "./dispatcher.js";
  * each change the dispatcher sees and polled from the worker's held door,
  * through `status()`, which names no instance there, only while a browser
  * listens.
+ *
+ * `GET /` serves the Priority Board (#884), static files from `ui/` beside
+ * this module, which `scripts/copy-assets.ts` copies into `dist/`.
  *
  * Every route answers `GET` and `HEAD` alone. Every `/api/` route sits behind
  * one guard, `readOnly`: a write route added there one day needs an operator's
@@ -48,6 +53,20 @@ const SECURITY_HEADERS = {
 
 /** Sent on every `/api/` answer, beside the security headers. */
 const API_HEADERS = { ...SECURITY_HEADERS, "cache-control": "no-store" } as const;
+
+/**
+ * The board's files, by the path each is served at, and its type: a fixed
+ * list, so no request names a file the door reads, and `view.d.ts`, the
+ * view-model's contract for the tests, is never served.
+ */
+const UI_FILES: Readonly<Record<string, { readonly file: string; readonly type: string }>> = {
+  "/": { file: "index.html", type: "text/html; charset=utf-8" },
+  "/board.css": { file: "board.css", type: "text/css; charset=utf-8" },
+  "/board.js": { file: "board.js", type: "text/javascript; charset=utf-8" },
+  "/view.js": { file: "view.js", type: "text/javascript; charset=utf-8" },
+};
+
+const UI_DIR = path.join(import.meta.dirname, "ui");
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 
@@ -186,6 +205,19 @@ export const statusDoor = (edges: StatusDoorEdges): Server => {
     return send(response, 404, API_HEADERS, '"not found"');
   };
 
+  /** One of the board's files. `no-cache`, so a tab reloaded after an upgrade asks again rather than run the last release's. */
+  const asset = (request: IncomingMessage, response: ServerResponse, served: { readonly file: string; readonly type: string }): void => {
+    readFile(path.join(UI_DIR, served.file))
+      .then((body) => {
+        response.writeHead(200, { ...SECURITY_HEADERS, "content-type": served.type, "content-length": String(body.length), "cache-control": "no-cache" });
+        response.end(request.method === "HEAD" ? undefined : body);
+      })
+      .catch((error: unknown) => {
+        edges.log(`status door: ${served.file} could not be read: ${message(error)}`);
+        if (!response.headersSent) send(response, 500, SECURITY_HEADERS, '"failed"');
+      });
+  };
+
   const route = (request: IncomingMessage, response: ServerResponse): void => {
     if (!trustedHost(request.headers.host, edges.host)) return send(response, 403, SECURITY_HEADERS, '"this host is not one this door answers to"');
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -194,6 +226,8 @@ export const statusDoor = (edges: StatusDoorEdges): Server => {
     const pathname = URL.parse(request.url ?? "/", "http://status.invalid")?.pathname ?? "/";
     if (pathname === "/health") return send(response, 200, SECURITY_HEADERS, '"ok"');
     if (pathname === "/api" || pathname.startsWith("/api/")) return readOnly(request, response, pathname);
+    const served = Object.hasOwn(UI_FILES, pathname) ? UI_FILES[pathname] : undefined;
+    if (served !== undefined) return asset(request, response, served);
     return send(response, 404, SECURITY_HEADERS, '"not found"');
   };
 

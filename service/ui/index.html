@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Agent Workflows</title>
+    <link rel="stylesheet" href="/board.css" />
+    <script type="module" src="/board.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>Agent Workflows</h1>
+      <span class="pill" id="pill" data-state="disconnected">Connecting</span>
+      <span class="version" id="version"></span>
+    </header>
+    <main class="board">
+      <section class="section needs-you" id="needs-you" hidden>
+        <h2>Needs you</h2>
+        <div class="cards"></div>
+      </section>
+      <div class="live">
+        <section class="section working" id="working">
+          <h2>Working now <span class="lanes" id="lanes"></span></h2>
+          <div class="cards"></div>
+        </section>
+        <section class="section up-next" id="up-next">
+          <h2>Up next</h2>
+          <div class="cards"></div>
+        </section>
+      </div>
+      <section class="section finished" id="finished">
+        <h2>Recently finished</h2>
+        <div class="cards"></div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,87 @@
+/**
+ * The contract of `view.js` (#884), the Priority Board's view-model, for the
+ * TypeScript that tests it: the browser runs the JavaScript as is, and no
+ * build reads this file into `dist/`.
+ */
+import type { StatusSnapshot } from "../dispatcher.js";
+import type { LaneSummary } from "../job.js";
+
+export type JobStatus = "running" | "queued" | "paused" | "passed" | "failed" | "skipped";
+export type ItemStatus = JobStatus | "needs-you";
+export type Section = "needs-you" | "working" | "up-next" | "finished";
+
+export interface PhaseView {
+  readonly name: string;
+  readonly outcome?: string;
+  /** Since when, for the phase running now. */
+  readonly startedAt?: string;
+  readonly running: boolean;
+}
+
+export interface JobView {
+  readonly id: string;
+  readonly workflow: string;
+  readonly lane: string;
+  /** The text-only lane pill: `Agent lane`, `Light lane`. */
+  readonly laneText: string;
+  readonly status: JobStatus;
+  /** What it is ordered by, newest first: when it started, or was queued where it has not. */
+  readonly at: string;
+  readonly queuedAt?: string;
+  readonly startedAt?: string;
+  readonly endedAt?: string;
+  /** In execution order. */
+  readonly phases: readonly PhaseView[];
+  readonly current?: { readonly name: string; readonly startedAt: string };
+  readonly completedCount: number;
+  /** Its place in the worker's queue, from 1, where it is queued. */
+  readonly position?: number;
+  readonly waitReason?: string;
+}
+
+export interface ItemLink {
+  readonly text: string;
+  readonly url?: string;
+}
+
+export interface ItemView {
+  /** `${repo}#issue:${n}` or `${repo}#pr:${n}`. */
+  readonly key: string;
+  readonly repo: string;
+  readonly issue?: number;
+  readonly pr?: number;
+  /** `#15 → PR #42`, `#15` or `PR #88`. */
+  readonly ref: string;
+  readonly links: readonly ItemLink[];
+  readonly title: string;
+  readonly section: Section;
+  readonly status: ItemStatus;
+  /** The job the card reads: the running one, the next queued, or the newest. */
+  readonly headline?: JobView;
+  readonly attention?: { readonly label: string; readonly dispatches: number };
+  /** Newest first. */
+  readonly jobs: readonly JobView[];
+}
+
+export interface LaneSummaryView {
+  readonly name: string;
+  readonly text: string;
+  readonly paused: boolean;
+}
+
+export interface Board {
+  readonly sections: Readonly<Record<Section, readonly ItemView[]>>;
+  readonly lanes: readonly LaneSummaryView[];
+}
+
+export const SECTIONS: readonly Section[];
+export function branchIssue(branch: string): number | undefined;
+export function githubUrl(repo: string, kind: "issue" | "pr", number: number): string | undefined;
+export function formatDuration(ms: number): string;
+export function laneLabel(name: string, lanes: readonly LaneSummary[]): string;
+export function laneSummaries(lanes: readonly LaneSummary[]): readonly LaneSummaryView[];
+export function connectionPill(
+  snapshot: StatusSnapshot | undefined,
+  connected: boolean,
+): { readonly state: "online" | "paused" | "unreachable" | "disconnected"; readonly text: string };
+export function buildBoard(snapshot: StatusSnapshot): Board;

@@ -3,7 +3,9 @@
 # order:
 #   1. the dispatcher container's state, and since when;
 #   2. whether the worker answers, and the jobs it holds, in the order they
-#      arrived (the door does not say which are running and which queued);
+#      arrived, each with its state and the phase it is in where the worker
+#      says them (#882: an older worker's door says neither), and the plan's
+#      usage limit where it holds the agent lane;
 #   3. the jobs the dispatcher's state file records, in dispatch order, and
 #      the items at SCAN_DISPATCH_LIMIT, which the scan leaves for a person;
 #   4. a line for each part it cannot reach instead, so it still answers with
@@ -76,7 +78,8 @@ fi
 
 section "The worker"
 # The held-door read upgrade.sh asks: it prints "jobs", "no-door" or
-# "failed <reason>", then each held job on a line.
+# "failed <reason>"; after "jobs", "hold <time>" where the usage limit holds
+# the agent lane, then "job <line>" for each held job.
 read -r -d '' ask_script <<'EOF' || true
 import { createHmac } from "node:crypto";
 const out = (...lines) => { process.stdout.write(lines.join("\n") + "\n"); };
@@ -107,11 +110,29 @@ if (!jobs || !secret) {
     const list = said?.jobs;
     const clean = (value) => String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
     const fine = (job) => typeof job?.workflow === "string" && typeof job?.repo === "string" && Number.isInteger(job?.number);
+    // What a worker since #882 says of a job past its kind and item: its state, and its phase since when.
+    const STATES = {
+      queued: "queued",
+      light: "running in the light lane",
+      waiting: "waiting for the agent lane",
+      agent: "running in the agent lane",
+    };
+    const progress = (job) => {
+      const state = typeof job.state === "string" && Object.hasOwn(STATES, job.state) ? STATES[job.state] : undefined;
+      if (state === undefined) return "";
+      const behind = job.state === "queued" && job.blockedByItem === true ? ", behind an earlier job for its item" : "";
+      const phase = typeof job.phase?.name === "string" ? job.phase : undefined;
+      const since = typeof phase?.startedAt === "string" ? ` since ${phase.startedAt}` : "";
+      const step = phase === undefined ? "" : job.state === "waiting" ? since : `, in ${phase.name}${since}`;
+      return `, ${state}${behind}${step}`;
+    };
+    const describe = (job) => `${job.workflow} on ${job.repo}#${job.number}${typeof job.id === "string" ? `, job ${job.id}` : ""}${progress(job)}`;
+    const hold = typeof said?.heldUntil === "string" ? [`hold ${clean(said.heldUntil)}`] : [];
     if (reply.status === 404) out("no-door");
     else if (reply.status === 401) out(`failed the worker refused the question's signature (401${refusal}): the dispatcher's WORKER_SECRET is not the worker's`);
     else if (reply.status !== 200) out(`failed the worker answered ${reply.status}${clean(refusal)}`);
     else if (!Array.isArray(list) || !list.every(fine)) out("failed the worker's answer is not a list of jobs");
-    else out("jobs", ...list.map((job) => clean(`${job.workflow} on ${job.repo}#${job.number}${typeof job.id === "string" ? `, job ${job.id}` : ""}`)));
+    else out("jobs", ...hold, ...list.map((job) => `job ${clean(describe(job))}`));
   }
 }
 EOF
@@ -121,11 +142,17 @@ elif ! answer=$(docker exec -i "$CONTAINER" node --input-type=module - <<<"$ask_
   echo "  cannot tell: $CONTAINER could not be asked to ask it: ${answer:-docker exec failed}"
 else
   case "$answer" in
-    jobs) answered=1; echo "  the worker answers, and holds no job" ;;
-    jobs*)
+    jobs | jobs$'\n'*)
       answered=1
-      echo "  the worker answers, and holds $(($(wc -l <<<"$answer") - 1)) job(s), in the order they arrived (running or queued):"
-      tail -n +2 <<<"$answer" | sed 's/^/    /'
+      held=$(sed -n 's/^job //p' <<<"$answer")
+      hold=$(sed -n 's/^hold //p' <<<"$answer")
+      if [ -z "$held" ]; then
+        echo "  the worker answers, and holds no job"
+      else
+        echo "  the worker answers, and holds $(wc -l <<<"$held" | tr -d ' ') job(s), in the order they arrived (running or queued):"
+        sed 's/^/    /' <<<"$held"
+      fi
+      if [ -n "$hold" ]; then echo "  the plan's usage limit holds its agent lane until $hold: no agent job starts before then"; fi
       ;;
     no-door) answered=1; echo "  the worker answers, but has no held door (its release is older than it), so what it holds cannot be told" ;;
     "failed "*) echo "  cannot tell: ${answer#failed }" ;;

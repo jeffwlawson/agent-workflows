@@ -18,15 +18,21 @@ import { newestResumeNote } from "../shared/usage-limit.js";
 import type { DispatcherState, StateStore } from "./dispatcher-state.js";
 import type { FleetDefault } from "./settings.js";
 import {
+  parseEndedNotice,
   parseHeld,
+  parseHeldReply,
   parseTokenRequest,
   REPOSITORY_VARIABLES,
   SIGNATURE_HEADER,
   sign,
   TIME_LIMITS,
   verifySignature,
+  type EndedNotice,
   type HeldJob,
+  type HeldJobDetail,
+  type HeldReply,
   type Job,
+  type LaneSummary,
   type JobKind,
   type RepositoryVariable,
   type TokenGrant,
@@ -73,6 +79,8 @@ export type Labelled =
   | {
       readonly type: "pull_request";
       readonly number: number;
+      /** Its title, as its record carries it, for the status door (#882); absent where it carries none. */
+      readonly title?: string;
       readonly state: string;
       readonly merged: boolean;
       /** Whether it is a draft, which a merge job tells `merge:gate`. */
@@ -497,6 +505,7 @@ interface LabelEvent {
   readonly repository?: { readonly full_name?: unknown };
   readonly pull_request?: {
     readonly number?: unknown;
+    readonly title?: unknown;
     readonly state?: unknown;
     readonly merged?: unknown;
     readonly draft?: unknown;
@@ -642,6 +651,56 @@ const stoppedComment = (label: string, limit: number): string =>
       `\`${label}\` ${times(limit)}, and each time the label was still on at the next scan: the job ended before its run did, ` +
       `most likely by ending the worker's process. The scan will not dispatch it again. To try once more, remove \`${label}\` and add it again by hand.`;
 
+/** How many ended jobs the dispatcher keeps for the status door (#882), newest first, in memory only. */
+export const RECENT_RUNS = 50;
+
+/**
+ * An item the scan has left for a person (#596), as the status door shows it:
+ * its scan's job for `label` has started `SCAN_DISPATCH_LIMIT` times.
+ */
+export interface AttentionItem {
+  readonly repo: string;
+  readonly number: number;
+  readonly label: string;
+  readonly dispatches: number;
+  /** Whether the comment saying so was posted on it. */
+  readonly told: boolean;
+}
+
+/**
+ * The worker as the status door sees it (#882): reachable, with what its held
+ * door answered, or not, with why.
+ */
+export type WorkerStatus =
+  | {
+      readonly reachable: true;
+      readonly version: string;
+      readonly startedAt: string;
+      readonly heldUntil: string | null;
+      readonly lanes: readonly LaneSummary[];
+    }
+  | { readonly reachable: false; readonly error: string; readonly heldUntil: null; readonly lanes: readonly LaneSummary[] };
+
+/**
+ * **The status snapshot** (#882): what the dispatcher knows and the worker's
+ * held door answers, with no read of GitHub. `active` and `queued` are the
+ * worker's live jobs, empty where it cannot be reached, rather than the
+ * dispatcher's own record of what it posted, which cannot say what runs.
+ */
+export interface StatusSnapshot {
+  readonly asOf: string;
+  readonly dispatcher: { readonly version: string; readonly instance: string; readonly startedAt: string };
+  readonly worker: WorkerStatus;
+  /** Every job whose work has started: in a lane, or a hand-off waiting for the agent lane, in the order they arrived. */
+  readonly active: readonly HeldJobDetail[];
+  /** Every job waiting its turn, in the order they arrived. */
+  readonly queued: readonly HeldJobDetail[];
+  /** The items at `SCAN_DISPATCH_LIMIT`. */
+  readonly attention: readonly AttentionItem[];
+  /** The last `RECENT_RUNS` jobs that ended, newest first. */
+  readonly recent: readonly EndedNotice[];
+}
+
 /** A scan's door's answer, sent at once, and the scan it starts. */
 export interface Announcement {
   readonly response: DoorResponse;
@@ -680,7 +739,10 @@ export const createDispatcher = (edges: DispatcherEdges) => {
   const foreign = foreignAccount(edges.owners);
   const newId = edges.newId ?? randomUUID;
   const instance = edges.instance ?? randomUUID();
+  const startedAt = now().toISOString();
   const jobs = new Map<string, Dispatched>();
+  /** The jobs the worker said have ended (#882), newest first, at most `RECENT_RUNS`: in memory only, never in the state file. */
+  const recent: EndedNotice[] = [];
   /** How many jobs have been reserved so far, which a delivery notes at its arrival. */
   let reservations = 0;
   /**
@@ -947,10 +1009,24 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     if (why !== undefined) return `refused on ${where}: ${why}`;
     if (p.pull_request.head?.repo?.full_name !== repo) return `refused on ${where}: the head is on a fork`;
     const login = appLogin((await edges.github.app()).slug);
-    return dispatch({ workflow: "follow-ups", repo, pr }, login, where, " on its merge", origin);
+    return dispatch({ workflow: "follow-ups", repo, pr, ...shown(p) }, login, where, " on its merge", origin);
   };
 
-  /** A pull request delivery's head and base, as the event carried them, or `undefined` where one is missing. */
+  /**
+   * What a pull request delivery carries for the status door to show (#882):
+   * its title and its head branch, each where it is a non-empty string, read
+   * off the payload with no call to GitHub.
+   */
+  const shown = (p: LabelEvent): { readonly title?: string; readonly branch?: string } => {
+    const title = p.pull_request?.title;
+    const branch = p.pull_request?.head?.ref;
+    return {
+      ...(typeof title === "string" && title !== "" ? { title } : {}),
+      ...(typeof branch === "string" && branch !== "" ? { branch } : {}),
+    };
+  };
+
+  /** A pull request delivery's head and base, as the event carried them, and its title where it carried one, or `undefined` where one is missing. */
   const pullOf = (p: LabelEvent) => {
     const repo = p.repository?.full_name;
     const pr = p.pull_request?.number;
@@ -970,7 +1046,19 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     ) {
       return undefined;
     }
-    return { repo, pr, branch, headSha, baseRef, state, sender, merged: p.pull_request?.merged === true, draft: p.pull_request?.draft === true };
+    const { title } = shown(p);
+    return {
+      repo,
+      pr,
+      ...(title === undefined ? {} : { title }),
+      branch,
+      headSha,
+      baseRef,
+      state,
+      sender,
+      merged: p.pull_request?.merged === true,
+      draft: p.pull_request?.draft === true,
+    };
   };
 
   /**
@@ -1019,7 +1107,7 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     const label = p.label?.name;
     const pull = pullOf(p);
     if (typeof label !== "string" || pull === undefined) return "refused: the delivery is missing a field a job needs";
-    const { repo, pr, branch, headSha, baseRef, state, sender, merged, draft } = pull;
+    const { repo, pr, title, branch, headSha, baseRef, state, sender, merged, draft } = pull;
     const where = `${repo}#${pr}`;
     const kind = kindOf(LABEL_KINDS.pull_request, label);
     if (kind === undefined) return `ignored on ${where}: \`${label}\` is not a label this release's service answers on a pull request`;
@@ -1034,8 +1122,8 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     if (gone !== undefined) return gone;
     // A fresh ask, so the scan answers the label again up to its limit (#596).
     if (asks.delete(askedKey(repo, pr, label))) changed();
-    if (kind === "follow-ups") return dispatch({ workflow: kind, repo, pr }, login, where, " on its label", origin);
-    const fields = { repo, pr, branch, headSha, baseRef, state, merged };
+    if (kind === "follow-ups") return dispatch({ workflow: kind, repo, pr, ...shown(p) }, login, where, " on its label", origin);
+    const fields = { repo, pr, ...(title === undefined ? {} : { title }), branch, headSha, baseRef, state, merged };
     // The one delivery that may arm: the gate reads whether the sender can write, and arms the head this names.
     if (kind === "merge") return dispatch({ workflow: kind, ...fields, draft, action: "labeled", sender }, login, where, ` at ${headSha}`, origin);
     return dispatch({ workflow: kind, ...fields }, login, where, ` at ${headSha}`, origin);
@@ -1502,8 +1590,8 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     if (refusal !== undefined) return `refused on ${where}: ${refusal}`;
     const asker = await unasked(repo, item.number, label, login, where);
     if ("refusal" in asker) return asker.refusal;
-    const { number: pr, branch, headSha, baseRef: base, state, merged, draft } = item;
-    const fields = { repo, pr, branch, headSha, baseRef: base, state, merged };
+    const { number: pr, title, branch, headSha, baseRef: base, state, merged, draft } = item;
+    const fields = { repo, pr, ...(title === undefined ? {} : { title }), branch, headSha, baseRef: base, state, merged };
     // A scan's origin that counts nothing, for the label the limit is not applied to.
     if (standing) return dispatch({ workflow: kind, ...fields, draft, action: "synchronize", sender: asker.sender }, login, where, ` at ${headSha}`, scanOf(undefined));
     return dispatch({ workflow: kind, ...fields }, login, where, ` at ${headSha}`, scanOf(label));
@@ -1537,7 +1625,8 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     const asker = await unasked(repo, item.number, FOLLOW_UPS_LABEL, login, where);
     if ("refusal" in asker) return asker.refusal;
     const at = ` merged at ${item.mergedAt.toISOString()}, still carrying \`${FOLLOW_UPS_LABEL}\``;
-    return dispatch({ workflow: "follow-ups", repo, pr: item.number }, login, where, at, scanOf(FOLLOW_UPS_LABEL));
+    const shownFields = { ...(item.title === undefined ? {} : { title: item.title }), branch: item.branch };
+    return dispatch({ workflow: "follow-ups", repo, pr: item.number, ...shownFields }, login, where, at, scanOf(FOLLOW_UPS_LABEL));
   };
 
   /**
@@ -1720,7 +1809,68 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     return { response: answer(202, { accepted: true }), scanned: scan() };
   };
 
-  return { delivery, token, scan, started, redeliver, instance };
+  /**
+   * **The end door** (#882), beside the start door: the worker's notice that
+   * a job has ended, signed with the shared secret. One whose signature does
+   * not verify is refused, `401`, and one that is not a notice, `400`. Every
+   * other is kept, newest first, among the last `RECENT_RUNS`, and its job
+   * forgotten at once, as a scan's question would forget it later: it asks
+   * for no token again. Answered `202`.
+   */
+  const ended = (request: DoorRequest): DoorResponse => {
+    if (!verifySignature(edges.workerSecret, request.body, text(request.headers, SIGNATURE_HEADER))) {
+      return answer(401, { refusal: "bad signature" });
+    }
+    const notice = parseEndedNotice(json(request.body));
+    if (typeof notice === "string") return answer(400, { refusal: notice });
+    recent.unshift(notice);
+    recent.splice(RECENT_RUNS);
+    if (jobs.delete(notice.id)) changed();
+    return answer(202, { accepted: notice.id });
+  };
+
+  /**
+   * The worker's held door, asked a question naming **no instance** (#601),
+   * so it only reads: nothing queued is dropped, and nothing the dispatcher
+   * remembers is forgotten, whatever it answers. The status door's alone.
+   */
+  const readHeld = async (): Promise<{ readonly reply: HeldReply } | { readonly error: string }> => {
+    const body = JSON.stringify({ asked: now().toISOString() });
+    let reply: { readonly status: number; readonly body: string };
+    try {
+      reply = await edges.askHeld(body, { "content-type": "application/json", [SIGNATURE_HEADER]: sign(edges.workerSecret, body) });
+    } catch (error) {
+      return { error: `the worker could not be reached: ${message(error)}` };
+    }
+    if (reply.status !== 200) return { error: `the worker answered ${reply.status}` };
+    const read = parseHeldReply(json(Buffer.from(reply.body)));
+    if (typeof read === "string") return { error: `the worker's answer is not one this release reads: ${read}` };
+    return { reply: read };
+  };
+
+  /**
+   * **The status snapshot** (#882), read-only: the worker's held door asked
+   * by `readHeld`, which drops nothing, and the dispatcher's own counts and
+   * recent runs. Never throws: a worker that cannot be reached, or answers
+   * with something else, is `reachable: false`, with why, and no live jobs.
+   */
+  const status = async (): Promise<StatusSnapshot> => {
+    const held = await readHeld();
+    const attention = [...asks.values()]
+      .filter((asked) => asked.dispatches >= edges.scanLimit)
+      .map(({ repo, number, label, dispatches, told }) => ({ repo, number, label, dispatches, told }));
+    const base = { asOf: now().toISOString(), dispatcher: { version: edges.version, instance, startedAt }, attention, recent: [...recent] };
+    if ("error" in held) return { ...base, worker: { reachable: false, error: held.error, heldUntil: null, lanes: [] }, active: [], queued: [] };
+    const { version, startedAt: workerStarted, heldUntil, lanes, jobs: live } = held.reply;
+    return {
+      ...base,
+      worker: { reachable: true, version, startedAt: workerStarted, heldUntil, lanes },
+      active: live.filter((job) => job.state !== "queued"),
+      queued: live.filter((job) => job.state === "queued"),
+    };
+  };
+
+  return { delivery, token, scan, started, ended, status, redeliver, instance };
 };
 
 export type Dispatcher = ReturnType<typeof createDispatcher>;

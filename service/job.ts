@@ -181,6 +181,12 @@ interface JobBase {
  */
 interface PullRequestJob extends JobBase {
   readonly pr: number;
+  /**
+   * The pull request's title, as the event or the scan's read carried it,
+   * for the status door to show (#882); absent where neither carried one. No
+   * GitHub read is made for it.
+   */
+  readonly title?: string;
   /** The head branch, as the event carried it. */
   readonly branch: string;
   /** The head commit, as the event carried it. */
@@ -256,6 +262,14 @@ export interface SetupCheckJob extends Omit<ImplementJob, "workflow"> {
 export interface FollowUpsJob extends JobBase {
   readonly workflow: "follow-ups";
   readonly pr: number;
+  /** The pull request's title, as the merge's event or the scan's read carried it (#882), for the status door alone. */
+  readonly title?: string;
+  /**
+   * The pull request's head branch, as the event or the scan's read carried
+   * it (#882), so the status door can tie the job to its issue
+   * (`branchIssue`). Nothing is checked out from it.
+   */
+  readonly branch?: string;
   readonly variables: Readonly<Record<RepositoryVariable, string>>;
 }
 
@@ -367,6 +381,17 @@ const parseVariables = (variables: unknown): Readonly<Record<RepositoryVariable,
   return read as Record<RepositoryVariable, string>;
 };
 
+/**
+ * An optional display field (#882): absent, or a non-empty string; the
+ * reason it is not, or the field to spread.
+ */
+const optionalText = <N extends "title" | "branch">(value: Fields, name: N): Readonly<Partial<Record<N, string>>> | string => {
+  const given = value[name];
+  if (given === undefined) return {} as Partial<Record<N, string>>;
+  if (typeof given !== "string" || given === "") return `\`${name}\` is not a non-empty string`;
+  return { [name]: given } as Partial<Record<N, string>>;
+};
+
 /** A pull request job's own fields, past the common ones, or the reason they are not. */
 const parsePullRequest = <K extends JobKind>(
   workflow: K,
@@ -380,9 +405,11 @@ const parsePullRequest = <K extends JobKind>(
   if (typeof baseRef !== "string" || baseRef === "") return "`baseRef` is not a non-empty string";
   if (typeof state !== "string" || state === "") return "`state` is not a non-empty string";
   if (typeof merged !== "boolean") return "`merged` is not a boolean";
+  const title = optionalText(value, "title");
+  if (typeof title === "string") return title;
   const variables = parseVariables(value["variables"]);
   if (typeof variables === "string") return variables;
-  return { workflow, ...base, pr, branch, headSha, baseRef, state, merged, variables };
+  return { workflow, ...base, pr, ...title, branch, headSha, baseRef, state, merged, variables };
 };
 
 /** An issue job's own fields, past the common ones, or the reason they are not. */
@@ -405,9 +432,13 @@ const parseIssue = <K extends "implement" | "implement-prd" | "setup-check">(
 const parseFollowUps = (base: Omit<JobBase, "workflow">, value: Fields): FollowUpsJob | string => {
   const { pr } = value;
   if (typeof pr !== "number" || !Number.isInteger(pr) || pr <= 0) return "`pr` is not a positive integer";
+  const title = optionalText(value, "title");
+  if (typeof title === "string") return title;
+  const branch = optionalText(value, "branch");
+  if (typeof branch === "string") return branch;
   const variables = parseVariables(value["variables"]);
   if (typeof variables === "string") return variables;
-  return { workflow: "follow-ups", ...base, pr, variables };
+  return { workflow: "follow-ups", ...base, pr, ...title, ...branch, variables };
 };
 
 /** A merge job's own fields, past the common ones, or the reason they are not. */
@@ -522,4 +553,220 @@ export const parseHeld = (value: unknown): readonly HeldJob[] | string => {
     held.push({ id, workflow: workflow as JobKind, repo, number });
   }
   return held;
+};
+
+/** The lane a kind runs in, as the worker's queue names it (`LANES` in `service/worker.ts`). */
+export type LaneName = "light" | "agent" | "hand-off";
+
+/** How far a job the worker holds has got: waiting its turn; in the light lane; handed off and waiting for the agent lane; in the agent lane. */
+export type HeldState = "queued" | "light" | "waiting" | "agent";
+
+/** One of the worker's lanes, as the held door reports it (#882): read off the queue, so more of them need no change here. */
+export interface LaneSummary {
+  /** The queue's name for it: `agent` or `light`. */
+  readonly name: string;
+  /** How a person reads it: `Agent` or `Light`. */
+  readonly label: string;
+  /** How many jobs it runs at once. */
+  readonly capacity: number;
+  /** How many it is running now. */
+  readonly active: number;
+  /** Whether it starts nothing now: the agent lane, while the plan's usage limit holds it. */
+  readonly paused: boolean;
+}
+
+/** A phase of a job, and how it ended, in brief (`briefOutcome`). */
+export interface PhaseOutcome {
+  readonly name: string;
+  readonly outcome: string;
+}
+
+/**
+ * A job the worker holds, as the held door reports it since #882: what
+ * `HeldJob` carries, which the scan and the host's scripts read unchanged,
+ * and how far it has got. Nothing that grants anything, and no body,
+ * comment or log: a title, a branch and phase names, with outcomes in brief.
+ */
+export interface HeldJobDetail extends HeldJob {
+  readonly title?: string;
+  readonly branch?: string;
+  readonly lane: LaneName;
+  readonly state: HeldState;
+  /** When the worker queued it. */
+  readonly queuedAt: string;
+  /** When its work started, where it has. */
+  readonly startedAt?: string;
+  readonly deadline: string;
+  /** Queued behind an earlier job for one of its items, where it is queued. */
+  readonly blockedByItem?: boolean;
+  /** The phase running now, and since when, where one is. */
+  readonly phase?: { readonly name: string; readonly startedAt: string };
+  /** Each phase that has ended, in the order they ended. */
+  readonly completedPhases?: readonly PhaseOutcome[];
+}
+
+/** The held door's answer (#882): the worker's release and start, the agent lane's hold, its lanes, and each job it holds. */
+export interface HeldReply {
+  readonly version: string;
+  readonly startedAt: string;
+  /** When the plan's usage limit stops holding the agent lane, or `null` where it does not. */
+  readonly heldUntil: string | null;
+  readonly lanes: readonly LaneSummary[];
+  readonly jobs: readonly HeldJobDetail[];
+}
+
+/**
+ * How long a phase's outcome may be on the wire, in characters (#882): a
+ * failure's first line is enough to read at a glance, and the run summary
+ * keeps the rest on the worker's disk.
+ */
+export const PHASE_OUTCOME_MAX = 200;
+
+/** At most this many phases travel in an ended notice, or are reported of one held job. */
+export const PHASES_MAX = 100;
+
+/**
+ * A phase's outcome, already redacted, in brief: its first line, held to
+ * `PHASE_OUTCOME_MAX` characters. So a reason quoting a sandbox's output, a
+ * comment or a body, past its first line, never leaves the worker.
+ */
+export const briefOutcome = (outcome: string): string => {
+  const line = outcome.split("\n", 1)[0] ?? "";
+  return line.length > PHASE_OUTCOME_MAX ? `${line.slice(0, PHASE_OUTCOME_MAX - 1)}…` : line;
+};
+
+const LANE_NAMES: readonly LaneName[] = ["light", "agent", "hand-off"];
+const HELD_STATES: readonly HeldState[] = ["queued", "light", "waiting", "agent"];
+
+const isTime = (value: unknown): value is string => typeof value === "string" && !Number.isNaN(Date.parse(value));
+
+/** A list of phases read off the wire, each briefed again, or the reason it is not one. */
+const parsePhases = (value: unknown, what: string): readonly PhaseOutcome[] | string => {
+  if (!Array.isArray(value)) return `${what} is not a list`;
+  const phases: PhaseOutcome[] = [];
+  for (const entry of (value as unknown[]).slice(-PHASES_MAX)) {
+    if (!isObject(entry) || typeof entry["name"] !== "string" || typeof entry["outcome"] !== "string") return `a phase of ${what} is not a name and an outcome`;
+    phases.push({ name: briefOutcome(entry["name"]), outcome: briefOutcome(entry["outcome"]) });
+  }
+  return phases;
+};
+
+/** The optional display fields both a held job and an ended notice carry, or the reason they are not. */
+const parseDisplay = (entry: Fields, what: string): { readonly title?: string; readonly branch?: string } | string => {
+  const { title, branch } = entry;
+  if (title !== undefined && typeof title !== "string") return `${what}'s \`title\` is not a string`;
+  if (branch !== undefined && typeof branch !== "string") return `${what}'s \`branch\` is not a string`;
+  return { ...(title === undefined ? {} : { title }), ...(branch === undefined ? {} : { branch }) };
+};
+
+/** A held job's details, past what `parseHeld` reads, or the reason they are not. */
+const parseHeldDetail = (entry: Fields, held: HeldJob): HeldJobDetail | string => {
+  const { lane, state, queuedAt, startedAt, deadline, blockedByItem, phase, completedPhases } = entry;
+  const display = parseDisplay(entry, "a held job");
+  if (typeof display === "string") return display;
+  if (!LANE_NAMES.some((known) => known === lane)) return "a held job's `lane` is not one of the worker's";
+  if (!HELD_STATES.some((known) => known === state)) return "a held job's `state` is not one the worker reports";
+  if (!isTime(queuedAt)) return "a held job's `queuedAt` is not a time";
+  if (startedAt !== undefined && !isTime(startedAt)) return "a held job's `startedAt` is not a time";
+  if (!isTime(deadline)) return "a held job's `deadline` is not a time";
+  if (blockedByItem !== undefined && typeof blockedByItem !== "boolean") return "a held job's `blockedByItem` is not a boolean";
+  let current: HeldJobDetail["phase"];
+  if (phase !== undefined) {
+    if (!isObject(phase) || typeof phase["name"] !== "string" || !isTime(phase["startedAt"])) return "a held job's `phase` is not a name and a time";
+    current = { name: briefOutcome(phase["name"]), startedAt: phase["startedAt"] };
+  }
+  const completed = completedPhases === undefined ? undefined : parsePhases(completedPhases, "a held job's `completedPhases`");
+  if (typeof completed === "string") return completed;
+  return {
+    ...held,
+    ...display,
+    lane: lane as LaneName,
+    state: state as HeldState,
+    queuedAt,
+    ...(startedAt === undefined ? {} : { startedAt }),
+    deadline,
+    ...(blockedByItem === undefined ? {} : { blockedByItem }),
+    ...(current === undefined ? {} : { phase: current }),
+    ...(completed === undefined ? {} : { completedPhases: completed }),
+  };
+};
+
+/**
+ * The held door's whole answer (#882), read off the wire, or the reason it
+ * is not one: what the status door shows of the worker. The two processes
+ * are one release, so a field missing is a refusal, not an older worker.
+ */
+export const parseHeldReply = (value: unknown): HeldReply | string => {
+  if (!isObject(value)) return "the answer is not an object";
+  const held = parseHeld(value);
+  if (typeof held === "string") return held;
+  const { version, startedAt, heldUntil, lanes, jobs } = value;
+  if (typeof version !== "string" || version === "") return "`version` is not a non-empty string";
+  if (!isTime(startedAt)) return "`startedAt` is not a time";
+  if (heldUntil !== null && !isTime(heldUntil)) return "`heldUntil` is not a time or `null`";
+  if (!Array.isArray(lanes)) return "`lanes` is not a list";
+  const summaries: LaneSummary[] = [];
+  for (const lane of lanes as unknown[]) {
+    if (!isObject(lane)) return "a lane is not an object";
+    const { name, label, capacity, active, paused } = lane;
+    if (typeof name !== "string" || name === "" || typeof label !== "string") return "a lane's `name` or `label` is not a string";
+    if (typeof capacity !== "number" || !Number.isInteger(capacity) || capacity < 0) return "a lane's `capacity` is not a whole number";
+    if (typeof active !== "number" || !Number.isInteger(active) || active < 0) return "a lane's `active` is not a whole number";
+    if (typeof paused !== "boolean") return "a lane's `paused` is not a boolean";
+    summaries.push({ name, label, capacity, active, paused });
+  }
+  const details: HeldJobDetail[] = [];
+  for (const [index, entry] of (jobs as unknown[]).entries()) {
+    const detail = parseHeldDetail(entry as Fields, held[index] as HeldJob);
+    if (typeof detail === "string") return detail;
+    details.push(detail);
+  }
+  return { version, startedAt, heldUntil: heldUntil as string | null, lanes: summaries, jobs: details };
+};
+
+/**
+ * How a job ended, as the worker tells the dispatcher (#882): `skipped` for a
+ * run that ended silently by design (a gate deferring the other kind's issue
+ * shape, `merge:gate` deciding to wait, a follow-ups run with nothing to
+ * post), `failed` for one where a phase failed, timed out or was not run,
+ * and `ok` for every other.
+ */
+export const JOB_OUTCOMES = ["ok", "failed", "skipped"] as const;
+
+export type JobOutcome = (typeof JOB_OUTCOMES)[number];
+
+/**
+ * The worker's notice that a job has ended (#882), posted to the
+ * dispatcher's token door beside its start, signed as a token request is:
+ * what the job was, when it ran, how it ended, and its phases in brief.
+ */
+export interface EndedNotice {
+  readonly id: string;
+  readonly workflow: JobKind;
+  readonly repo: string;
+  readonly number: number;
+  readonly title?: string;
+  readonly branch?: string;
+  readonly lane: LaneName;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly outcome: JobOutcome;
+  readonly phases: readonly PhaseOutcome[];
+}
+
+/** An ended notice read off the wire, its phases briefed again, or the reason it is not one. */
+export const parseEndedNotice = (value: unknown): EndedNotice | string => {
+  if (!isObject(value)) return "the notice is not an object";
+  const held = parseHeld({ jobs: [value] });
+  if (typeof held === "string") return held.replace("a held job", "the notice");
+  const { lane, startedAt, endedAt, outcome, phases } = value;
+  const display = parseDisplay(value, "the notice");
+  if (typeof display === "string") return display;
+  if (!LANE_NAMES.some((known) => known === lane)) return "the notice's `lane` is not one of the worker's";
+  if (!isTime(startedAt)) return "the notice's `startedAt` is not a time";
+  if (!isTime(endedAt)) return "the notice's `endedAt` is not a time";
+  if (!JOB_OUTCOMES.some((known) => known === outcome)) return `the notice's \`outcome\` is not one of ${JOB_OUTCOMES.map((o) => `\`${o}\``).join(", ")}`;
+  const brief = parsePhases(phases, "the notice's `phases`");
+  if (typeof brief === "string") return brief;
+  return { ...(held[0] as HeldJob), ...display, lane: lane as LaneName, startedAt, endedAt, outcome: outcome as JobOutcome, phases: brief };
 };

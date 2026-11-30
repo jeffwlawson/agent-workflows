@@ -326,7 +326,7 @@ so does an App whose own record cannot be read, since that is where the App's ow
 | `WEBHOOK_HOST` | optional | `127.0.0.1` | the address the webhook door listens on |
 | `WEBHOOK_PORT` | optional | `8790` | the webhook door's port; GitHub's deliveries arrive at `POST /github` |
 | `TOKEN_HOST` | optional | `127.0.0.1` | the address the token door listens on: one the worker reaches |
-| `TOKEN_PORT` | optional | `8791` | the token door's port; the worker asks at `POST /token`, and announces its start at `POST /started` |
+| `TOKEN_PORT` | optional | `8791` | the token door's port; the worker asks at `POST /token`, announces its start at `POST /started`, and tells each job's end at `POST /ended`, which the dispatcher keeps the last 50 of, in memory only, for the status door |
 | `JOB_DEADLINE_MARGIN_MINUTES` | optional | `60` | added to a job's own time limit for its deadline, review's (its CI wait and `AGENT_REVIEW_TIMEOUT_MINUTES`) or fix's, update-branch's and implement's (`AGENT_TIMEOUT_MINUTES`), or implement-prd's (35 minutes and `AGENT_TIMEOUT_MINUTES`), or follow-ups' (10 minutes), or merge's (20 minutes), covering the phases around the runner's and the time a job waits in the worker's queue: in its lane, behind an earlier job for its item, and, for an update-branch whose merge conflicted, for the agent lane, a hold on the plan's usage limit included (*The worker*, below) |
 | `EXTRA_OWNERS` | optional | `""` | accounts, comma-separated, whose installations the dispatcher serves besides the App owner's; empty is none. An installation on any other account is refused |
 | `SCAN_DISPATCH_LIMIT` | optional | `2` | how many times a scan's job for an item's label that stays on across scans may start (ask for its first token) before the scan leaves the item for a person, and comments once to say so (*The scan's limit*, below), never applied to `agent:merge`. At least `1`: `0` is refused at start, since it would not turn the scan off |
@@ -901,7 +901,9 @@ summaries, so it prints no log text and no token, and nothing outside `WORK_DIR/
 
 What the loop is running now is `agent-service.sh status` (`deploy/host/unraid/status.sh`), run on
 Unraid as root, beside the check: `bash /boot/config/agent-service/agent-service.sh status` prints the dispatcher container's
-state, whether the worker answers and the jobs it holds in the order they arrived, and the jobs and
+state, whether the worker answers and the jobs it holds in the order they arrived, each with its
+state (queued, running in a lane, or waiting for the agent lane) and the phase it is in, and the
+plan's usage limit where it holds the agent lane, and the jobs and
 the items at `SCAN_DISPATCH_LIMIT` that the dispatcher's state file records. `agent-service.sh status 50` lists
 50 of each rather than 20. The worker is asked at its held door from inside the dispatcher's
 container, as `upgrade.sh` asks it: the question names no dispatcher instance, so the worker drops
@@ -1077,7 +1079,7 @@ Read from the environment. A missing required one stops the worker at start, nam
 | Setting | Kind | Default | Meaning |
 |---|---|---|---|
 | `WORKER_SECRET` | required | | the secret the dispatcher and the worker share, the dispatcher's own `WORKER_SECRET` |
-| `DISPATCHER_TOKEN_URL` | required | | the dispatcher's token door, ending `/token`; the worker announces its start at `/started` beside it, once its own door listens |
+| `DISPATCHER_TOKEN_URL` | required | | the dispatcher's token door, ending `/token`; the worker announces its start at `/started` beside it, once its own door listens, and each job's end at `/ended`, best effort: a dispatcher it cannot tell forgets the job at its next scan |
 | `CLAUDE_CODE_VERSION` | required | | the version of `@anthropic-ai/claude-code` the worker installs at start, so "latest" is never chosen by accident |
 | `CLAUDE_CODE_OAUTH_TOKEN` | required | | the agent's model token, handed to the runner alone |
 | `WORK_DIR` | required | | where the agent's CLI is installed and each run's directory is kept |

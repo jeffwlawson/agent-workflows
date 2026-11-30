@@ -12,7 +12,10 @@ import {
   heldOf,
   HELD_REQUEST_MAX_AGE_MINUTES,
   HELD_REQUEST_MAX_SKEW_MINUTES,
+  parseEndedNotice,
   parseHeld,
+  parseHeldReply,
+  PHASE_OUTCOME_MAX,
   sign,
   SIGNATURE_HEADER,
   FOLLOW_UPS_MINUTES,
@@ -21,6 +24,7 @@ import {
   SETUP_CHECK_REPORT_MINUTES,
   type FixJob,
   type FollowUpsJob,
+  type HeldReply,
   type ImplementJob,
   type ImplementPrdJob,
   type Job,
@@ -31,7 +35,10 @@ import {
   type UpdateBranchJob,
 } from "../../service/job.js";
 import {
+  AGENT_LANE_PHASE,
   CATCH_UP_MINUTES,
+  endedNotice,
+  outcomeOf,
   IMPLEMENT_GATE_MINUTES,
   IMPLEMENT_POSTING_MINUTES,
   IMPLEMENT_PRD_GATE_MINUTES,
@@ -57,6 +64,7 @@ import {
   type JobEdges,
   type Launch,
   type Phase,
+  type Progress,
   type SandboxRun,
   type SandboxScript,
   type Subcommand,
@@ -4297,5 +4305,290 @@ describe("the repository variables a runner reads, on the service", () => {
     await runJob({ ...job, variables: { ...job.variables, ...set } } as Job, s.edges);
 
     expect(s.env(runner)).toMatchObject(set);
+  });
+});
+
+/**
+ * What the status door shows of the worker (#882): each phase as it begins
+ * and ends, through `runJob`'s edges; how a job ended, from its phases and
+ * the hand-over its run left; and the queue's lanes and jobs, through the
+ * held door.
+ */
+describe("the worker's telemetry for the status door", () => {
+  const tracking = (edges: JobEdges) => {
+    const began: string[] = [];
+    const ended: { name: string; outcome: string }[] = [];
+    return { began, ended, edges: { ...edges, onPhase: (name: string) => began.push(name), onPhaseEnded: (phase: { name: string; outcome: string }) => ended.push(phase) } };
+  };
+
+  it("tells each phase as it begins, a subcommand's launch, a checkout and each sandboxed phase, and each as it ends, in brief", async () => {
+    const s = setup(IMPLEMENT_ORDINARY, { checkoutFiles: { "mise.toml": "[tools]\n" } });
+    const t = tracking(s.edges);
+    const phases = await runJob({ ...IMPLEMENT_JOB, variables: { ...IMPLEMENT_JOB.variables, AGENT_SETUP: "npm ci" } }, t.edges);
+
+    expect(t.began).toEqual([
+      "implement:gate",
+      "checkout",
+      "implement:prepare",
+      TOOLCHAIN_PHASE,
+      SETUP_PHASE,
+      "implement",
+      "implement:bundle",
+      "checkout",
+      "implement:publish",
+      "implement:conclude",
+    ]);
+    expect(t.ended).toEqual(phases);
+  });
+
+  it("tells a setup check's verify phase as it begins, and no toolchain where the checkout asks for none", async () => {
+    const s = setup({});
+    const t = tracking(s.edges);
+    await runJob({ ...SETUP_CHECK_JOB, variables: { ...SETUP_CHECK_JOB.variables, AGENT_SETUP: "npm ci", AGENT_VERIFY: "npm test" } }, t.edges);
+
+    expect(t.began).toEqual(["checkout", SETUP_PHASE, VERIFY_PHASE, "setup-check:report"]);
+  });
+
+  it("tells a conflicted refresh's wait for the agent lane as a phase of its own", async () => {
+    const s = setup(UB_CONFLICTS);
+    const t = tracking({ ...s.edges, agentLane: async () => {} });
+    await runJob(UPDATE_BRANCH_JOB, t.edges);
+
+    expect(t.began.slice(0, 5)).toEqual(["update-branch:gate", "checkout", "update-branch:merge", AGENT_LANE_PHASE, "checkout"]);
+  });
+
+  it("tells each ending redacted, its first line alone, and no longer than the wire holds", async () => {
+    const leak = `It failed holding write-token-1: ${"x".repeat(400)}\nthe body of an issue`;
+    const s = setup({ ...IMPLEMENT_ORDINARY, "implement:gate": { exit: 1, files: { "failure_reason.txt": leak } } });
+    const t = tracking(s.edges);
+    await runJob(IMPLEMENT_JOB, t.edges);
+
+    const gate = t.ended.find((phase) => phase.name === "implement:gate");
+    expect(gate?.outcome).toMatch(/^failure \(exit 1\): It failed holding \[redacted\]: x+…$/);
+    expect(gate?.outcome).toHaveLength(PHASE_OUTCOME_MAX);
+    expect(JSON.stringify(t.ended)).not.toContain("write-token-1");
+    expect(JSON.stringify(t.ended)).not.toContain("the body of an issue");
+  });
+
+  describe("how a job ended", () => {
+    const outcome = async (job: Job, canned: Readonly<Partial<Record<Subcommand, Canned>>>, options: Parameters<typeof setup>[1] = {}) => {
+      const s = setup(canned, options);
+      return outcomeOf(job, await runJob(job, s.edges), s.runDir);
+    };
+    const finished = (writes: number) => `${JSON.stringify({ ended: "finished", writes })}\n`;
+
+    it("is ok where every phase went ahead", async () => {
+      expect(await outcome(JOB, ORDINARY)).toBe("ok");
+      expect(await outcome(IMPLEMENT_JOB, IMPLEMENT_ORDINARY)).toBe("ok");
+      expect(await outcome(MERGE_JOB, decided("merge"))).toBe("ok");
+    });
+
+    it("is failed where a phase failed, timed out or was not run", async () => {
+      expect(await outcome(JOB, { ...ORDINARY, review: { exit: 1 } })).toBe("failed");
+      expect(await outcome(JOB, { ...ORDINARY, review: { hangs: true } }, { minuteMs: 5 })).toBe("failed");
+      expect(await outcome(JOB, ORDINARY, { refused: [1] })).toBe("failed");
+      expect(await outcome(IMPLEMENT_JOB, IMPLEMENT_ORDINARY, { checkoutFails: "the network is down" })).toBe("failed");
+    });
+
+    it.each([
+      ["implement", IMPLEMENT_JOB],
+      ["implement-prd", PRD_JOB],
+    ] as const)("is skipped where %s's gate defers the other kind's issue shape, deciding not to go ahead and writing nothing", async (kind, job) => {
+      const gate = `${kind}:gate` as const;
+      expect(await outcome(job, { [gate]: { files: { "gate.json": { proceed: "false" } } } })).toBe("skipped");
+      expect(await outcome(job, { [gate]: { files: { "gate.json": { proceed: "false" }, "write_log.jsonl": finished(0) } } })).toBe("skipped");
+    });
+
+    it.each([
+      ["implement", IMPLEMENT_JOB],
+      ["implement-prd", PRD_JOB],
+    ] as const)("is ok where %s's gate refuses, which it says on the issue, and failed where the gate failed", async (kind, job) => {
+      const gate = `${kind}:gate` as const;
+      expect(await outcome(job, { [gate]: { files: { "gate.json": { proceed: "false" }, "write_log.jsonl": finished(2) } } })).toBe("ok");
+      expect(await outcome(job, { [gate]: { exit: 1, files: { "gate.json": { proceed: "false" } } } })).toBe("failed");
+    });
+
+    it("is skipped where merge:gate decides to wait, and not where it decides anything else", async () => {
+      expect(await outcome(MERGE_JOB, decided("wait"))).toBe("skipped");
+      expect(await outcome(MERGE_JOB, decided("red"))).toBe("ok");
+    });
+
+    it("is skipped where a follow-ups run filed nothing and had nothing to post, and ok where it wrote", async () => {
+      expect(await outcome(FOLLOW_UPS_JOB, {})).toBe("skipped");
+      expect(await outcome(FOLLOW_UPS_JOB, { "follow-ups:file": { files: { "write_log.jsonl": finished(0) } } })).toBe("skipped");
+      expect(await outcome(FOLLOW_UPS_JOB, { "follow-ups:file": { files: { "write_log.jsonl": `{"seq":1}\n${finished(1)}` } } })).toBe("ok");
+      expect(await outcome(FOLLOW_UPS_JOB, { "follow-ups:file": { exit: 1 } })).toBe("failed");
+    });
+
+    it("makes the notice the dispatcher's end door reads: the job, its lane, its times, its outcome and its phases in brief", async () => {
+      const s = setup(ORDINARY);
+      const phases = await runJob({ ...JOB, title: "Fix a thing" }, s.edges);
+      const notice = endedNotice(
+        { ...JOB, title: "Fix a thing" },
+        { startedAt: new Date("2026-10-11T12:01:00.000Z"), endedAt: new Date("2026-10-11T12:05:00.000Z"), outcome: "ok", phases: [...phases, { name: "long", outcome: `${"y".repeat(300)}\nmore` }] },
+      );
+
+      expect(parseEndedNotice(JSON.parse(JSON.stringify(notice)))).toEqual(notice);
+      expect(notice).toMatchObject({
+        id: JOB.id,
+        workflow: "review",
+        repo: JOB.repo,
+        number: JOB.pr,
+        title: "Fix a thing",
+        branch: JOB.branch,
+        lane: "agent",
+        startedAt: "2026-10-11T12:01:00.000Z",
+        endedAt: "2026-10-11T12:05:00.000Z",
+        outcome: "ok",
+      });
+      expect(notice.phases.at(-1)?.outcome).toHaveLength(PHASE_OUTCOME_MAX);
+      expect(notice.phases.slice(0, -1)).toEqual(phases);
+    });
+  });
+
+  describe("the held door's whole answer", () => {
+    const SECRET = "the-worker-secret";
+    const NOW = new Date("2026-10-31T12:00:00.000Z");
+    const HOUR_MS = 60 * 60 * 1000;
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    /** A queue on a clock a test moves, whose work tells the phases the test hands it, and ends when told. */
+    const worker = () => {
+      let now = NOW.getTime();
+      const progress = new Map<string, Progress>();
+      const ends = new Map<string, () => void>();
+      const agentLanes = new Map<string, () => Promise<void>>();
+      const queue = lanes(
+        (job, agentLane, told) =>
+          new Promise<void>((resolve) => {
+            progress.set(job.id, told);
+            agentLanes.set(job.id, agentLane);
+            ends.set(job.id, resolve);
+          }),
+        () => {},
+        { clock: { now: () => now, after: () => {} } },
+      );
+      const reply = (): HeldReply => ({ version: "9.9.9", startedAt: NOW.toISOString(), heldUntil: queue.heldUntil()?.toISOString() ?? null, ...queue.report() });
+      const handle = heldDoor({ secret: SECRET, held: queue.held, drop: queue.drop, now: () => new Date(now), reply });
+      const ask = (question: unknown = { asked: new Date(now).toISOString() }) => {
+        const body = Buffer.from(JSON.stringify(question));
+        const response = handle({ headers: { [SIGNATURE_HEADER]: sign(SECRET, body) }, body });
+        return { status: response.status, body: JSON.parse(response.body) as unknown };
+      };
+      return { queue, progress, ends, agentLanes, ask, advance: (ms: number) => (now += ms) };
+    };
+
+    it("answers the worker's release, start and lanes, and each job's lane, state, times and phases, keeping what the scan reads", async () => {
+      const w = worker();
+      w.queue.add({ ...JOB, id: "review-7", title: "Fix a thing" });
+      w.queue.add({ ...FIX_JOB, id: "fix-7" });
+      w.queue.add({ ...FOLLOW_UPS_JOB, id: "follow-8", pr: 8, title: "Merged thing", branch: "agent/issue-8-other" });
+      w.queue.add({ ...IMPLEMENT_JOB, id: "build-12" });
+      await settle();
+      w.advance(1000);
+      w.progress.get("review-7")?.ended({ name: "read token", outcome: "success" });
+      w.progress.get("review-7")?.phase("review:gate");
+
+      const { status, body } = w.ask();
+
+      expect(status).toBe(200);
+      expect(parseHeld(body)).toEqual([
+        { id: "review-7", workflow: "review", repo: JOB.repo, number: 7 },
+        { id: "fix-7", workflow: "fix", repo: JOB.repo, number: 7 },
+        { id: "follow-8", workflow: "follow-ups", repo: JOB.repo, number: 8 },
+        { id: "build-12", workflow: "implement", repo: JOB.repo, number: 12 },
+      ]);
+      const reply = parseHeldReply(body);
+      expect(reply).toEqual({
+        version: "9.9.9",
+        startedAt: NOW.toISOString(),
+        heldUntil: null,
+        lanes: [
+          { name: "agent", label: "Agent", capacity: 1, active: 1, paused: false },
+          { name: "light", label: "Light", capacity: 1, active: 1, paused: false },
+        ],
+        jobs: [
+          {
+            id: "review-7",
+            workflow: "review",
+            repo: JOB.repo,
+            number: 7,
+            title: "Fix a thing",
+            branch: JOB.branch,
+            lane: "agent",
+            state: "agent",
+            queuedAt: NOW.toISOString(),
+            startedAt: NOW.toISOString(),
+            deadline: JOB.deadline,
+            phase: { name: "review:gate", startedAt: "2026-10-31T12:00:01.000Z" },
+            completedPhases: [{ name: "read token", outcome: "success" }],
+          },
+          expect.objectContaining({ id: "fix-7", lane: "agent", state: "queued", blockedByItem: true, completedPhases: [] }),
+          expect.objectContaining({ id: "follow-8", title: "Merged thing", branch: "agent/issue-8-other", lane: "light", state: "light", startedAt: NOW.toISOString() }),
+          expect.objectContaining({ id: "build-12", title: IMPLEMENT_JOB.title, lane: "agent", state: "queued", blockedByItem: false }),
+        ],
+      });
+      expect(body).toEqual(reply);
+    });
+
+    it("drops the phase running once it ends, keeping it among the ended ones", async () => {
+      const w = worker();
+      w.queue.add(JOB);
+      await settle();
+      w.progress.get(JOB.id)?.phase("review:gate");
+      w.progress.get(JOB.id)?.ended({ name: "review:gate", outcome: "success" });
+
+      const [job] = (parseHeldReply(w.ask().body) as HeldReply).jobs;
+      expect(job?.phase).toBeUndefined();
+      expect(job?.completedPhases).toEqual([{ name: "review:gate", outcome: "success" }]);
+    });
+
+    it("reports a refresh waiting for the agent lane as waiting, in the light lane no more", async () => {
+      const w = worker();
+      w.queue.add({ ...JOB, id: "review-9", pr: 9, branch: "agent/issue-9-x" });
+      w.queue.add({ ...UPDATE_BRANCH_JOB, id: "refresh-7" });
+      await settle();
+      void w.agentLanes.get("refresh-7")?.();
+      w.progress.get("refresh-7")?.phase(AGENT_LANE_PHASE);
+
+      const reply = parseHeldReply(w.ask().body) as HeldReply;
+      expect(reply.jobs.find((job) => job.id === "refresh-7")).toMatchObject({ lane: "hand-off", state: "waiting", phase: { name: AGENT_LANE_PHASE } });
+      expect(reply.lanes).toEqual([
+        { name: "agent", label: "Agent", capacity: 1, active: 1, paused: false },
+        { name: "light", label: "Light", capacity: 1, active: 0, paused: false },
+      ]);
+    });
+
+    it("reports the agent lane paused, and when, while the plan's usage limit holds it, and the light lane running on", async () => {
+      const w = worker();
+      w.queue.limit(new Date(NOW.getTime() + HOUR_MS));
+      w.queue.add({ ...IMPLEMENT_JOB, id: "build-12" });
+      w.queue.add({ ...FOLLOW_UPS_JOB, id: "follow-8", pr: 8 });
+      await settle();
+
+      const reply = parseHeldReply(w.ask().body) as HeldReply;
+      expect(reply.heldUntil).toBe(new Date(NOW.getTime() + HOUR_MS + (RESET_MARGIN_MINUTES * HOUR_MS) / 60).toISOString());
+      expect(reply.lanes).toEqual([
+        { name: "agent", label: "Agent", capacity: 1, active: 0, paused: true },
+        { name: "light", label: "Light", capacity: 1, active: 1, paused: false },
+      ]);
+      expect(reply.jobs.map(({ id, state }) => ({ id, state }))).toEqual([
+        { id: "build-12", state: "queued" },
+        { id: "follow-8", state: "light" },
+      ]);
+    });
+
+    it("leaves a job once its work has ended, and reports what is held after a drop", async () => {
+      const w = worker();
+      w.queue.add({ ...JOB, id: "review-7" });
+      w.queue.add({ ...IMPLEMENT_JOB, id: "build-12", instance: "dispatcher-0" });
+      await settle();
+      w.ends.get("review-7")?.();
+      await settle();
+
+      const reply = parseHeldReply(w.ask({ asked: NOW.toISOString(), instance: "dispatcher-9" }).body) as HeldReply;
+      expect(reply.jobs.map((job) => job.id)).toEqual(["build-12"]);
+      expect(reply.jobs[0]?.state).toBe("agent");
+    });
   });
 });

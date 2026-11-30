@@ -9,7 +9,9 @@ import { branchIssue, fixRescueBranch, issueRescueBranch, PRD_BRANCH_PREFIX, prd
 import { usageLimitReset } from "../shared/usage-limit.js";
 import type { DoorRequest, DoorResponse } from "./dispatcher.js";
 import {
+  briefOutcome,
   FOLLOW_UPS_MINUTES,
+  PHASES_MAX,
   fixTimeLimit,
   MERGE_MINUTES,
   SETUP_CHECK_REPORT_MINUTES,
@@ -21,8 +23,15 @@ import {
   reviewTimeLimit,
   SIGNATURE_HEADER,
   verifySignature,
+  type EndedNotice,
   type FixJob,
   type FollowUpsJob,
+  type HeldJobDetail,
+  type HeldReply,
+  type HeldState,
+  type JobOutcome,
+  type LaneSummary,
+  type PhaseOutcome,
   type ImplementJob,
   type JobKind,
   type ImplementPrdJob,
@@ -209,7 +218,22 @@ export interface JobEdges {
    * lane until then (`lanes`). Nothing is told where unset.
    */
   readonly limited?: (until: Date) => void;
+  /**
+   * Told each time a phase begins (#882): a subcommand's launch, a
+   * checkout, a sandboxed phase (`toolchain`, `setup`, `verify`), and a
+   * hand-off's wait for the agent lane (`AGENT_LANE_PHASE`), by its name.
+   * Nothing is told where unset.
+   */
+  readonly onPhase?: (name: string) => void;
+  /**
+   * Told each time a phase's ending is noted (#882), its outcome redacted and
+   * in brief (`briefOutcome`), as the run summary records it. Nothing is told where unset.
+   */
+  readonly onPhaseEnded?: (phase: PhaseOutcome) => void;
 }
+
+/** The phase a hand-off is in while it waits for the agent lane (#882), as `onPhase` names it. */
+export const AGENT_LANE_PHASE = "waiting for the agent lane";
 
 /**
  * Each posting command's own time limit, in minutes: the posting job's
@@ -643,6 +667,7 @@ export const startRun = (job: Job, edges: JobEdges): Run => {
   const phases: Phase[] = [];
   const note = (name: string, outcome: string): void => {
     phases.push({ name, outcome });
+    edges.onPhaseEnded?.({ name, outcome: briefOutcome(redact(outcome)) });
   };
   /** What each subcommand, and the setup, was started with, for the run summary. */
   const started: {
@@ -932,6 +957,50 @@ export const startRun = (job: Job, edges: JobEdges): Run => {
   };
 };
 
+/** The phase each script run in the sandbox is, as `onPhase` names it. */
+const SANDBOX_PHASES: Readonly<Record<SandboxScript, string>> = {
+  AGENT_SETUP: SETUP_PHASE,
+  AGENT_VERIFY: VERIFY_PHASE,
+  [TOOLCHAIN_VARIABLE]: TOOLCHAIN_PHASE,
+};
+
+/**
+ * `edges`, with `onPhase` told as each phase begins (#882): every launch,
+ * checkout, sandbox and wait for the agent lane goes through one of these
+ * edges, so no run function names a phase twice. Unchanged where `onPhase`
+ * is unset.
+ */
+const tracked = (edges: JobEdges): JobEdges => {
+  const { onPhase } = edges;
+  if (onPhase === undefined) return edges;
+  const { agentLane } = edges;
+  return {
+    ...edges,
+    launch: (launch) => {
+      onPhase(launch.subcommand);
+      return edges.launch(launch);
+    },
+    git: {
+      checkout: (options) => {
+        onPhase("checkout");
+        return edges.git.checkout(options);
+      },
+    },
+    sandbox: (run) => {
+      onPhase(SANDBOX_PHASES[run.variable]);
+      return edges.sandbox(run);
+    },
+    ...(agentLane === undefined
+      ? {}
+      : {
+          agentLane: () => {
+            onPhase(AGENT_LANE_PHASE);
+            return agentLane();
+          },
+        }),
+  };
+};
+
 /**
  * **One job**: its kind's run function, which follows that workflow's
  * `Actions orchestrator:` blocks in the spec, §6 for implement, §7 for
@@ -941,7 +1010,8 @@ export const startRun = (job: Job, edges: JobEdges): Run => {
  * Never throws: how each phase ended is in what this returns, for the
  * worker's log.
  */
-export const runJob = async (job: Job, edges: JobEdges): Promise<readonly Phase[]> => {
+export const runJob = async (job: Job, given: JobEdges): Promise<readonly Phase[]> => {
+  const edges = tracked(given);
   switch (job.workflow) {
     case "review":
       return runReview(job, edges);
@@ -961,6 +1031,95 @@ export const runJob = async (job: Job, edges: JobEdges): Promise<readonly Phase[
       return runSetupCheck(job, edges);
   }
 };
+
+/**
+ * Whether `subcommand`, a command that writes through the engine's writer,
+ * ran in `runDir` and wrote nothing: it left no write log, as one that never
+ * asked for its writers leaves none, or the log's last line says it finished
+ * with no write.
+ */
+const wroteNothing = (runDir: string, subcommand: Subcommand): boolean => {
+  let log: string;
+  try {
+    log = fs.readFileSync(path.join(runDir, "out", subcommand.replace(":", "-"), "write_log.jsonl"), "utf8");
+  } catch {
+    return true;
+  }
+  const last = log.trimEnd().split("\n").at(-1) ?? "";
+  if (last === "") return true;
+  try {
+    const ending = JSON.parse(last) as { readonly ended?: unknown; readonly writes?: unknown };
+    return ending.ended === "finished" && ending.writes === 0;
+  } catch {
+    return false;
+  }
+};
+
+/** Whether a phase's outcome is an ending that failed: a failure, a timeout, or a phase not run. */
+const failedOutcome = (outcome: string): boolean => /^(failure|timed out|not run)/.test(outcome);
+
+/**
+ * **How a job ended**, for the dispatcher's notice (#882), from the phases
+ * `runJob` answered and the hand-over its run left in `runDir`:
+ *
+ * - `skipped`, a run that ended silently by design: an implement or
+ *   implement-prd gate that deferred the other kind's issue shape (it decided
+ *   not to go ahead and wrote nothing), a merge gate that decided `wait`, and
+ *   a follow-ups run whose filing wrote nothing and whose conclude had
+ *   nothing to say;
+ * - `failed`, any other run where a phase failed, timed out or was not run;
+ * - `ok`, every other.
+ */
+export const outcomeOf = (job: Job, phases: readonly Phase[], runDir: string): JobOutcome => {
+  const ended = (name: string): string | undefined => phases.findLast((phase) => phase.name === name)?.outcome;
+  if (job.workflow === "implement" || job.workflow === "implement-prd") {
+    const gate = `${job.workflow}:gate` as const;
+    const decided = decisions(path.join(runDir, "out", gate.replace(":", "-")), "gate.json");
+    if (decided["proceed"] === "false" && phases.some((phase) => phase.name === gate && phase.outcome === "success") && wroteNothing(runDir, gate)) {
+      return "skipped";
+    }
+  }
+  if (job.workflow === "merge" && ended("merge:gate") === "success" && decisions(path.join(runDir, "out", "merge-gate"), "gate.json")["decision"] === "wait") {
+    return "skipped";
+  }
+  if (
+    job.workflow === "follow-ups" &&
+    ended("follow-ups:file") === "success" &&
+    ended("follow-ups:conclude") === "success" &&
+    wroteNothing(runDir, "follow-ups:file")
+  ) {
+    return "skipped";
+  }
+  return phases.some((phase) => failedOutcome(phase.outcome)) ? "failed" : "ok";
+};
+
+/**
+ * The worker's notice that `job` has ended (#882): what it was, in which
+ * lane, when it started and ended, how (`outcomeOf`), and its phases with
+ * each outcome in brief (`briefOutcome`), already redacted by `runJob`.
+ */
+export const endedNotice = (
+  job: Job,
+  ending: { readonly startedAt: Date; readonly endedAt: Date; readonly outcome: JobOutcome; readonly phases: readonly Phase[] },
+): EndedNotice => {
+  const { title, branch } = shownOf(job);
+  return {
+    ...heldOf(job),
+    ...(title === undefined ? {} : { title }),
+    ...(branch === undefined ? {} : { branch }),
+    lane: LANES[job.workflow],
+    startedAt: ending.startedAt.toISOString(),
+    endedAt: ending.endedAt.toISOString(),
+    outcome: ending.outcome,
+    phases: ending.phases.slice(-PHASES_MAX).map(({ name, outcome }) => ({ name, outcome: briefOutcome(outcome) })),
+  };
+};
+
+/** What a job carries for the status door to show (#882): its title and its branch, where it has them. */
+const shownOf = (job: Job): { readonly title?: string; readonly branch?: string } => ({
+  ...("title" in job && job.title !== undefined ? { title: job.title } : {}),
+  ...("branch" in job && job.branch !== undefined ? { branch: job.branch } : {}),
+});
 
 /**
  * **A review job**: review on one pull request, in `review.yml`'s order and
@@ -2881,6 +3040,12 @@ export interface HeldDoorEdges {
   readonly drop: (dropped: (job: Job) => boolean) => readonly Job[];
   /** The worker's clock, which a question's `asked` is held to. */
   readonly now?: () => Date;
+  /**
+   * The whole answer (#882), read once any drop is done: the worker's
+   * release, start, hold and lanes, and each job with how far it has got.
+   * Where unset, the answer is each job's id, kind, repository and number alone.
+   */
+  readonly reply?: () => HeldReply;
 }
 
 /**
@@ -2897,7 +3062,9 @@ export interface HeldDoorEdges {
  * either lane (`lanes`) or waiting for the agent lane: this door cannot stop
  * it, and it ends at its next token request. A question naming no
  * instance drops nothing (#601): it only reads. Every other request is
- * answered `200` with each job still held: its id, kind, repository and number.
+ * answered `200` with each job still held: its id, kind, repository and
+ * number, and, where `reply` is given (#882), the worker's release, start,
+ * hold and lanes, and how far each job has got (`HeldReply`).
  */
 export const heldDoor =
   (edges: HeldDoorEdges) =>
@@ -2920,7 +3087,7 @@ export const heldDoor =
     }
     const { instance } = asked;
     if (instance !== undefined) edges.drop((job) => job.instance !== instance);
-    return answer(200, { jobs: edges.held().map(heldOf) });
+    return answer(200, edges.reply?.() ?? { jobs: edges.held().map(heldOf) });
   };
 
 /** A queue, and what it holds. */
@@ -2987,10 +3154,31 @@ interface Held {
   /** The items it is for (`itemsOf`): two jobs sharing one never run at once. */
   readonly items: readonly string[];
   /** Waiting its turn; in the light lane; handed off and waiting for the agent lane; in the agent lane. */
-  state: "queued" | "light" | "waiting" | "agent";
+  state: HeldState;
   /** Ends a hand-off's wait, once it has the agent lane. */
   resume?: () => void;
+  /** When it was queued, and when its work started, in milliseconds (#882). */
+  readonly queuedAt: number;
+  startedAt?: number;
+  /** The phase its work is in now, where it is in one, and since when (#882). */
+  phase?: { readonly name: string; readonly startedAt: number };
+  /** Each phase its work has ended, in brief, the last `PHASES_MAX` (#882). */
+  readonly completed: PhaseOutcome[];
 }
+
+/**
+ * What the queue hands a job's work beside its wait for the agent lane
+ * (#882): when the work started, and where it tells the queue each phase
+ * beginning and ending, which the held door reports.
+ */
+export interface Progress {
+  readonly startedAt: Date;
+  readonly phase: (name: string) => void;
+  readonly ended: (phase: PhaseOutcome) => void;
+}
+
+/** The worker's lanes, by the name the held door reports them by, and how a person reads it. */
+const LANE_LABELS = { agent: "Agent", light: "Light" } as const;
 
 /**
  * How long after the plan's usage limit resets the agent lane opens and the
@@ -3024,6 +3212,12 @@ export interface Lanes extends Queue<Job> {
   readonly limit: (until: Date) => void;
   /** When the agent lane's hold ends, or `undefined` where it is not held. */
   readonly heldUntil: () => Date | undefined;
+  /**
+   * The lanes and every job held, as the held door reports them (#882): each
+   * lane's capacity, how many it runs and whether it is held, and each job's
+   * lane, state, times, phase and the phases it has ended.
+   */
+  readonly report: () => Pick<HeldReply, "lanes" | "jobs">;
 }
 
 /**
@@ -3062,7 +3256,7 @@ export interface Lanes extends Queue<Job> {
  * dropped before its turn is passed over.
  */
 export const lanes = (
-  work: (job: Job, agentLane: () => Promise<void>) => Promise<void>,
+  work: (job: Job, agentLane: () => Promise<void>, progress: Progress) => Promise<void>,
   onError: (error: unknown) => void,
   { clock = REAL_CLOCK, reset = () => {} }: { readonly clock?: HoldClock; readonly reset?: (late: readonly Job[]) => void } = {},
 ): Lanes => {
@@ -3077,6 +3271,19 @@ export const lanes = (
     !entries.slice(0, entries.indexOf(entry)).some((before) => before.items.some((item) => entry.items.includes(item)));
 
   const start = (entry: Held): void => {
+    const startedAt = clock.now();
+    entry.startedAt = startedAt;
+    const progress: Progress = {
+      startedAt: new Date(startedAt),
+      phase: (name) => {
+        entry.phase = { name, startedAt: clock.now() };
+      },
+      ended: (phase) => {
+        entry.completed.push(phase);
+        entry.completed.splice(0, entry.completed.length - PHASES_MAX);
+        if (entry.phase?.name === phase.name) delete entry.phase;
+      },
+    };
     const agentLane = (): Promise<void> => {
       // Only a hand-off waits: any other job is already in the lane it ends in.
       if (entry.state !== "light" || entry.lane !== "hand-off") return Promise.resolve();
@@ -3088,7 +3295,7 @@ export const lanes = (
       });
     };
     void Promise.resolve()
-      .then(() => work(entry.job, agentLane))
+      .then(() => work(entry.job, agentLane, progress))
       .catch(onError)
       .finally(() => {
         entries.splice(entries.indexOf(entry), 1);
@@ -3124,7 +3331,7 @@ export const lanes = (
 
   return {
     add: (job) => {
-      entries.push({ job, lane: LANES[job.workflow], items: itemsOf(job), state: "queued" });
+      entries.push({ job, lane: LANES[job.workflow], items: itemsOf(job), state: "queued", queuedAt: clock.now(), completed: [] });
       pump();
     },
     held: () => entries.map((entry) => entry.job),
@@ -3154,6 +3361,31 @@ export const lanes = (
       });
     },
     heldUntil: () => (until === undefined || clock.now() >= until ? undefined : new Date(until)),
+    report: () => {
+      const paused = until !== undefined && clock.now() < until;
+      const summaries: LaneSummary[] = [
+        { name: "agent", label: LANE_LABELS.agent, capacity: 1, active: agent === undefined ? 0 : 1, paused },
+        { name: "light", label: LANE_LABELS.light, capacity: 1, active: light === undefined ? 0 : 1, paused: false },
+      ];
+      const at = (ms: number): string => new Date(ms).toISOString();
+      const jobs = entries.map((entry): HeldJobDetail => {
+        const { title, branch } = shownOf(entry.job);
+        return {
+          ...heldOf(entry.job),
+          ...(title === undefined ? {} : { title }),
+          ...(branch === undefined ? {} : { branch }),
+          lane: entry.lane,
+          state: entry.state,
+          queuedAt: at(entry.queuedAt),
+          ...(entry.startedAt === undefined ? {} : { startedAt: at(entry.startedAt) }),
+          deadline: entry.job.deadline,
+          ...(entry.state === "queued" ? { blockedByItem: !itemFree(entry) } : {}),
+          ...(entry.phase === undefined ? {} : { phase: { name: entry.phase.name, startedAt: at(entry.phase.startedAt) } }),
+          completedPhases: [...entry.completed],
+        };
+      });
+      return { lanes: summaries, jobs };
+    },
   };
 };
 

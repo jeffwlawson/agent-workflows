@@ -237,7 +237,13 @@ const setup = (
       if (line !== undefined) coalesced.push(line);
     },
   });
-  const held = heldDoor({ secret: WORKER_SECRET, held: queue.held, drop: queue.drop, now: () => new Date(clock.getTime() + (options.workerAhead ?? 0) * MINUTE_MS) });
+  const held = heldDoor({
+    secret: WORKER_SECRET,
+    held: queue.held,
+    drop: queue.drop,
+    now: () => new Date(clock.getTime() + (options.workerAhead ?? 0) * MINUTE_MS),
+    reply: () => ({ version: "9.9.9", startedAt: START.toISOString(), heldUntil: queue.heldUntil()?.toISOString() ?? null, ...queue.report() }),
+  });
   const github: AppGitHub = {
     app: async () => ({ slug: "loop-app", owner: APP_OWNER, permissions: {}, events: [] }),
     installation: async (repo) =>
@@ -1330,6 +1336,7 @@ describe("the follow-ups route", () => {
       deadline: new Date(START.getTime() + (FOLLOW_UPS_MINUTES + MARGIN) * MINUTE_MS).toISOString(),
       repo: REPO,
       pr: 7,
+      branch: "agent/issue-7-a-thing",
       appLogin: "loop-app[bot]",
       variables: expect.objectContaining({ AGENT_MODEL: "a-model" }),
     });
@@ -3472,5 +3479,183 @@ describe("the scan's labels (#823)", () => {
 
     expect((await deliver(s, { action: "created", repositories: [{ full_name: REPO }] }, undefined, "installation")).outcome).toMatch(/^scanned: /);
     expect(s.labelling.writes).toHaveLength(CONVERGED_LABEL_SPECS.length);
+  });
+});
+
+/**
+ * What the status door shows (#882), carried and kept with no read of GitHub
+ * past what the dispatcher makes already: a pull request's title, and a
+ * follow-ups job's branch, read off the delivery or the scan's record; the
+ * worker's notice that a job ended, at the end door beside the start door;
+ * and a read-only snapshot over the worker's real held door.
+ */
+describe("the status door's telemetry", () => {
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const titled = <P extends { pull_request: object }>(payload: P, title: string): P => ({ ...payload, pull_request: { ...payload.pull_request, title } });
+
+  /** An ended notice for `id`, with `change` laid over it, signed as the worker signs it. */
+  const notice = (id: string, change: Record<string, unknown> = {}) => ({
+    id,
+    workflow: "review",
+    repo: REPO,
+    number: 7,
+    branch: "agent/issue-7-a-thing",
+    lane: "agent",
+    startedAt: "2026-10-11T12:01:00.000Z",
+    endedAt: "2026-10-11T12:05:00.000Z",
+    outcome: "ok",
+    phases: [{ name: "review:gate", outcome: "success" }],
+    ...change,
+  });
+  const end = (s: ReturnType<typeof setup>, body: unknown, secret = WORKER_SECRET) => s.dispatcher.ended(tokenRequest(body, secret));
+
+  it("carries a pull request's title from its delivery, on every kind it starts, and a follow-ups job's branch and title from its merge", async () => {
+    const s = setup();
+    expect(await dispatched(s, titled(labelled(), "Fix a thing"))).toMatchObject({ workflow: "review", title: "Fix a thing", branch: "agent/issue-7-a-thing" });
+    expect(await dispatched(s, titled(labelled({ label: MERGE_LABEL }), "Fix a thing"))).toMatchObject({ workflow: "merge", title: "Fix a thing" });
+    expect(await dispatched(s, titled(closed(), "Fix a thing"))).toMatchObject({ workflow: "follow-ups", title: "Fix a thing", branch: "agent/issue-7-a-thing" });
+    expect(await dispatched(s, titled(labelled({ label: FOLLOW_UPS_LABEL, state: "closed" }), "Fix a thing"))).toMatchObject({
+      workflow: "follow-ups",
+      title: "Fix a thing",
+      branch: "agent/issue-7-a-thing",
+    });
+  });
+
+  it("carries no title where the delivery carries none, and refuses no delivery for it", async () => {
+    const job = await dispatched(setup(), labelled());
+    expect(job.workflow).toBe("review");
+    expect("title" in job).toBe(false);
+  });
+
+  it("carries the title the scan's record of an open or merged pull request holds, reading nothing more", async () => {
+    const s = setup();
+    s.repository.items = [pullItem([REVIEW_LABEL], { title: "Fix a thing" }), pullItem([FOLLOW_UPS_LABEL], { number: 8, state: "closed", merged: true, title: "Merged thing", mergedAt: START.toISOString() })];
+    await s.dispatcher.scan();
+
+    const posted = jobsPosted(s);
+    expect(posted.find((job) => job.workflow === "review")).toMatchObject({ title: "Fix a thing" });
+    expect(posted.find((job) => job.workflow === "follow-ups")).toMatchObject({ pr: 8, title: "Merged thing", branch: "agent/issue-7-a-thing" });
+    expect(s.pullsRead).toEqual([]);
+  });
+
+  it("refuses an ended notice whose signature does not verify, 401, and one that is not a notice, 400, keeping neither", async () => {
+    const s = setup();
+    await deliver(s, labelled());
+
+    expect(end(s, notice("job-1"), "someone-elses-secret").status).toBe(401);
+    for (const bad of [notice("job-1", { outcome: "great" }), notice("job-1", { lane: "fast" }), notice("job-1", { endedAt: "soon" }), notice("job-1", { phases: "all" }), { id: "job-1" }]) {
+      expect(end(s, bad).status, JSON.stringify(bad)).toBe(400);
+    }
+    const unparsed = s.dispatcher.ended({ headers: { [SIGNATURE_HEADER]: sign(WORKER_SECRET, "not json") }, body: Buffer.from("not json") });
+    expect(unparsed.status).toBe(400);
+    expect((await s.dispatcher.status()).recent).toEqual([]);
+    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-1", kind: "read" }))).status).toBe(200);
+  });
+
+  it("keeps an ended notice, its phases in brief, and forgets its job at once, so it gets no token again", async () => {
+    const s = setup();
+    await deliver(s, labelled());
+    const long = `failure (exit 1): ${"x".repeat(500)}\nthe second line of a log`;
+
+    const response = end(s, notice("job-1", { outcome: "failed", phases: [{ name: "review", outcome: long }] }));
+
+    expect(response.status).toBe(202);
+    const [kept] = (await s.dispatcher.status()).recent;
+    expect(kept).toMatchObject({ id: "job-1", outcome: "failed", lane: "agent", branch: "agent/issue-7-a-thing" });
+    expect(kept?.phases[0]?.outcome).toHaveLength(200);
+    expect(kept?.phases[0]?.outcome).not.toContain("second line");
+    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-1", kind: "read" }))).status).toBe(404);
+  });
+
+  it("keeps the last 50 ended jobs, newest first", async () => {
+    const s = setup();
+    for (let n = 1; n <= 55; n += 1) expect(end(s, notice(`job-${n}`)).status).toBe(202);
+
+    const { recent } = await s.dispatcher.status();
+    expect(recent).toHaveLength(50);
+    expect(recent[0]?.id).toBe("job-55");
+    expect(recent.at(-1)?.id).toBe("job-6");
+  });
+
+  it("keeps the ended jobs out of the state file, which stays at version 1, and writes the job's removal", async () => {
+    const files = fakeFiles();
+    const s = setup({ files });
+    await deliver(s, labelled());
+    expect(files.held().jobs.map((job) => job.id)).toEqual(["job-1"]);
+
+    end(s, notice("job-1"));
+
+    expect(files.held()).toEqual({ version: 1, asks: [], jobs: [] });
+  });
+
+  it("reads the real held door with a question naming no instance, so a restarted dispatcher's status drops nothing queued", async () => {
+    const s = setup({ queue: true });
+    await deliver(s, titled(labelled({ label: FIX_LABEL }), "Fix a thing"));
+    await deliver(s, issueLabelled(), undefined, "issues");
+    await tick();
+    s.restart();
+
+    const snapshot = await s.dispatcher.status();
+
+    expect(s.queue.held().map((job) => job.id)).toEqual(["job-1", "job-2", "job-3"]);
+    expect(snapshot.worker).toEqual({
+      reachable: true,
+      version: "9.9.9",
+      startedAt: START.toISOString(),
+      heldUntil: null,
+      lanes: [
+        { name: "agent", label: "Agent", capacity: 1, active: 1, paused: false },
+        { name: "light", label: "Light", capacity: 1, active: 0, paused: false },
+      ],
+    });
+    expect(snapshot.active).toEqual([
+      expect.objectContaining({ id: "job-1", workflow: "fix", repo: REPO, number: 7, title: "Fix a thing", branch: "agent/issue-7-a-thing", lane: "agent", state: "agent" }),
+    ]);
+    expect(snapshot.queued.map(({ id, workflow, state, title, blockedByItem }) => ({ id, workflow, state, title, blockedByItem }))).toEqual([
+      { id: "job-2", workflow: "implement", state: "queued", title: "Add a thing", blockedByItem: false },
+      { id: "job-3", workflow: "implement-prd", state: "queued", title: "Add a thing", blockedByItem: true },
+    ]);
+    expect(snapshot.dispatcher).toEqual({ version: "9.9.9", instance: "dispatcher-2", startedAt: START.toISOString() });
+    expect(snapshot.asOf).toBe(START.toISOString());
+  });
+
+  it("says the worker is unreachable, with why, and shows no live job, rather than the jobs it remembers posting", async () => {
+    const s = setup({ queue: true });
+    await deliver(s, labelled());
+    s.worker.down = true;
+
+    const snapshot = await s.dispatcher.status();
+
+    expect(snapshot.worker).toEqual({ reachable: false, error: "the worker could not be reached: connect ECONNREFUSED", heldUntil: null, lanes: [] });
+    expect(snapshot.active).toEqual([]);
+    expect(snapshot.queued).toEqual([]);
+    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-1", kind: "read" }))).status).toBe(200);
+  });
+
+  it("says the worker is unreachable where its held door refuses or answers with something else", async () => {
+    const refusing = setup({ queue: true });
+    refusing.restart("someone-elses-secret");
+    expect((await refusing.dispatcher.status()).worker).toMatchObject({ reachable: false, error: "the worker answered 401" });
+
+    const older = setup();
+    expect((await older.dispatcher.status()).worker).toMatchObject({ reachable: false, error: expect.stringMatching(/^the worker's answer is not one this release reads: /) });
+  });
+
+  it("lists the items at SCAN_DISPATCH_LIMIT, and no other, among the ended jobs it keeps", async () => {
+    const files = fakeFiles();
+    files.disk.set(
+      STATE_PATH,
+      JSON.stringify({
+        version: 1,
+        asks: [
+          { repo: REPO, number: 7, label: REVIEW_LABEL, dispatches: 2, told: true },
+          { repo: REPO, number: 12, label: IMPLEMENT_LABEL, dispatches: 1, told: false },
+        ],
+        jobs: [],
+      }),
+    );
+    const s = setup({ files, queue: true });
+
+    expect((await s.dispatcher.status()).attention).toEqual([{ repo: REPO, number: 7, label: REVIEW_LABEL, dispatches: 2, told: true }]);
   });
 });

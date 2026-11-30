@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { bwrapArgs } from "../engine/bwrap-args.js";
 import { startProxyRelay, type ProxyRelay } from "../engine/proxy-relay.js";
 import type { HostEnvironment } from "../shared/env.js";
-import { sign, SIGNATURE_HEADER, type TokenKind } from "./job.js";
+import { sign, SIGNATURE_HEADER, type EndedNotice, type TokenKind } from "./job.js";
 import type { Git, Launcher, Sandbox, SandboxScript, TokenSource } from "./worker.js";
 
 /**
@@ -83,6 +83,31 @@ export const announceStart = async (tokenUrl: string, secret: string, version: s
     return response.status === 202 ? "the dispatcher is scanning" : `the dispatcher answered ${response.status}`;
   } catch (error) {
     return `the dispatcher could not be reached: ${error instanceof Error ? error.message : String(error)}; it scans at its own start`;
+  }
+};
+
+/** How long the worker waits on the dispatcher's answer to an ended notice before it gives up on it, in milliseconds. */
+export const ENDED_TIMEOUT_MS = 10_000;
+
+/**
+ * Tells the dispatcher's end door (#882), beside its start door: `/ended`
+ * where `tokenUrl` ends `/token`, that a job has ended, signed with the
+ * shared secret. Best effort: answers the line the worker logs, and never
+ * throws, so a dispatcher that is down, slow or refusing costs the job
+ * nothing; it forgets the job at its next scan instead.
+ */
+export const announceEnded = async (tokenUrl: string, secret: string, notice: EndedNotice): Promise<string> => {
+  const body = JSON.stringify(notice);
+  try {
+    const response = await fetch(new URL("ended", tokenUrl), {
+      method: "POST",
+      headers: { "content-type": "application/json", [SIGNATURE_HEADER]: sign(secret, body) },
+      body,
+      signal: AbortSignal.timeout(ENDED_TIMEOUT_MS),
+    });
+    return response.status >= 200 && response.status < 300 ? "the dispatcher has it" : `the dispatcher answered ${response.status}`;
+  } catch (error) {
+    return `the dispatcher could not be reached: ${error instanceof Error ? error.message : String(error)}; it forgets the job at its next scan`;
   }
 };
 

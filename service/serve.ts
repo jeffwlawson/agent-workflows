@@ -9,8 +9,8 @@ import { appGaps, createDispatcher, parseOwners, type AppRecord, type DoorReques
 import { liveAppGitHub } from "./github-app.js";
 import type { Job } from "./job.js";
 import { FLEET_DEFAULTS, REPOSITORY_ONLY, type DISPATCHER, type WORKER } from "./settings.js";
-import { admit, heldDoor, jobDoor, lanes, runJob, SUMMARY_FILE } from "./worker.js";
-import { announceStart, installCli, liveGit, liveLauncher, liveSandbox, liveTokens, routeThroughProxy } from "./worker-live.js";
+import { admit, endedNotice, heldDoor, jobDoor, lanes, outcomeOf, runJob, SUMMARY_FILE, type Progress } from "./worker.js";
+import { announceEnded, announceStart, installCli, liveGit, liveLauncher, liveSandbox, liveTokens, routeThroughProxy } from "./worker-live.js";
 
 /**
  * The service's two processes behind HTTP. The dispatcher's two doors, each
@@ -197,6 +197,12 @@ export const serveDispatcher = async (
         log(`the worker's start: ${response.status}${response.status === 202 ? ", scanning" : ` ${response.body}`}`);
         return response;
       },
+      // A job's end (#882), beside its start: kept for the status door, and the job forgotten.
+      "/ended": async (request) => {
+        const response = dispatcher.ended(request);
+        if (response.status !== 202) log(`an ended notice: ${response.status} ${response.body}`);
+        return response;
+      },
     },
     log,
   );
@@ -276,7 +282,8 @@ export const serveWorker = async (settings: InputValues<typeof WORKER>, stdout: 
     AGENT_SANDBOX_PROXY: settings.AGENT_SANDBOX_PROXY,
   };
 
-  const work = async (job: Job, agentLane: () => Promise<void>): Promise<void> => {
+  const startedAt = new Date();
+  const work = async (job: Job, agentLane: () => Promise<void>, progress: Progress): Promise<void> => {
     const runDir = path.join(settings.WORK_DIR, "runs", `${new Date().toISOString().replace(/[:.]/g, "-")}-${job.id}`);
     fs.mkdirSync(runDir, { recursive: true });
     log(`job ${job.id}: ${job.workflow} on ${job.repo}#${"issue" in job ? job.issue : "headSha" in job ? `${job.pr} at ${job.headSha}` : job.pr}, in ${runDir}`);
@@ -299,8 +306,14 @@ export const serveWorker = async (settings: InputValues<typeof WORKER>, stdout: 
         queue.limit(until);
         log(`job ${job.id}: the plan's usage limit stopped its agent; no agent job starts until ${queue.heldUntil()?.toISOString() ?? until.toISOString()}`);
       },
+      // What the held door reports of it as it runs (#882).
+      onPhase: progress.phase,
+      onPhaseEnded: progress.ended,
     });
     log(`job ${job.id}: ended. ${phases.map(({ name, outcome }) => `${name}: ${outcome}`).join("; ")}. Its summary: ${path.join(runDir, SUMMARY_FILE)}`);
+    // Best effort, and not waited on: the next job need not wait for the dispatcher's answer.
+    const notice = endedNotice(job, { startedAt: progress.startedAt, endedAt: new Date(), outcome: outcomeOf(job, phases, runDir), phases });
+    void announceEnded(settings.DISPATCHER_TOKEN_URL, settings.WORKER_SECRET, notice).then((said) => log(`job ${job.id}: ${notice.outcome}, told: ${said}`));
   };
   const queue = lanes(work, (error) => log(`a job failed: ${error instanceof Error ? error.message : String(error)}`), {
     // At the reset the dispatcher is asked to scan, as at the worker's start,
@@ -326,6 +339,7 @@ export const serveWorker = async (settings: InputValues<typeof WORKER>, stdout: 
   const held = heldDoor({
     secret: settings.WORKER_SECRET,
     held: queue.held,
+    reply: () => ({ version: VERSION, startedAt: startedAt.toISOString(), heldUntil: queue.heldUntil()?.toISOString() ?? null, ...queue.report() }),
     drop: (dropped) => {
       const gone = queue.drop(dropped);
       // A dispatcher restarted since it queued them knows none of their ids (#597).

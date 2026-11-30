@@ -7,9 +7,9 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SANDBOX_WORKTREE } from "../../engine/bwrap-args.js";
 import { RELAY_PORT } from "../../engine/proxy-relay.js";
-import { announceStart, installCli, liveGit, liveSandbox, liveTokens, routeThroughProxy, sandboxShell, SETUP_SHELL } from "../../service/worker-live.js";
+import { announceEnded, announceStart, installCli, liveGit, liveSandbox, liveTokens, routeThroughProxy, sandboxShell, SETUP_SHELL } from "../../service/worker-live.js";
 import type { SandboxVariable } from "../../service/worker.js";
-import { sign, SIGNATURE_HEADER } from "../../service/job.js";
+import { parseEndedNotice, sign, SIGNATURE_HEADER, type EndedNotice } from "../../service/job.js";
 import { gitEnvironment, hostEnvironment, PROXY_VARIABLES, type HostEnvironment } from "../../shared/env.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 
@@ -644,5 +644,49 @@ describe("announceStart", () => {
       throw new Error("connect ECONNREFUSED");
     });
     expect(await announceStart(`http://${DOOR}/token`, "secret", "9.9.9")).toBe("the dispatcher could not be reached: connect ECONNREFUSED; it scans at its own start");
+  });
+});
+
+describe("announceEnded", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const NOTICE: EndedNotice = {
+    id: "job-1",
+    workflow: "review",
+    repo: "owner/repo",
+    number: 7,
+    title: "Fix a thing",
+    branch: "agent/issue-7-a-thing",
+    lane: "agent",
+    startedAt: "2026-10-11T12:01:00.000Z",
+    endedAt: "2026-10-11T12:05:00.000Z",
+    outcome: "ok",
+    phases: [{ name: "review:gate", outcome: "success" }],
+  };
+
+  it("posts the notice, signed, to `/ended` beside the token door, which reads it back whole", async () => {
+    const asked: { url: string; signed: boolean; notice: unknown }[] = [];
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      const body = String(init.body);
+      asked.push({ url: url.toString(), signed: (init.headers as Record<string, string>)[SIGNATURE_HEADER] === sign("secret", body), notice: parseEndedNotice(JSON.parse(body)) });
+      return new Response("{}", { status: 202 });
+    });
+
+    expect(await announceEnded(`http://${DOOR}/token`, "secret", NOTICE)).toBe("the dispatcher has it");
+    expect(asked).toEqual([{ url: `http://${DOOR}/ended`, signed: true, notice: NOTICE }]);
+  });
+
+  it("says so, and does not throw, where the dispatcher refuses it or cannot be reached", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 400 }));
+    expect(await announceEnded(`http://${DOOR}/token`, "secret", NOTICE)).toBe("the dispatcher answered 400");
+
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("connect ECONNREFUSED");
+    });
+    expect(await announceEnded(`http://${DOOR}/token`, "secret", NOTICE)).toBe(
+      "the dispatcher could not be reached: connect ECONNREFUSED; it forgets the job at its next scan",
+    );
   });
 });

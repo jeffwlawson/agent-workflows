@@ -148,7 +148,7 @@ export const liveAppGitHub = (appId: string, privateKey: string): AppGitHub & Fl
 
   /** A pull request's record as GitHub gives it, read into what the dispatcher compares, or `undefined` where a field is missing. */
   const pullOf = (value: unknown): HeadPull | undefined => {
-    const { number, state, merged, merged_at: mergedAt, draft, head, base, labels } = record(value);
+    const { number, title, state, merged, merged_at: mergedAt, draft, head, base, labels } = record(value);
     const { ref: branch, sha: headSha, repo: headRepo } = record(head);
     const baseRef = record(base)["ref"];
     if (typeof number !== "number" || typeof state !== "string" || typeof branch !== "string" || typeof headSha !== "string" || typeof baseRef !== "string") {
@@ -157,6 +157,8 @@ export const liveAppGitHub = (appId: string, privateKey: string): AppGitHub & Fl
     const headName = record(headRepo)["full_name"];
     return {
       number,
+      // Shown by the status door (#882), from the record already read.
+      ...(typeof title === "string" && title !== "" ? { title } : {}),
       state,
       // A pull request's own record says `merged`; a list's carries `merged_at` alone.
       merged: merged === true || (typeof mergedAt === "string" && mergedAt !== ""),

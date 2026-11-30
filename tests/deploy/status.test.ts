@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { type DispatcherState, serialiseState } from "../../service/dispatcher-state.js";
+import type { HeldReply } from "../../service/job.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 import { copyDeployTree } from "./tree.js";
 
@@ -212,6 +213,78 @@ describe("status.sh, what the loop is running now", () => {
     expect(code).toBe(0);
     expect(output).toContain(line);
     expect(output).toContain("records 2 dispatched job(s)");
+  });
+
+  /** The held door's whole answer since #882, as a worker of this release gives it. */
+  const ENRICHED: HeldReply = {
+    version: "9.9.9",
+    startedAt: "2026-11-05T08:00:00.000Z",
+    heldUntil: "2026-11-05T13:02:00.000Z",
+    lanes: [
+      { name: "agent", label: "Agent", capacity: 1, active: 0, paused: true },
+      { name: "light", label: "Light", capacity: 1, active: 1, paused: false },
+    ],
+    jobs: [
+      {
+        id: "job-c",
+        workflow: "update-branch",
+        repo: "owner/repo",
+        number: 20,
+        title: "Refresh\u001b[31m it",
+        branch: "agent/issue-9-x",
+        lane: "hand-off",
+        state: "waiting",
+        queuedAt: "2026-11-05T09:00:00.000Z",
+        startedAt: "2026-11-05T09:01:00.000Z",
+        deadline: "2026-11-05T11:00:00.000Z",
+        phase: { name: "waiting for the agent lane", startedAt: "2026-11-05T09:03:00.000Z" },
+        completedPhases: [{ name: "update-branch:merge", outcome: "success" }],
+      },
+      {
+        id: "job-d",
+        workflow: "merge",
+        repo: "owner/repo",
+        number: 21,
+        lane: "light",
+        state: "light",
+        queuedAt: "2026-11-05T09:02:00.000Z",
+        startedAt: "2026-11-05T09:04:00.000Z",
+        deadline: "2026-11-05T11:00:00.000Z",
+        phase: { name: "merge:gate\nforged line", startedAt: "2026-11-05T09:04:01.000Z" },
+        completedPhases: [],
+      },
+      { id: "job-a", workflow: "implement", repo: "owner/repo", number: 12, lane: "agent", state: "queued", queuedAt: "2026-11-05T09:05:00.000Z", deadline: "2026-11-05T11:00:00.000Z", blockedByItem: false },
+      { id: "job-e", workflow: "fix", repo: "owner/repo", number: 20, lane: "agent", state: "queued", queuedAt: "2026-11-05T09:06:00.000Z", deadline: "2026-11-05T11:00:00.000Z", blockedByItem: true },
+    ],
+  };
+
+  it("reads the held door's whole answer, printing each job's state and phase, and the usage limit's hold, one line each", () => {
+    const root = setUp({ held: { status: 200, body: ENRICHED } });
+    const { status: code, output } = status(root);
+
+    expect(code).toBe(0);
+    expect(output).toContain(
+      [
+        "\n== The worker",
+        "  the worker answers, and holds 4 job(s), in the order they arrived (running or queued):",
+        "    update-branch on owner/repo#20, job job-c, waiting for the agent lane since 2026-11-05T09:03:00.000Z",
+        "    merge on owner/repo#21, job job-d, running in the light lane, in merge:gate forged line since 2026-11-05T09:04:01.000Z",
+        "    implement on owner/repo#12, job job-a, queued",
+        "    fix on owner/repo#20, job job-e, queued, behind an earlier job for its item",
+        "  the plan's usage limit holds its agent lane until 2026-11-05T13:02:00.000Z: no agent job starts before then",
+        "",
+      ].join("\n"),
+    );
+    expect(output).not.toContain("cannot tell: the");
+  });
+
+  it("says the usage limit's hold where the worker holds no job, and nothing of it where there is none", () => {
+    const holding = status(setUp({ held: { status: 200, body: { ...ENRICHED, jobs: [] } } })).output;
+    expect(holding).toContain("  the worker answers, and holds no job\n  the plan's usage limit holds its agent lane until 2026-11-05T13:02:00.000Z");
+
+    const open = status(setUp({ held: { status: 200, body: { ...ENRICHED, heldUntil: null } } })).output;
+    expect(open).toContain("holds 4 job(s)");
+    expect(open).not.toContain("usage limit");
   });
 
   it("says the worker holds no job where it holds none", () => {

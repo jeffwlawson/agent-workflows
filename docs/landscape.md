@@ -667,7 +667,7 @@ reached **General Availability on 2026-10-28**
 |---|:--:|:--:|
 | Label trigger | ✅ | ✅ |
 | Agent job holds no write credential | ✅ | ✅ |
-| Threat detection between agent output and the write | ✅ | ❌ (the publish job checks the bundle against what the gate read; it does not scan content) |
+| Threat detection between agent output and the write | ✅ | ❌ (deterministic sanitisation and secret scanning of the hand-over's text and the bundle's commits run in publish, ADR 0006 as amended for #890; model-based detection, #392, does not) |
 | Network firewall around the agent | ✅ | 🟡 (egress-allowlist proxy inside `bwrap` on the service; none on Actions) |
 | Several engines | ✅ | ❌ (#367) |
 | Runs on a Claude subscription | ❌ | ✅ |

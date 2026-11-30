@@ -83,6 +83,49 @@ describe("clean", () => {
       expect(clean(text)).toBe(text);
     });
 
+    it("leaves a fenced block alone, so a suggestion commits as written", () => {
+      const text = "Use this:\n\n```suggestion\nconst id = match![1];\nreturn <img src={src} />;\n```\n";
+      expect(clean(text)).toBe(text);
+    });
+
+    it("leaves a tilde fence and a fence left open to the end alone", () => {
+      for (const text of ["~~~ts\nconst a = b![0];\n~~~", "```\nconst a = b![0];\n<source />"]) {
+        expect(clean(text)).toBe(text);
+      }
+    });
+
+    it("leaves a code span alone, single or double backticked", () => {
+      const text = "Write `match![1]`, ``a ` b![0]`` or `<img>` there.";
+      expect(clean(text)).toBe(text);
+    });
+
+    it("still cleans comments and invisible characters inside code", () => {
+      expect(clean("```\na<!-- x -->b\u200bc\n```")).toBe("```\nabc\n```");
+    });
+
+    it("makes an image plain text after a fenced block and between code spans", () => {
+      expect(clean("```\nb![0]\n```\n![x](e)")).toBe("```\nb![0]\n```\n!\\[x](e)");
+      expect(clean("`a` ![x](e) `b`")).toBe("`a` !\\[x](e) `b`");
+    });
+
+    // Where GitHub could read the code differently from `clean`, nothing is
+    // taken for code: the image stays plain text, at the cost of code.
+    it.each([
+      ["a fence indented into a list item, which an unindented line ends", "- a\n\n  ```\n![x](e)\n  ```", "- a\n\n  ```\n!\\[x](e)\n  ```"],
+      ["a fence indented by a space, whose closer reads as an opener", " ```\nok\n```\n![x](e)\n```", " ```\nok\n```\n!\\[x](e)\n```"],
+      ["a fence in a blockquote", "> ```\n![x](e)\n```", "> ```\n!\\[x](e)\n```"],
+      ["a fence ended by a lone carriage return", "```\nok\r```\r![x](e)\n```", "```\nok\r```\r!\\[x](e)\n```"],
+      ["a backtick fence whose info string holds a backtick", "```a`b\n![x](e)\n```", "```a`b\n!\\[x](e)\n```"],
+      ["a fence inside an HTML block", "<pre>\n\n```\n</pre>\n\n![x](e)\n```", "<pre>\n\n```\n</pre>\n\n!\\[x](e)\n```"],
+      ["a code span inside an HTML tag's attribute", '<span title="`">![x](e)`', '<span title="`">!\\[x](e)`'],
+      ["a code span after a tag over two lines", '<span title="\n`">![x](e)`', '<span title="\n`">!\\[x](e)`'],
+      ["a code span that pairs across lines", "`a\nb` ![x](e) `c`", "`a\nb` !\\[x](e) `c`"],
+      ["an escaped backtick", "\\`` a ` ![x](e) `", "\\`` a ` !\\[x](e) `"],
+      ["a code span in a table row, which a pipe splits", "`a|![x](e)|b`", "`a|!\\[x](e)|b`"],
+    ])("makes an image plain text despite %s", (_case, text, cleaned) => {
+      expect(clean(text)).toBe(cleaned);
+    });
+
     it("leaves no Markdown image opener and no image tag in anything", () => {
       for (const text of ["![", "!![[", "!<!---->[", "<img", "<<img", "</picture>", "!\u200b["]) {
         const cleaned = clean(text);

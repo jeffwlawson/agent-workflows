@@ -6,8 +6,8 @@
 # install-unraid.sh would make (#691), with the same drift check and create step
 # (dispatcher-container.sh). Its key, firewall and settings are left as they
 # are, except that a service.env with no STATE_FILE gains the one line the
-# install writes, and one with no STATUS_PORT gains the status door's (#886)
-# unless agent-service.conf sets STATUS_PORT="". Where STATUS_PORT is set, it
+# install writes, and one with no STATUS_PORT, or another one, gains the status
+# door's (#886) unless agent-service.conf sets STATUS_PORT="". Where STATUS_PORT is set, it
 # publishes the status door to the tailnet with Tailscale Serve, as the install
 # does, leaving the Funnel as it is. It asks for no secret. Also moves it back: name the earlier
 # version and its tarball.
@@ -128,9 +128,21 @@ if ! grep -q '^STATE_FILE=' "$ENV_FILE"; then
   add_setting "$DISPATCHER_STATE_LINE" "so the dispatcher keeps its jobs and scan counts across a restart"
 fi
 # The status door (#886), the same way: added where it is on and service.env
-# names no STATUS_PORT, so the drift check below recreates the container with it.
-if [ -n "$DISPATCHER_STATUS_LINE" ] && ! grep -q '^STATUS_PORT=' "$ENV_FILE"; then
-  add_setting "$DISPATCHER_STATUS_LINE" "so the dispatcher opens its status door"
+# names no STATUS_PORT, and replaced where it names another, since Serve below
+# proxies to agent-service.conf's: either way the drift check below recreates
+# the container with it.
+if [ -n "$DISPATCHER_STATUS_LINE" ]; then
+  had=$(grep '^STATUS_PORT=' "$ENV_FILE" || true)
+  if [ -z "$had" ]; then
+    add_setting "$DISPATCHER_STATUS_LINE" "so the dispatcher opens its status door"
+  elif [ "$had" != "$DISPATCHER_STATUS_LINE" ]; then
+    # Each such line replaced where it stands, the value read from the
+    # environment rather than written into a program; written back over the
+    # same file, so it keeps its mode 600.
+    replaced=$(LINE=$DISPATCHER_STATUS_LINE awk '/^STATUS_PORT=/ { print ENVIRON["LINE"]; next } { print }' "$ENV_FILE")
+    printf '%s\n' "$replaced" >"$ENV_FILE"
+    echo "  changed    $(paste -sd, - <<<"$had") to $DISPATCHER_STATUS_LINE in $ENV_FILE, so the dispatcher opens its status door where Serve points"
+  fi
 fi
 dispatcher_state_dir
 wrong=$(dispatcher_drift | paste -sd, -)

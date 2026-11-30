@@ -94,11 +94,14 @@ const pausedLanes = (worker) => {
 
 /**
  * The top bar's pill: `Disconnected` where the browser has lost the event
- * stream, `Worker unreachable` where the dispatcher has lost the worker,
- * `Agent lane paused` while a lane is held, `Online` otherwise.
+ * stream, `Connecting` where it is open but no snapshot has come yet (the
+ * door's first one can wait on a worker that does not answer), `Worker
+ * unreachable` where the dispatcher has lost the worker, `Agent lane paused`
+ * while a lane is held, `Online` otherwise.
  */
 export const connectionPill = (snapshot, connected) => {
-  if (!connected || snapshot === undefined) return { state: "disconnected", text: "Disconnected" };
+  if (!connected) return { state: "disconnected", text: "Disconnected" };
+  if (snapshot === undefined) return { state: "connecting", text: "Connecting" };
   if (!snapshot.worker.reachable) return { state: "unreachable", text: "Worker unreachable" };
   const paused = [...pausedLanes(snapshot.worker)];
   if (paused.length > 0) return { state: "paused", text: `${paused.map((name) => laneLabel(name, snapshot.worker.lanes)).join(", ")} paused` };
@@ -112,12 +115,14 @@ export const connectionPill = (snapshot, connected) => {
  * as `last update 12s ago`), the dispatcher has lost the worker (with its
  * error), or a usage limit holds a lane (with when it resets, `until`, which
  * the board counts down). A disconnected board's snapshot is stale, so it
- * says only that.
+ * says only that. An open stream with no snapshot yet has lost nothing, so it
+ * shows none (the pill says `Connecting`).
  */
 export const banners = (snapshot, { connected, lastUpdate }) => {
-  if (!connected || snapshot === undefined) {
+  if (!connected) {
     return [{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", ...(lastUpdate === undefined ? {} : { since: lastUpdate }) }];
   }
+  if (snapshot === undefined) return [];
   const worker = snapshot.worker;
   if (!worker.reachable) return [{ kind: "unreachable", text: `Worker unreachable: ${worker.error}` }];
   const paused = [...pausedLanes(worker)];

@@ -322,7 +322,6 @@ describe("the top bar's pill", () => {
     const paused = snapshot({ worker: { reachable: true, version: "9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: "2026-11-30T12:00:00.000Z", lanes: [{ ...LANES[0]!, paused: true }] } });
 
     expect(connectionPill(snapshot(), false).text).toBe("Disconnected");
-    expect(connectionPill(undefined, true).text).toBe("Disconnected");
     expect(connectionPill(snapshot({ worker: { reachable: false, error: "ECONNREFUSED", heldUntil: null, lanes: [] } }), true).text).toBe("Worker unreachable");
     expect(connectionPill(paused, true)).toEqual({ state: "paused", text: "Agent lane paused" });
     expect(connectionPill(snapshot(), true)).toEqual({ state: "online", text: "Online" });
@@ -466,8 +465,15 @@ describe("a dropped stream", () => {
     expect(banners(snapshot({ worker: unreachableWorker }), { connected: false, lastUpdate: "2026-11-30T10:05:00.000Z" })).toEqual([
       { kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", since: "2026-11-30T10:05:00.000Z" },
     ]);
-    expect(banners(undefined, { connected: true })).toEqual([{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting." }]);
+    expect(banners(undefined, { connected: false })).toEqual([{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting." }]);
     expect(connectionPill(snapshot(), false)).toEqual({ state: "disconnected", text: "Disconnected" });
+    expect(connectionPill(undefined, false)).toEqual({ state: "disconnected", text: "Disconnected" });
+  });
+
+  // fu-6117b381: the door's first event can wait HELD_TIMEOUT_MS for a worker that never answers.
+  it("says Connecting, with no banner, while the stream is open but has sent no snapshot yet", () => {
+    expect(banners(undefined, { connected: true })).toEqual([]);
+    expect(connectionPill(undefined, true)).toEqual({ state: "connecting", text: "Connecting" });
   });
 });
 

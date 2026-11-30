@@ -1431,9 +1431,9 @@ the Funnel.
 
 **The status door** ([*The status door*](#the-status-door), above) is on here, though the package
 leaves `STATUS_PORT` empty: `install-unraid.sh` writes `STATUS_PORT=8792` into `service.env`, an
-upgrade adds that line to a `service.env` without one and recreates the container for it, and both
-publish the door to the tailnet alone with **Tailscale Serve**, never the Funnel, where it is not
-already so:
+upgrade adds that line to a `service.env` without one, or replaces one naming another port, and
+recreates the container for it, and both publish the door to the tailnet alone with **Tailscale
+Serve**, never the Funnel, where it is not already so:
 
 ```bash
 tailscale serve --bg --https=8792 http://127.0.0.1:8792

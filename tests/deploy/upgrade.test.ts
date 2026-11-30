@@ -1720,6 +1720,29 @@ describe("the status door on Unraid (#886)", { concurrent: true }, () => {
     expect(tailscaleChanges(calls)).toEqual(["tailscale serve --bg --https=8443 http://127.0.0.1:8800"]);
   });
 
+  it("moves the door to agent-service.conf's STATUS_PORT where service.env names another, so the container and Serve agree", async () => {
+    const root = setUp({ conf: "PACKAGE_SOURCE=owner/repo\nSTATUS_PORT=8800" });
+    const { status, output, calls } = await upgrade(root);
+
+    expect(status).toBe(0);
+    expect(serviceEnv(root)).toBe(`${SERVICE_ENV_BEFORE_STATUS}STATUS_PORT=8800\n`);
+    expect(output).toContain(`changed    STATUS_PORT=8792 to STATUS_PORT=8800 in ${root}/appdata/service.env, so the dispatcher opens its status door where Serve points`);
+    expect(output).toContain("removed    agent-dispatcher, whose settings differed");
+    expect(containerFile(root, "env")).toContain("STATUS_PORT=8800\n");
+    expect(containerFile(root, "env")).not.toContain("STATUS_PORT=8792");
+    expect(tailscaleChanges(calls)).toEqual(["tailscale serve --bg --https=8792 http://127.0.0.1:8800"]);
+  });
+
+  it("leaves the line where service.env already names agent-service.conf's STATUS_PORT", async () => {
+    const root = setUp({ conf: "PACKAGE_SOURCE=owner/repo\nSTATUS_PORT=8800", serviceEnv: `${SERVICE_ENV_BEFORE_STATUS}STATUS_PORT=8800\n` });
+    const { status, output, calls } = await upgrade(root);
+
+    expect(status).toBe(0);
+    expect(serviceEnv(root)).toBe(`${SERVICE_ENV_BEFORE_STATUS}STATUS_PORT=8800\n`);
+    expect(output).not.toContain("changed    STATUS_PORT");
+    expect(calls.filter((call) => /^docker (rm|run -d|restart)/.test(call))).toEqual(["docker restart agent-dispatcher"]);
+  });
+
   // A Serve that fails is said, but leaves --restart's status alone: the
   // dispatcher did restart, and the check after it is what fails, naming the door.
   it("refuses to publish the door on the Funnel's port, leaving the Funnel as it is", async () => {

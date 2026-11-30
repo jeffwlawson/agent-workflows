@@ -39,8 +39,9 @@
 # The dispatcher's status door (ADR 0014): the read-only Priority Board, on
 # loopback at STATUS_PORT, published to the tailnet alone by Tailscale Serve on
 # SERVE_PORT, never on the Funnel. On by default: the install and each upgrade
-# add STATUS_PORT to service.env where it is missing, recreate the container,
-# and run `tailscale serve --bg --https=SERVE_PORT http://127.0.0.1:STATUS_PORT`
+# write STATUS_PORT into service.env where it is missing or differs, recreate
+# the container, and run
+# `tailscale serve --bg --https=SERVE_PORT http://127.0.0.1:STATUS_PORT`
 # where it is not already so; the check asks its /health and `tailscale serve
 # status`. Open it at https://<this server's Tailscale name>:SERVE_PORT, from a
 # machine on the tailnet. It has no login: SERVE_PORT may not be FUNNEL_PORT.

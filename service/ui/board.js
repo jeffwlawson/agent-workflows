@@ -72,7 +72,9 @@ const STATE_WORDS = {
  * show their skipped jobs, the repository filtered to, the server's clock,
  * and the `#job-<id>` still to be found.
  */
-const state = { snapshot: undefined, lastUpdate: undefined, connected: false, open: new Set(), showSkipped: new Set(), repo: ALL_REPOSITORIES, skew: 0, seek: undefined };
+// `connected` starts true, so a page load says Connecting rather than flashing Disconnected
+// before the stream opens; the stream's first error sets it false.
+const state = { snapshot: undefined, lastUpdate: undefined, connected: true, open: new Set(), showSkipped: new Set(), repo: ALL_REPOSITORIES, skew: 0, seek: undefined };
 
 const now = () => Date.now() + state.skew;
 

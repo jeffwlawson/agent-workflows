@@ -116,7 +116,7 @@ export function laneSummaries(lanes: readonly LaneSummary[]): readonly LaneSumma
 export function connectionPill(
   snapshot: StatusSnapshot | undefined,
   connected: boolean,
-): { readonly state: "online" | "paused" | "unreachable" | "disconnected"; readonly text: string };
+): { readonly state: "online" | "connecting" | "paused" | "unreachable" | "disconnected"; readonly text: string };
 export const ALL_REPOSITORIES: "";
 export function buildBoard(snapshot: StatusSnapshot, options?: { readonly repo?: string }): Board;
 export function banners(snapshot: StatusSnapshot | undefined, state: { readonly connected: boolean; readonly lastUpdate?: string | undefined }): readonly Banner[];

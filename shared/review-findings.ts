@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Code } from "./clean.js";
 import { asRecord, asString } from "./common.js";
 import { unquotePath } from "./diff-lines.js";
 import { PACKAGE_NAME, VERSION } from "./manifest.js";
@@ -225,13 +226,20 @@ export interface Finding {
   /** Last line of the range — the only line when `startLine` is absent. */
   readonly line: number;
   /**
-   * First line of a multi-line range. Needed when a ```suggestion block
-   * replaces more than one line: GitHub applies the suggestion to exactly
+   * First line of a multi-line range. Needed when a `suggestion` replaces
+   * more than one line: GitHub applies the suggestion to exactly
    * `startLine..line`, so a stale sentence spanning two lines cannot be fixed
    * from a single-line anchor.
    */
   readonly startLine?: number;
   readonly body: string;
+  /**
+   * The exact replacement for lines `startLine..line` (or `line` alone), as
+   * code and apart from `body` (#917). Publish fences it (`suggestionBlock`),
+   * so the loop knows where the code is and posts it as written rather than
+   * cleaned as prose. Absent where the model suggested no change.
+   */
+  readonly suggestion?: string;
   /**
    * Always present after parsing, defaulted rather than required — see
    * `DEFAULT_SEVERITY`. Read by the record's ordering and, through the
@@ -494,7 +502,7 @@ export const withoutOpeningLabel = (body: string): string => {
  * to the first line break.
  *
  * Up to the line break rather than the whole body, which is what keeps a
- * ```suggestion block out of the one-line surfaces this feeds. The body is
+ * code block out of the one-line surfaces this feeds. The body is
  * where the evidence and the fix live; a list wants the claim and a way to
  * reach the rest.
  *
@@ -788,6 +796,10 @@ export const parseFinding = (value: unknown): Finding => {
   }
 
   const body = asString(record["body"] ?? record["comment"], "finding body");
+  const suggestion = record["suggestion"];
+  if (suggestion !== undefined && suggestion !== null && typeof suggestion !== "string") {
+    throw new Error("finding suggestion must be a string");
+  }
   const rawTitle = record["title"];
   const title = typeof rawTitle === "string" && rawTitle.trim() !== "" ? rawTitle : openingClaim(body);
 
@@ -797,6 +809,7 @@ export const parseFinding = (value: unknown): Finding => {
     line,
     ...(startLine === undefined ? {} : { startLine }),
     body,
+    ...(typeof suggestion === "string" ? { suggestion } : {}),
     severity: parseSeverity(record["severity"]),
     // No rating to read is not a `medium` one: it meets every threshold, so a
     // rating the model left out can never turn a finding into a minor one.
@@ -1009,6 +1022,8 @@ export interface HandedFinding {
   readonly path: string;
   readonly line: number;
   readonly startLine?: number | undefined;
+  /** `Finding.suggestion`, as the model wrote it: publish reads it as `Code` (`PublishedFinding`). */
+  readonly suggestion?: string | undefined;
   readonly previouslyMissed: boolean;
   /**
    * Set where the finding meets every threshold whatever `severity` says
@@ -1019,6 +1034,14 @@ export interface HandedFinding {
    */
   readonly alwaysMeets?: true | undefined;
 }
+
+/**
+ * A finding as `review:publish` read it back (`review/hand-over.ts`): its
+ * suggestion is `Code`, read as code is (#917), which is the only type the
+ * fence is written around. So text read as prose cannot be fenced as a
+ * suggestion, nor a suggestion posted where prose goes.
+ */
+export type PublishedFinding = Omit<HandedFinding, "suggestion"> & { readonly suggestion?: Code | undefined };
 
 /** The placed findings, as the runner hands them over: one each, in order. */
 export const findingsHandOver = (placed: readonly PlacedFinding[]): HandedFinding[] =>
@@ -1031,6 +1054,7 @@ export const findingsHandOver = (placed: readonly PlacedFinding[]): HandedFindin
     path: finding.path,
     line: finding.line,
     ...(finding.startLine === undefined ? {} : { startLine: finding.startLine }),
+    ...(finding.suggestion === undefined ? {} : { suggestion: finding.suggestion }),
     previouslyMissed: isPreviouslyMissed(finding),
     ...(finding.alwaysMeets === true ? { alwaysMeets: true as const } : {}),
   }));
@@ -1050,8 +1074,46 @@ export interface ReviewThread {
 }
 
 /**
+ * The most backticks a suggestion's fence is written with. A suggestion is
+ * fenced one backtick longer than the longest run in it, so nothing in it
+ * closes the fence; past this a renderer is no longer trusted to read the
+ * fence as one (the hazard #835 names for the red check's report), so a
+ * suggestion that would need more is left out rather than posted broken.
+ */
+export const SUGGESTION_FENCE_LIMIT = 10;
+
+/**
+ * A finding's suggested change as its thread carries it (#917): **the loop
+ * writes the fence**, around `Code` it does not otherwise change, so a mention,
+ * a link, an image or a comment in it is posted as written and renders as the
+ * characters it is. The fence is at least three backticks and one longer than
+ * any run in the code. One a renderer would not read (`SUGGESTION_FENCE_LIMIT`)
+ * leaves the suggestion out, and says so in a line of the loop's own.
+ *
+ * A file-level thread has no lines for a suggestion to replace, so there the
+ * change is posted as an ordinary code block, under a line saying which lines
+ * it was for: still the change, and nothing a click would apply to the wrong
+ * place.
+ */
+const suggestionBlock = (finding: PublishedFinding & { readonly suggestion: Code }): string => {
+  const { suggestion } = finding;
+  const longest = Math.max(0, ...[...suggestion.matchAll(/`+/g)].map((run) => run[0].length));
+  const length = Math.max(3, longest + 1);
+  if (length > SUGGESTION_FENCE_LIMIT) {
+    return `_A suggested change was left out: it holds a run of ${longest} backticks, so its fence would need ${length}, more than the ${SUGGESTION_FENCE_LIMIT} a suggestion is posted with._`;
+  }
+  const fence = "`".repeat(length);
+  const content = suggestion.replace(/\r?\n$/, "");
+  const lines = content === "" ? [] : [content];
+  if (finding.placement === "line") return [`${fence}suggestion`, ...lines, fence].join("\n");
+  const range = finding.startLine === undefined ? `line ${finding.line}` : `lines ${finding.startLine}-${finding.line}`;
+  return [`_The suggested replacement for ${range}:_`, "", fence, ...lines, fence].join("\n");
+};
+
+/**
  * The thread text: the **badge**, the finding as the model wrote it minus the
- * label the badge replaces, then its id (#135).
+ * label the badge replaces, its suggested change fenced by the loop, then its
+ * id (#135, #917).
  *
  * The badge is the same one the record entry for this finding shows, written
  * from the same `severityBadge`, so the two surfaces cannot disagree about how
@@ -1069,7 +1131,7 @@ export interface ReviewThread {
  * The marker goes at the **end**. What a reader's eye lands on is the badge and
  * the claim, and a hidden comment ahead of them displaces both for no gain.
  */
-const threadBody = (finding: HandedFinding): string => {
+const threadBody = (finding: PublishedFinding): string => {
   const opening = [severityBadge(finding.severity), finding.previouslyMissed ? PREVIOUSLY_MISSED_LABEL : undefined]
     .filter((part) => part !== undefined)
     .join(" · ");
@@ -1077,7 +1139,8 @@ const threadBody = (finding: HandedFinding): string => {
   // No severity on the marker of a finding that meets every threshold (#616):
   // read back, an unrated finding meets it, so the mark is carried with it.
   const marked = findingMarker(finding.id, finding.alwaysMeets === true ? undefined : finding.severity, finding.title);
-  return [opening, withoutOpeningLabel(finding.body), marked]
+  const suggested = finding.suggestion === undefined ? "" : suggestionBlock({ ...finding, suggestion: finding.suggestion });
+  return [opening, withoutOpeningLabel(finding.body), suggested, marked]
     .filter((part) => part !== "")
     .join("\n\n");
 };
@@ -1096,7 +1159,7 @@ const threadBody = (finding: HandedFinding): string => {
  * REST, for the one thing REST cannot do, a **file-level** thread in the same
  * call as the review (#109, decision 5).
  */
-export const reviewThreads = (findings: readonly HandedFinding[]): ReviewThread[] =>
+export const reviewThreads = (findings: readonly PublishedFinding[]): ReviewThread[] =>
   findings.map((f) =>
     f.placement === "file"
       ? { path: f.path, body: threadBody(f) }
@@ -1105,7 +1168,7 @@ export const reviewThreads = (findings: readonly HandedFinding[]): ReviewThread[
           line: f.line,
           side: "RIGHT" as const,
           // startLine/startSide turn the anchor into a range, which is what
-          // makes a multi-line ```suggestion replace all of it rather than
+          // makes a multi-line suggestion replace all of it rather than
           // just the last line. Omitted entirely for a single line — GitHub
           // rejects startLine == line.
           ...(f.startLine === undefined ? {} : { startLine: f.startLine, startSide: "RIGHT" as const }),

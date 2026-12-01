@@ -405,14 +405,14 @@ thread you never opened.
 
 # SUGGESTED CHANGES
 
-When a fix is **mechanical and you know the exact replacement text**, put it in a
-` ```suggestion ` block in the finding's body. GitHub renders it as a one-click patch, saving an
-`agent:fix` run. It only renders on a thread anchored to a line, so a suggestion is worth writing
-only where the lines it replaces are in the diff.
+When a fix is **mechanical and you know the exact replacement text**, give it as the finding's
+`suggestion`, a field of its own beside the body. The workflow posts it as a one-click patch that
+GitHub renders, saving an `agent:fix` run. It only renders on a thread anchored to a line, so a
+suggestion is worth writing only where the lines it replaces are in the diff.
 
-    ```suggestion
-    the exact replacement text for the anchored line(s)
-    ```
+Write the code alone in `suggestion`, with no fence around it, and never put a suggestion block in
+the body: the workflow writes the fence, and one written in the body is posted as an ordinary code
+block, which applies nothing.
 
 - **Replaces exactly the anchored lines**: `line` alone, or `startLine`..`line`.
 - **Literal content**: write the replacement lines exactly as they should appear, with the

@@ -18,6 +18,7 @@ import {
   target,
   text,
 } from "../shared/hand-over.js";
+import { handOverParsers } from "../review/hand-over.js";
 import { SecretFound } from "../shared/secrets.js";
 import { REAL } from "./secret-fixtures.js";
 
@@ -190,6 +191,22 @@ describe("a secret in free text", () => {
     put("verdict.json", VERDICT);
 
     expect(read).toThrow(SecretFound);
+  });
+
+  /** A suggested change is code, not prose (#917), and is scanned the same. */
+  it("refuses a finding's suggestion holding one, as it refuses a body, naming the field", () => {
+    const declared = readsFrom("review", { "findings.json": "always" });
+    const finding = { id: "f-1", placement: "line", severity: "high", title: "t", body: "b", path: "src/a.ts", line: 2, previouslyMissed: false };
+    const parsers = { "findings.json": handOverParsers({ pr: 1, threads: THREADS })["findings.json"] };
+    put("findings.json", [{ ...finding, suggestion: `const token = "${secret}";` }]);
+
+    const refused = (): unknown => readDirectory(declared, dir, parsers);
+    expect(refused).toThrow(SecretFound);
+    expect(refused).toThrow("review's findings.json `[0].suggestion` holds what reads as a credential, GitHub token (line 1)");
+    expect(() => refused()).not.toThrow(secret);
+
+    put("findings.json", [{ ...finding, body: `b ${secret}`, suggestion: "const a = 1;" }]);
+    expect(refused).toThrow("review's findings.json `[0].body` holds what reads as a credential, GitHub token (line 1)");
   });
 
   it("reads a placeholder token as text", () => {

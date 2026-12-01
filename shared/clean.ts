@@ -24,6 +24,13 @@
 export type Cleaned = string & { readonly __cleaned: unique symbol };
 
 /**
+ * Code the loop posts inside a fence it writes itself (#917): a review
+ * finding's suggested change. A formatter that fences code takes this, and one
+ * that writes prose takes `Cleaned`, so neither can be handed the other.
+ */
+export type Code = string & { readonly __code: unique symbol };
+
+/**
  * An HTML comment, through its close or, unclosed, through the end of the
  * text, since that is how far a renderer hides it. It ends at the first
  * `-->`, which may be later than where a parser ends it (`<!-->`, `--!>`):
@@ -63,6 +70,25 @@ const MARKDOWN_IMAGE = /!\[/g;
 const HTML_IMAGE = /<(\/?)(img|image|picture|source)(?=[\s/>]|$)/gi;
 
 /**
+ * A fence opener whose info string starts with `suggestion`, backticks or
+ * tildes, matched anywhere on a line rather than only where CommonMark opens a
+ * fence: a list item, a quote or a joined field (#895) can each put a run
+ * there that opens one. GitHub renders such a block as a patch a human applies
+ * in one click, and only the loop writes one (#917), around code it reads as
+ * `Code` rather than prose.
+ */
+const SUGGESTION_OPENER = /(`{3,}|~{3,})([^\S\n]*)suggestion/gi;
+
+/**
+ * Code as the loop posts it inside a fence it writes (#917): every `INVISIBLE`
+ * character removed, since an invisible or bidi character in code is the
+ * Trojan-Source risk, and nothing else changed. A comment, an image or a
+ * mention inside a fence renders as the characters it is, so it is posted as
+ * written, and a human applying the suggestion commits what the agent wrote.
+ */
+export const code = (text: string): Code => visible(text) as Code;
+
+/**
  * `text` with every HTML comment and every `INVISIBLE` character removed, and
  * every image made plain text: a Markdown image's `[` escaped, so it reads as
  * the characters it was written with, and an image tag's `<` written as
@@ -70,17 +96,23 @@ const HTML_IMAGE = /<(\/?)(img|image|picture|source)(?=[\s/>]|$)/gi;
  * is joined with others into one body, where a fence one field leaves open is
  * closed by the next field's opener, so what `clean` took for code in one
  * field can render as Markdown in the body. Whatever the fences, no image is
- * left to render, at the cost of an image-like run in a code block or a
- * suggestion reading as escaped. Repeated until nothing changes, so a comment
- * split around another (`<!<!-- -->-- ... -->`), or an image joined by
- * removing one (`!<!-- -->[`), does not survive as the join of the halves:
- * what comes out holds no `<!--` and no `![`.
+ * left to render, at the cost of an image-like run in a code block reading as
+ * escaped. For the same reason a ```` ```suggestion ```` opener is made an
+ * ordinary code block's (`SUGGESTION_OPENER`): a suggested change is carried as
+ * `Code` and fenced by the loop, so one written in prose would be code a
+ * human applies that was cleaned as prose. Repeated until nothing changes, so a comment
+ * split around another (`<!<!-- -->-- ... -->`), or an image or an opener
+ * joined by removing one (`!<!-- -->[`), does not survive as the join of the
+ * halves: what comes out holds no `<!--`, no `![` and no suggestion opener.
  */
 export const clean = (text: string): Cleaned => {
   let cleaned = text;
   for (let previous = ""; previous !== cleaned; ) {
     previous = cleaned;
-    cleaned = visible(cleaned.replace(COMMENT, "")).replace(MARKDOWN_IMAGE, "!\\[").replace(HTML_IMAGE, "&lt;$1$2");
+    cleaned = visible(cleaned.replace(COMMENT, ""))
+      .replace(MARKDOWN_IMAGE, "!\\[")
+      .replace(HTML_IMAGE, "&lt;$1$2")
+      .replace(SUGGESTION_OPENER, "$1$2text");
   }
   return cleaned as Cleaned;
 };

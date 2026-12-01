@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { clean, type Cleaned } from "./clean.js";
+import { clean, code as asCode, type Cleaned, type Code } from "./clean.js";
 import type { DirectoryFiles, DirectoryInput } from "./contract.js";
 import { findSecrets, foundIn, NOT_REPEATED, SecretFound } from "./secrets.js";
 
@@ -25,10 +25,11 @@ import { findSecrets, foundIn, NOT_REPEATED, SecretFound } from "./secrets.js";
  * - a **count or position**, which has to be in range and of its shape
  *   (`count`, `filePath`, `matching`).
  *
- * Free text comes out only as `Cleaned` (`text`), whoever wrote it, and only
- * where nothing in it reads as a secret (`shared/secrets.ts`, #890): one that
- * does throws `SecretFound`, naming the detector and the line and never the
- * value, so no command posts it.
+ * Free text comes out only as `Cleaned` (`text`), whoever wrote it, and code
+ * the loop fences itself only as `Code` (`code`, #917); either only where
+ * nothing in it reads as a secret (`shared/secrets.ts`, #890): one that does
+ * throws `SecretFound`, naming the detector and the line and never the value,
+ * so no command posts it.
  */
 
 /**
@@ -57,20 +58,31 @@ const fieldOf = (at: string, key: string): string => (at === "" ? key : `${at}.$
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/**
- * Free text, cleaned (`shared/clean.ts`). The only way text leaves a reader,
- * so a formatter handed a reader's output is handed cleaned text. Scanned for
- * secrets first, as written, so one a comment hides is refused too.
- */
-export const text: Parser<Cleaned> = (value, at) => {
+/** A string with nothing in it that reads as a secret, as written. */
+const scanned = (value: unknown, at: string): string => {
   if (typeof value !== "string") throw new Malformed(at, `is ${shown(value)}, where text was expected`);
   const found = findSecrets(value);
   if (found.length > 0) {
     const said = foundIn(found.map(({ detector, line }) => ({ detector, where: `line ${line}` })));
     throw new Malformed(at, `holds what reads as a credential, ${said}, so it was not used. ${NOT_REPEATED}`, said);
   }
-  return clean(value);
+  return value;
 };
+
+/**
+ * Free text, cleaned (`shared/clean.ts`). The only way prose leaves a reader,
+ * so a formatter handed a reader's output is handed cleaned text. Scanned for
+ * secrets first, as written, so one a comment hides is refused too.
+ */
+export const text: Parser<Cleaned> = (value, at) => clean(scanned(value, at));
+
+/**
+ * Code the loop posts inside a fence it writes (`shared/clean.ts`, #917): a
+ * review finding's suggested change. Scanned for secrets as `text` is, and
+ * stripped of invisible characters, and nothing else: a fence renders no
+ * comment, image or mention, so a human applying it commits what was written.
+ */
+export const code: Parser<Code> = (value, at) => asCode(scanned(value, at));
 
 /**
  * A choice: one of `choices`, compared exactly. A field that starts or

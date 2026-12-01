@@ -35,6 +35,7 @@ import {
 } from "../shared/review-output.js";
 import { FINDING_MARKER } from "../shared/record.js";
 import { renderDecided } from "./review/decided.js";
+import { published } from "./review/published.js";
 
 /**
  * Where a finding is posted is the workflow's decision, taken from the diff —
@@ -93,7 +94,7 @@ const place = (findings: readonly Finding[]): PlacedFinding[] =>
   placeFindings(findings, DIFF_LINES, counting()).placed;
 
 /** The threads publish opens for placed findings, through the runner's hand-over of them. */
-const threadsOf = (placed: readonly PlacedFinding[]) => reviewThreads(findingsHandOver(placed));
+const threadsOf = (placed: readonly PlacedFinding[]) => reviewThreads(published(findingsHandOver(placed)));
 
 /** The other half of the same call: what the diff gave no anchor to. */
 const unanchored = (findings: readonly Finding[]): Finding[] =>
@@ -434,6 +435,23 @@ describe("reviewThreads", () => {
     const [thread] = threadsOf(place([finding({ startLine: 9, line: 12 })]));
 
     expect(thread).toMatchObject({ startLine: 9, startSide: "RIGHT", line: 12, side: "RIGHT" });
+  });
+
+  /** The suggested change is its own field (#917), carried to the thread, where publish fences it. */
+  it("carries a finding's suggestion apart from its body, and fences it on the thread", () => {
+    const parsed = parseFinding({ path: "src/queue.ts", startLine: 9, line: 12, body: "**Fix before merge.** Off by one.", suggestion: "for (let i = 0; i < n; i++) {" });
+    expect(parsed.suggestion).toBe("for (let i = 0; i < n; i++) {");
+    expect(parsed.body).toBe("**Fix before merge.** Off by one.");
+    expect(parsed.title).toBe("Off by one.");
+
+    const [thread] = threadsOf(place([parsed]));
+    expect(thread?.body).toContain("Off by one.\n\n```suggestion\nfor (let i = 0; i < n; i++) {\n```\n\n<!-- ");
+  });
+
+  it("reads a finding with no suggestion as having none, and refuses one that is not text", () => {
+    expect("suggestion" in parseFinding({ path: "a.ts", line: 1, body: "b" })).toBe(false);
+    expect("suggestion" in parseFinding({ path: "a.ts", line: 1, body: "b", suggestion: null })).toBe(false);
+    expect(() => parseFinding({ path: "a.ts", line: 1, body: "b", suggestion: ["x"] })).toThrow("finding suggestion must be a string");
   });
 
   /** A file-level thread is the same call with no `line` at all — not line 0, not a null. */

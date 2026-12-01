@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clean, visible } from "../shared/clean.js";
+import { clean, code, visible, type Cleaned, type Code } from "../shared/clean.js";
 import { FINAL_SUMMARY_MARK, FOLLOW_UPS_MARKER, PROGRESS_START, summaryHeadMark } from "../shared/record.js";
 
 describe("clean", () => {
@@ -88,9 +88,9 @@ describe("clean", () => {
     // reads as code in a field alone may render there.
     it.each([
       [
-        "a suggestion fence",
+        "a suggestion fence written in prose, which becomes an ordinary one (#917)",
         "Use this:\n\n```suggestion\nconst id = match![1];\nreturn <img src={src} />;\n```\n",
-        "Use this:\n\n```suggestion\nconst id = match!\\[1];\nreturn &lt;img src={src} />;\n```\n",
+        "Use this:\n\n```text\nconst id = match!\\[1];\nreturn &lt;img src={src} />;\n```\n",
       ],
       ["a tilde fence", "~~~ts\nconst a = b![0];\n~~~", "~~~ts\nconst a = b!\\[0];\n~~~"],
       ["a fence left open to the end", "```\nconst a = b![0];\n<source />", "```\nconst a = b!\\[0];\n&lt;source />"],
@@ -128,5 +128,70 @@ describe("clean", () => {
         expect(cleaned).not.toMatch(/<\/?(img|image|picture|source)/i);
       }
     });
+  });
+
+  /**
+   * Only the loop opens a suggestion (#917): it fences a finding's
+   * `suggestion`, which is read as `Code` rather than prose. An opener the
+   * agent writes in free text would be code a human applies that was cleaned
+   * as prose, so it comes out an ordinary code block's.
+   */
+  describe("suggestion openers (#917)", () => {
+    const SUGGESTION = /(`{3,}|~{3,})[^\S\n]*suggestion/i;
+
+    it.each([
+      ["a backtick opener", "```suggestion\nx\n```", "```text\nx\n```"],
+      ["a longer backtick opener", "````suggestion\nx\n````", "````text\nx\n````"],
+      ["a tilde opener", "~~~suggestion\nx\n~~~", "~~~text\nx\n~~~"],
+      ["an opener with a space before the info string", "``` suggestion\nx\n```", "``` text\nx\n```"],
+      ["an opener in capitals", "```SUGGESTION\nx\n```", "```text\nx\n```"],
+      ["an indented opener", "   ```suggestion\nx\n   ```", "   ```text\nx\n   ```"],
+      ["an opener in a quote", "> ```suggestion\n> x\n> ```", "> ```text\n> x\n> ```"],
+      ["an opener in a list item", "- ```suggestion\n  x\n  ```", "- ```text\n  x\n  ```"],
+      ["an opener joined by removing a comment", "```<!-- -->suggestion\nx\n```", "```text\nx\n```"],
+      ["an opener joined by removing an invisible character", "```\u200bsuggestion\nx\n```", "```text\nx\n```"],
+    ])("makes %s an ordinary code block's", (_case, text, cleaned) => {
+      expect(clean(text)).toBe(cleaned);
+    });
+
+    it("leaves the word alone where no fence opens with it", () => {
+      const text = "A suggestion: ``code`` then suggestion.\n\n```ts\nconst suggestion = 1;\n```";
+      expect(clean(text)).toBe(text);
+    });
+
+    /** #895's case: a fence one field leaves open, and an opener in the next. */
+    it("leaves no suggestion to render where one field's unclosed fence meets another's opener", () => {
+      const assessment = clean("Looks fine.\n\n```");
+      const body = clean("Use this:\n\n```suggestion\nconst x = 1;\n```");
+      expect(`${assessment}\n\n${body}`).not.toMatch(SUGGESTION);
+      for (const opener of ["   ```", "~~~", "> ```", "- ```"]) {
+        expect(`${clean(`a\n${opener}`)}\n${clean("```suggestion\nx\n```")}`).not.toMatch(SUGGESTION);
+      }
+    });
+  });
+});
+
+/** A suggested change as the loop fences it (#917): code, not prose. */
+describe("code", () => {
+  it("leaves what prose rules would change as written", () => {
+    const text = "@Component\nimport '@types/node';\n// https://example.com/x\n![x](y) <img src=x> <!-- note -->\n```suggestion";
+    expect(code(text)).toBe(text);
+  });
+
+  it("removes invisible and bidi characters, and keeps the zero-width joiner", () => {
+    expect(code("if (a\u202e && b\u2066) {\u200b}")).toBe("if (a && b) {}");
+    expect(code("\u{1F468}\u200d\u{1F469}")).toBe("\u{1F468}\u200d\u{1F469}");
+  });
+
+  it("is a type prose cannot be passed as, nor it as prose", () => {
+    const asCode = (value: Code): Code => value;
+    const asProse = (value: Cleaned): Cleaned => value;
+    // @ts-expect-error: cleaned prose is not code.
+    asCode(clean("prose"));
+    // @ts-expect-error: code is not cleaned prose.
+    asProse(code("const x = 1;"));
+    // @ts-expect-error: nor is unread text either.
+    asCode("const x = 1;");
+    expect(asCode(code("x"))).toBe("x");
   });
 });

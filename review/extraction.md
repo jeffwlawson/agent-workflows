@@ -35,10 +35,16 @@ omitted or unrecognised one is shown as `medium` and counted as at the threshold
 Give each finding **no id of any kind**. The workflow writes one and a finding carries it from
 round to round; one you invented would be matched against a thread you never opened.
 
-`startLine` is optional and turns the anchor into a range. Include it **only** when the body
-carries a ```suggestion block replacing more than one line: `startLine` is the first line
-replaced, `line` is the last. A range with any line outside the diff is posted on the file instead,
-where a suggestion cannot be applied, so keep a suggestion's range inside the diff.
+`suggestion` is optional: the exact replacement text for the anchored lines, as code, written as
+the lines should appear with their indentation and **no fence around it**. The workflow fences it
+and posts it as a one-click patch. Put a suggested change here and never as a fenced block in
+`body`; one there is posted as an ordinary code block, which applies nothing. The body still states
+the problem: it is what the finding is listed by.
+
+`startLine` is optional and turns the anchor into a range. Include it **only** when the
+`suggestion` replaces more than one line: `startLine` is the first line replaced, `line` is the
+last. A range with any line outside the diff is posted on the file instead, where a suggestion
+cannot be applied, so keep a suggestion's range inside the diff.
 
 ## Findings an earlier review left open: `verified`
 
@@ -270,7 +276,7 @@ so, and never reads it as no run. It changes no verdict.
   "findings": [
     { "title": "parse() returns before its guard runs", "path": "src/example.ts", "line": 42, "severity": "high", "body": "**Fix before merge.** `parse()` returns before the guard below it runs, so a malformed input reaches `apply()` unchecked." },
     { "title": "the signature change leaves the docs wrong", "path": "src/api.ts", "line": 42, "severity": "medium", "body": "**Fix before merge.** This changes the signature of `parse()`, but `docs/api.md:18` still describes the old one. Anchored at the change, because that is what makes the other file wrong." },
-    { "title": "a comment describes the old behaviour", "path": "src/helpers.ts", "startLine": 87, "line": 88, "severity": "low", "body": "**Fix before merge.** This comment describes the old behaviour.\n\n```suggestion\n * Returns every match, not just the first; callers rely on the full\n * list, so narrowing it here would be a silent behaviour change.\n```" }
+    { "title": "a comment describes the old behaviour", "path": "src/helpers.ts", "startLine": 87, "line": 88, "severity": "low", "body": "**Fix before merge.** This comment describes the old behaviour.", "suggestion": " * Returns every match, not just the first; callers rely on the full\n * list, so narrowing it here would be a silent behaviour change." }
   ],
   "followUps": [
     { "title": "One line, as a human scans it in a triage list", "location": "src/other.ts:88", "severity": "medium", "body": "The evidence it is real, quoting what it rests on. Then why this pull request cannot fix it." }

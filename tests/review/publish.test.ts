@@ -25,7 +25,14 @@ import {
   SUMMARY_START,
   VERDICT_CONTEXT,
 } from "../../shared/record.js";
-import { findingsHandOver, lastFindingMarker, severityBadge, type PlacedFinding } from "../../shared/review-findings.js";
+import {
+  findingsHandOver,
+  lastFindingMarker,
+  severityBadge,
+  SUGGESTION_FENCE_LIMIT,
+  threadFindingBody,
+  type PlacedFinding,
+} from "../../shared/review-findings.js";
 import {
   CLOSER_LOOK,
   deriveVerdict,
@@ -392,6 +399,93 @@ describe("review:publish writes every string it posts", () => {
     expect(read?.severity).toBeUndefined();
     const carried: CarriedFinding = { id: "f-new", threadId: "PRRT_new", text: "src/queue.ts:12 · x", title: "x", anchor: "src/queue.ts:12" };
     expect(placeByThreshold({ placed: [], stillOpen: [carried], threshold: "high" }).kind).toBe("mixed");
+  });
+
+  /**
+   * A suggested change is its own field, and publish writes the fence (#917):
+   * the code in it is posted as written, since nothing in a fence renders as a
+   * mention, a link, an image or a comment.
+   */
+  describe("a finding's suggested change", () => {
+    const withSuggestion = (suggestion: string, placement: PlacedFinding["placement"] = "line"): void => {
+      const [first] = PLACED;
+      if (first === undefined) throw new Error("no finding");
+      handOver(decide({ placed: [{ ...first, placement, finding: { ...first.finding, suggestion } }] }));
+    };
+    const thread = (): string => posted()?.threads[0]?.body ?? "";
+
+    it("is posted in a suggestion fence byte for byte, whatever prose rules it would meet", async () => {
+      const suggestion = [
+        "@Component({ selector: 'app' })",
+        "import type { Node } from '@types/node'; // see https://example.com/x",
+        "const banner = '![x](y)' + '<img src=x>'; <!-- keep this note -->",
+      ].join("\n");
+      withSuggestion(suggestion);
+
+      await run();
+
+      expect(thread()).toContain(`\n\n\`\`\`suggestion\n${suggestion}\n\`\`\`\n\n<!-- agent-finding f-new high`);
+      expect(thread()).toContain("The lock is never released on the error path.");
+    });
+
+    it("is fenced with one backtick more than the longest run in it", async () => {
+      const suggestion = "const fence = '`````';\nconst tick = '`';";
+      withSuggestion(suggestion);
+
+      await run();
+
+      expect(thread()).toContain(`\n\n\`\`\`\`\`\`suggestion\n${suggestion}\n\`\`\`\`\`\`\n\n`);
+    });
+
+    it("is left out, with a line saying why, where its fence would need more than a renderer reads, and the rest is posted", async () => {
+      withSuggestion(`const run = '${"`".repeat(SUGGESTION_FENCE_LIMIT)}';`);
+
+      await run();
+
+      expect(thread()).not.toContain("suggestion\n");
+      expect(thread()).toContain(
+        `_A suggested change was left out: it holds a run of ${SUGGESTION_FENCE_LIMIT} backticks, so its fence would need ${SUGGESTION_FENCE_LIMIT + 1}, more than the ${SUGGESTION_FENCE_LIMIT} a suggestion is posted with._`,
+      );
+      expect(thread()).toContain("The lock is never released on the error path.");
+      expect(lastFindingMarker(thread())?.id).toBe("f-new");
+    });
+
+    it("has its invisible and bidi characters stripped, and its zero-width joiner kept", async () => {
+      withSuggestion("if (isAdmin\u202e && ok\u2066) { /* \u{1F468}\u200d\u{1F469} */ }\u200b");
+
+      await run();
+
+      expect(thread()).toContain("```suggestion\nif (isAdmin && ok) { /* \u{1F468}\u200d\u{1F469} */ }\n```");
+    });
+
+    it("is an ordinary code block on a file-level thread, which no suggestion can apply to", async () => {
+      withSuggestion("const a = 1;", "file");
+
+      await run();
+
+      expect(thread()).toContain("_The suggested replacement for lines 10-12:_\n\n```\nconst a = 1;\n```");
+      expect(thread()).not.toContain("```suggestion");
+    });
+
+    it("leaves the claim the finding opens with, which the record lists", async () => {
+      withSuggestion("const a = 1;");
+
+      await run();
+
+      expect(threadFindingBody(thread()).split("\n")[0]).toBe("The lock is never released on the error path.");
+    });
+
+    it("cannot be opened from the body: an opener written there is an ordinary code block's", async () => {
+      const [first] = PLACED;
+      if (first === undefined) throw new Error("no finding");
+      const body = "**Fix before merge.** Release it.\n\n```suggestion\n@Component\n```";
+      handOver(decide({ placed: [{ ...first, finding: { ...first.finding, body } }] }));
+
+      await run();
+
+      expect(thread()).not.toContain("```suggestion");
+      expect(thread()).toContain("```text\n@Component\n```");
+    });
   });
 
   it("opens a thread per finding, with the badge, the label it keeps and the marker", async () => {

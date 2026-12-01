@@ -6,7 +6,7 @@
  *
  * | File | Holds |
  * |---|---|
- * | `findings.json` | One entry per finding to post: id, placement, severity, title, the agent's text, path, line, and whether it was previously missed |
+ * | `findings.json` | One entry per finding to post: id, placement, severity, title, the agent's text, path, line, the suggested change as code, and whether it was previously missed |
  * | `review_body.json` | The verdict and its cause, the agent's assessment, the open, resolved and missed entries, criteria results and why there are none, what merged since the brief, what the review's own test run skipped, minor findings, follow-ups and their cap, the carried follow-ups ruled resolved and why, red-test results, and the data behind the header and the round note |
  * | `thread_resolutions.json` | Per thread: id, reason, whether it was already replied to, and the agent's note, the maintainer's reply to quote, or the threshold a minor one is below |
  * | `pr_summary.json` | The title, the agent's summary, whether the round is final, and the data behind Evidence and merge danger. Written only where this review rewrites them |
@@ -14,12 +14,13 @@
  *
  * None of them holds a marker, a status context or a commit. Every marker is
  * publish's to write, every free-text field comes out of these parsers
- * cleaned, every target is checked against what publish read from GitHub
+ * cleaned, a suggested change as code the loop fences (#917), every target is checked against what publish read from GitHub
  * itself, and every other field is a choice or a count of a fixed shape
  * (`shared/hand-over.ts`).
  */
 import {
   choice,
+  code,
   count,
   filePath,
   json,
@@ -38,7 +39,7 @@ import type { ParkFinding, ParkReason, ParkRound, SliceCriteria } from "../share
 import type { ProgressInputs } from "../shared/progress-list.js";
 import type { SliceRanges } from "../shared/slice-ranges.js";
 import type { EvidenceCheck, RedTestsRecord, SliceRedTests } from "../shared/red-check.js";
-import type { HandedFinding } from "../shared/review-findings.js";
+import type { PublishedFinding } from "../shared/review-findings.js";
 import {
   FOLLOW_UPS_LIST_LIMIT,
   type CiResult,
@@ -55,7 +56,7 @@ import type { ThreadResolution } from "../shared/review-verification.js";
 import type { RoundCount, RoundCounts, RoundScope } from "../shared/round-header.js";
 
 /** `findings.json`: the findings to open a thread for, in the order the runner placed them. */
-export type Findings = readonly HandedFinding[];
+export type Findings = readonly PublishedFinding[];
 
 /**
  * `review_body.json`: the body's half of the hand-over, and the data behind
@@ -234,10 +235,11 @@ const finding = refine(
     path: filePath,
     line: LINE,
     startLine: optional(LINE),
+    suggestion: optional(code),
     previouslyMissed: YES_NO,
     alwaysMeets: optional(choice([true])),
   }),
-  (f, wrong): HandedFinding =>
+  (f, wrong): PublishedFinding =>
     f.startLine !== undefined && f.startLine >= f.line ? wrong(`starts at line ${f.startLine}, not before its last line, ${f.line}`) : f,
 );
 

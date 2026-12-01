@@ -43,7 +43,7 @@ import {
   renderRedCheckForFinal,
   type SliceRedTests,
 } from "../shared/red-check.js";
-import { readBaseRules, renderBaseRulesForReview } from "./base-rules.js";
+import { baseRulesLogLine, readBaseRules, renderBaseRulesForReview } from "./base-rules.js";
 import { fetchPullRequestContext } from "./review-context.js";
 import { readPromptDiff, renderDiffScope, scopedSize } from "./review-diff.js";
 import { checkSinceBrief, renderSinceBriefForReview } from "./since-brief.js";
@@ -493,15 +493,7 @@ try {
   // ref and never from the checkout, which is the pull request's. Where that
   // cannot be read the review is told so, and nothing stands in for it.
   const baseRules = readBaseRules(BASE_REF);
-  if (baseRules.kind === "unreadable") {
-    console.log(`::warning::The base branch's REVIEW.md and CLAUDE.md could not be read, so the review has neither: ${baseRules.reason}`);
-  } else {
-    console.log(
-      `Base branch's rules: ${baseRules.reviewMd === undefined ? "no REVIEW.md" : "REVIEW.md"}; ${
-        baseRules.claudeMd.length === 0 ? "no CLAUDE.md changed" : `CLAUDE.md changed by this pull request: ${baseRules.claudeMd.map((f) => f.path).join(", ")}`
-      }.`,
-    );
-  }
+  console.log(baseRulesLogLine(baseRules));
 
   // All `gh`-based context fetching is done; the review agent must not hold the
   // GitHub token (it has no legitimate use for it, and posting happens in a

@@ -11,7 +11,10 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { gitReader, type GitEnvironment } from "../engine/git.js";
 import { bundleBranch, checkBundle } from "../shared/bundle.js";
+import { unsavedForSecret } from "../shared/rescue.js";
+import { SecretFound } from "../shared/secrets.js";
 import { SUBPROCESS_TIMEOUT } from "../vitest.config.js";
+import { REAL } from "./secret-fixtures.js";
 
 let scratch: string;
 let repo: string;
@@ -190,5 +193,67 @@ describe("checkBundle reads every skip a commit brings into a test file, by a re
     const tip = commitAll("rename");
 
     expect(await pushing(started)).toBe(tip);
+  });
+});
+
+/**
+ * A path is the agent's to name, and git takes nearly any (#895): one that
+ * holds a backtick closes the code span a sentence names it in, so what
+ * follows renders as Markdown. Every sentence the check builds names a path
+ * in a span nothing in the path can close.
+ */
+describe("checkBundle names a path the agent chose as code nothing in it can close", { timeout: 20 * SUBPROCESS_TIMEOUT }, () => {
+  const HOSTILE = "a`![x](https:evil.example/s?d=1) @someone `";
+  const closedSpans = (sentence: string): void => {
+    expect(sentence).not.toContain("![");
+    // Every backtick the sentence holds opens or closes a span: none is left from the path.
+    expect(sentence).not.toContain("`![");
+    expect(sentence).not.toMatch(/`[^`]*`!/);
+  };
+  const reason = async (check: Promise<string>): Promise<string> => {
+    const refused: unknown = await check.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    if (!(refused instanceof Error)) throw new Error("not refused");
+    return refused.message;
+  };
+
+  it("in a secret's place, on a rescue", async () => {
+    const started = commitAll("start");
+    git("checkout", "--quiet", "-b", "agent");
+    const secret = REAL[0]?.[1] ?? "";
+    write(HOSTILE, `const t = "${secret}";\n`);
+    commitAll("add");
+    const bundled = bundleBranch(repo, "agent", [started]);
+    if (bundled.kind !== "bundled") throw new Error(`no bundle: ${bundled.kind}`);
+    const bundle = path.join(scratch, "agent.bundle");
+    fs.writeFileSync(bundle, bundled.bytes);
+
+    const refused = await checkBundle(gitReader({ dir: repo, env }), bundle, "agent", started, { unless: "rescued" }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(SecretFound);
+    const found = (refused as SecretFound).found;
+    expect(found).toContain("a'![x](https:evil.example/s?d=1) @someone '");
+    expect(found).toMatch(/^GitHub token \(`a'!\[x\]\(https:evil\.example\/s\?d=1\) @someone '` line 1, commit [0-9a-f]{7}\)$/);
+    expect(unsavedForSecret(refused as SecretFound)).not.toContain("![");
+  });
+
+  it("in a protected path and in a skip, on a push", async () => {
+    const started = commitAll("start");
+    git("checkout", "--quiet", "-b", "agent");
+    write(`.claude/${HOSTILE}`, "{}\n");
+    commitAll("protected");
+    const protectedReason = await reason(pushing(started));
+    expect(protectedReason).toContain("`.claude/a'![x](https:evil.example/s?d=1) @someone '`");
+    closedSpans(protectedReason.replace("`.claude/a'![x](https:evil.example/s?d=1) @someone '`", ""));
+
+    git("reset", "--quiet", "--hard", started);
+    write(`tests/${HOSTILE}.test.ts`, 'it.skip("works", () => {});\n');
+    commitAll("skip");
+    const skipReason = await reason(pushing(started));
+    expect(skipReason).toContain("`tests/a'![x](https:evil.example/s?d=1) @someone '.test.ts`");
   });
 });

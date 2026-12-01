@@ -139,6 +139,15 @@ export const checkBundle = async (git: GitReader, bundle: string, branch: string
   return head.commit;
 };
 
+/**
+ * `file`, a path the agent's commits chose, as inline code nothing in it can
+ * close (#895): git takes a path holding a backtick, which would end the span
+ * and let what follows render as Markdown (an image, a mention), so each is
+ * written as `'`; and one holding a control character, a newline among them,
+ * which could end the paragraph, so each is written as `?`.
+ */
+const named = (file: string): string => `\`${file.replaceAll("`", "'").replace(/[\u0000-\u001f\u007f]/g, "?")}\``;
+
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** `fetch`, or a sentence saying the agent's commits could not be read to check them for `what`. */
@@ -158,7 +167,7 @@ const scanCommits = (commits: readonly NewCommit[], unless: "pushed" | "rescued"
     const inFiles = added.flatMap(({ path, lines }) =>
       findSecrets(lines.map((line) => line.text).join("\n")).map(({ detector, line }) => ({
         detector,
-        where: `\`${path}\` line ${lines[line - 1]?.line ?? line}, commit ${commit}`,
+        where: `${named(path)} line ${lines[line - 1]?.line ?? line}, commit ${commit}`,
       })),
     );
     return [...inMessage, ...inFiles];
@@ -195,7 +204,7 @@ const refuseProtected = async (git: GitReader, started: string, tip: string, che
   }
   if (touched.length === 0) return;
   throw new Error(
-    `The agent's commits change protected paths, ${listed(touched.map((file) => `\`${file}\``))}, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`${ALLOW_PROTECTED_LABEL}\` to ${check.labelOn}. Add it and run again to let these through, or ask for the change without them.`,
+    `The agent's commits change protected paths, ${listed(touched.map(named))}, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`${ALLOW_PROTECTED_LABEL}\` to ${check.labelOn}. Add it and run again to let these through, or ask for the change without them.`,
   );
 };
 
@@ -213,8 +222,8 @@ const refuseSkips = async (git: GitReader, commits: readonly NewCommit[]): Promi
     }
   }
   if (found.length === 0) return;
-  const named = listed(found.map(({ pattern, path, line, commit }) => `\`${pattern}\` at \`${path}\` line ${line} (commit ${commit})`));
+  const skips = listed(found.map(({ pattern, path, line, commit }) => `\`${pattern}\` at ${named(path)} line ${line} (commit ${commit})`));
   throw new Error(
-    `The agent's commits skip tests unconditionally, ${named}, so nothing was pushed. A test that cannot pass is to be fixed or reported, not turned off; a skip that names its condition, such as \`it.skipIf(cond)\` or \`@pytest.mark.skipif(...)\`, is allowed.`,
+    `The agent's commits skip tests unconditionally, ${skips}, so nothing was pushed. A test that cannot pass is to be fixed or reported, not turned off; a skip that names its condition, such as \`it.skipIf(cond)\` or \`@pytest.mark.skipif(...)\`, is allowed.`,
   );
 };

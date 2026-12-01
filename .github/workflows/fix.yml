@@ -500,16 +500,6 @@ jobs:
           scope: "@jeffwlawson"
           package-manager-cache: false
 
-      # The runner refuses (non-zero) for three reasons, each with its own
-      # sentence in the reason file: nothing trusted rendered *and* part of the
-      # query refused, a selection the author gate itself reads, and a query
-      # that came back with no answer at all (#76). Nothing to act on is not
-      # one of them since #253: the runner writes `nothing_to_do.txt` and exits
-      # 0, and the step below says so on the pull request. A refused selection that left trusted feedback
-      # standing is not one of them — that run proceeds, with the gap named in
-      # the section it took out. This job pushes, so an unestablished author is
-      # a reason to stop — and "nothing was said" must never be the sentence a
-      # human is shown for "we were not allowed to look".
       # **Drop sudo** (#891), last before the agent starts, once the toolchain,
       # the adopter's setup and Claude Code are installed, which may need root:
       # the runner's passwordless `sudo` would let the agent read every process
@@ -536,6 +526,16 @@ jobs:
           fi
           echo "sudo -n true fails: passwordless sudo is gone."
 
+      # The runner refuses (non-zero) for three reasons, each with its own
+      # sentence in the reason file: nothing trusted rendered *and* part of the
+      # query refused, a selection the author gate itself reads, and a query
+      # that came back with no answer at all (#76). Nothing to act on is not
+      # one of them since #253: the runner writes `nothing_to_do.txt` and exits
+      # 0, and the step below says so on the pull request. A refused selection that left trusted feedback
+      # standing is not one of them — that run proceeds, with the gap named in
+      # the section it took out. This job pushes, so an unestablished author is
+      # a reason to stop — and "nothing was said" must never be the sentence a
+      # human is shown for "we were not allowed to look".
       - name: Run fix agent
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

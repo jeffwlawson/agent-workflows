@@ -10621,9 +10621,10 @@ describe("no checkout an agent runs in leaves a credential behind", () => {
 
 /**
  * **No job that runs an agent names a secret that writes** (#307, #316). The
- * agent runs with `sudo` and can read its runner's memory, which holds every
- * secret the job names from its first step, a step whose `if:` is false
- * included. So the only secrets such a job may name are the agent's own token
+ * agent's job ran with `sudo` until *Drop sudo* (#891), when the agent could
+ * read its runner's memory, which holds every secret the job names from its
+ * first step, a step whose `if:` is false included; its user can still read
+ * what its job's processes expose. So the only secrets such a job may name are the agent's own token
  * and the job token, whose reach its `permissions:` decide. Whatever else a run
  * needs to know about a secret, such as whether it is set, it learns from a
  * job no agent runs in.

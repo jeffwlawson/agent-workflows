@@ -52,6 +52,16 @@ describe("findSkips refuses an unconditional skip", () => {
     ["tests/a.test.js", "xtest(\"works\", () => {", "xtest("],
     ["tests/a.test.js", "xdescribe(\"suite\", () => {", "xdescribe("],
     ["e2e/a.spec.ts", "  test.fixme(\"flaky\", async () => {", "test.fixme("],
+    ["e2e/a.spec.ts", "    test.skip();", "test.skip("],
+    ["e2e/a.spec.ts", "    test.fixme( );", "test.fixme("],
+    ["e2e/a.spec.ts", "  test.skip(true, \"later\");", "test.skip("],
+    ["e2e/a.spec.ts", "  test.fixme(true);", "test.fixme("],
+    ["tests/a.test.ts", "it.skip(`works ${n}`, () => {", "it.skip("],
+    ["tests/a.test.ts", "it.skip(title, () => {", "it.skip("],
+    ["tests/a.test.ts", "it.skip(names[0], async function () {", "it.skip("],
+    ["tests/a.test.ts", "it.skip(name, async (ctx) => {", "it.skip("],
+    ["tests/a.test.ts", "it.skip(name, done => {", "it.skip("],
+    ["tests/a.test.ts", "it.skip`works`", "it.skip("],
     ["tests/a.test.ts", "it.skipIf(true)(\"works\", () => {", "skipIf(true)"],
     ["tests/a.test.ts", "describe.skipIf( true )(\"suite\", () => {", "skipIf(true)"],
     ["tests/test_a.py", "@pytest.mark.skip", "@pytest.mark.skip"],
@@ -76,6 +86,13 @@ describe("findSkips refuses an unconditional skip", () => {
     }
   });
 
+  /** A call whose arguments start on the next line is read on to them, in the file as the commit leaves it. */
+  it("reads the arguments of a call that opens on one line and goes on below", async () => {
+    const file = ["test(\"a\", async ({ browserName }) => {", "  test.skip(", "    browserName === \"webkit\",", "    \"no support\",", "  );", "  it.skip(", "    \"works\",", "    () => {},", "  );", "});", ""].join("\n");
+    const lines = file.split("\n").map((text, i) => ({ line: i + 1, text }));
+    expect((await findSkips("e2e/a.spec.ts", lines, async () => file)).map(({ line, pattern }) => [line, pattern])).toEqual([[6, "it.skip("]]);
+  });
+
   it("names the file and the line", async () => {
     expect(await findSkips("tests/a.test.ts", [{ line: 12, text: "xit(\"a\", () => {" }], none)).toEqual([
       { path: "tests/a.test.ts", line: 12, pattern: "xit(" },
@@ -85,6 +102,14 @@ describe("findSkips refuses an unconditional skip", () => {
 
 describe("findSkips allows what is not an unconditional skip", () => {
   it.each([
+    // Playwright's conditional skips: a condition, or a callback that
+    // computes one, and the reason.
+    ["e2e/a.spec.ts", "  test.skip(browserName === \"webkit\", \"no support\");"],
+    ["e2e/a.spec.ts", "  test.fixme(isMobile, \"flaky\");"],
+    ["e2e/a.spec.ts", "  test.skip(!process.env.CI);"],
+    ["e2e/a.spec.ts", "  test.skip(({ browserName }) => browserName !== \"chromium\", \"Chromium only\");"],
+    ["e2e/a.spec.ts", "  test.fixme(({ isMobile }) => isMobile);"],
+    ["e2e/a.spec.ts", "  test.skip(cond(\"a\", 1), `on ${os}`);"],
     ["tests/a.test.ts", "it.skipIf(process.platform === \"win32\")(\"works\", () => {"],
     ["tests/a.test.ts", "describe.skipIf(!process.env.CI)(\"suite\", () => {"],
     ["tests/a.test.ts", "it.runIf(isLinux)(\"works\", () => {"],

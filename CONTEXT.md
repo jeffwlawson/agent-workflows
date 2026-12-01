@@ -994,7 +994,8 @@ with the merge.
 
 An unconditional test skip (`it.skip(`, `xit(`, `@pytest.mark.skip`, `#[ignore]`, a Go `t.Skip`
 outside any condition, `skipIf(true)`) on a line the commits add to a test file is refused whatever
-the labels; a skip that names its condition is the review's to judge. Neither guard reads an inline
+the labels; a skip that names its condition (`skipIf(cond)`, Playwright's `test.skip(cond, "why")`)
+is the review's to judge. Neither guard reads an inline
 ignore comment: the agent would write that too.
 
 ### The loop's identity

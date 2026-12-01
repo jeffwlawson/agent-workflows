@@ -6,7 +6,8 @@
  * commits add, before the first write.
  *
  * **Statement-level and unconditional only.** A skip that names its condition
- * (`it.skipIf(cond)`, `describe.runIf(cond)`, `@pytest.mark.skipif(...)`,
+ * (`it.skipIf(cond)`, `describe.runIf(cond)`, Playwright's `test.skip(cond,
+ * "why")`, `@pytest.mark.skipif(...)`,
  * `@unittest.skipIf(...)`, `#[cfg_attr(cond, ignore)]`, a Go `t.Skip` inside an
  * `if`) is a decision the code states, and is left to the review. There is no
  * inline ignore comment and no path exemption: either would be written by
@@ -59,19 +60,28 @@ export const isTestFile = (file: string): boolean => {
   }
 };
 
-/** One rule: what it matches on a line, and for Go, whether the block around it has to be read. */
+/** One rule: what it matches on a line, and whether its call's arguments decide it. */
 interface Rule {
   readonly language: Language;
   readonly pattern: RegExp;
   /** The pattern as a refusal names it, where it is not the text matched. */
   readonly name?: string;
+  /**
+   * Whether the call's arguments decide it: a test's `.skip(` or `.fixme(`,
+   * which Playwright also takes as a condition (`test.skip(isMobile, "why")`).
+   */
+  readonly declares?: true;
 }
 
 const RULES: readonly Rule[] = [
-  // `it.skip(`, `test.describe.skip(`, `it.skip.each`: a statement that opens
-  // with a skipped test or suite. `.skipIf(` is not `.skip` followed by `(`.
-  { language: "js", pattern: /^\s*(?:[\w$]+\.)*(?:it|test|describe|context|suite)\.skip(?=\s*[(.`])/ },
-  { language: "js", pattern: /^\s*(?:[\w$]+\.)*(?:it|test|describe)\.fixme(?=\s*[(.`])/ },
+  // `test.describe.skip(`, `describe.skip.each`: a statement that opens with a
+  // skipped suite, which no runner takes a condition for. `.skipIf(` is not
+  // `.skip` followed by `(`.
+  { language: "js", pattern: /^\s*(?:[\w$]+\.)*(?:describe|context|suite)\.skip(?=\s*[(.`])/ },
+  { language: "js", pattern: /^\s*(?:[\w$]+\.)*describe\.fixme(?=\s*[(.`])/ },
+  // `it.skip(`, `test.fixme(`: a skipped test where the call declares one, or
+  // skips the test it is in unconditionally; see `declaresSkip`.
+  { language: "js", pattern: /^\s*(?:[\w$]+\.)*(?:it|test)\.(?:skip|fixme)(?=\s*[(.`])/, declares: true },
   { language: "js", pattern: /^\s*x(?:it|test|describe)(?=\s*[(.`])/ },
   // A condition that is always true is no condition.
   { language: "js", pattern: /\.skipIf\s*\(\s*true\s*\)/, name: "skipIf(true)" },
@@ -82,6 +92,76 @@ const RULES: readonly Rule[] = [
   { language: "go", pattern: /^\s*\w+\.(?:Skip|Skipf|SkipNow)(?=\s*\()/ },
   { language: "rust", pattern: /^\s*#\[\s*ignore\b/, name: "#[ignore]" },
 ];
+
+/** An argument that is a function: `async`, `function`, `(a, b) =>` or `a =>`. */
+const FUNCTION = /^(?:async\b|function\b|\([^()]*\)\s*=>|[\w$]+\s*=>)/;
+
+/**
+ * The arguments `text` holds after a call's `(`, each trimmed, as far as it
+ * goes: those a top-level comma or the closing `)` ended, what of the next
+ * one it has begun, and whether the call closed. Strings are skipped over
+ * whole, so a comma or a bracket in one counts for nothing.
+ */
+const argumentsOf = (text: string): { readonly args: readonly string[]; readonly partial: string; readonly closed: boolean } => {
+  const args: string[] = [];
+  let current = "";
+  let depth = 0;
+  let quote: string | undefined;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charAt(i);
+    if (quote !== undefined) {
+      current += c;
+      if (c === "\\") {
+        current += text.charAt(i + 1);
+        i += 1;
+      } else if (c === quote) quote = undefined;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") quote = c;
+    else if ("([{".includes(c)) depth += 1;
+    else if (")]}".includes(c)) {
+      if (depth === 0) {
+        // A trailing comma leaves an empty last argument, which is none.
+        if (current.trim() !== "" || args.length === 0) args.push(current.trim());
+        return { args: args.filter((arg) => arg !== ""), partial: "", closed: true };
+      }
+      depth -= 1;
+    } else if (c === "," && depth === 0) {
+      args.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += c;
+  }
+  return { args, partial: current.trim(), closed: false };
+};
+
+/**
+ * Whether a test's `.skip` or `.fixme`, followed by `rest` (what comes after
+ * the name), skips unconditionally: `undefined` where `rest` ends before that
+ * can be told.
+ *
+ * It does where the call declares a test (`it.skip("works", () => {})`,
+ * `it.skip(title, () => {})`, `it.skip.each`, `` it.skip`...` ``): a string
+ * first, or a function second. It does where it skips the test it is in with
+ * no condition (`test.skip()`) or one always true (`test.skip(true, "why")`).
+ * It does not where the first argument is anything else, which is
+ * Playwright's condition (`test.skip(browserName === "webkit", "why")`), or
+ * its callback computing one (`test.fixme(({ isMobile }) => isMobile)`): a
+ * skip that names its condition is the review's to judge.
+ */
+const declaresSkip = (rest: string): boolean | undefined => {
+  const opened = /^\s*(.)/s.exec(rest)?.[1];
+  if (opened === undefined) return undefined;
+  if (opened !== "(") return true;
+  const { args, partial, closed } = argumentsOf(rest.slice(rest.indexOf("(") + 1));
+  const first = args[0];
+  if (first === undefined) return closed ? true : /^["'`]/.test(partial) ? true : undefined;
+  if (/^["'`]/.test(first) || first === "true") return true;
+  const second = args[1] ?? partial;
+  if (second === "") return closed ? false : undefined;
+  return FUNCTION.test(second);
+};
 
 /** A Go line that opens a block only some runs enter. */
 const GO_CONDITION = /^\s*(?:\}\s*)?(?:if|else|for|switch|select|case|default)\b/;
@@ -143,6 +223,12 @@ export const findSkips = async (
       if (match === null) continue;
       if (language === "go") {
         if (!unconditionalInGo(await whole(), line)) continue;
+      }
+      if (rule.declares === true) {
+        // The arguments may go on below this line: read on into the file.
+        const rest = seen.slice(match.index + match[0].length);
+        const decided = declaresSkip(rest) ?? declaresSkip(`${rest}\n${(await whole()).split("\n").slice(line).join("\n")}`);
+        if (decided !== true) continue;
       }
       found.push({ path, line, pattern: rule.name ?? `${match[0].trim()}${language === "go" || language === "js" ? "(" : ""}` });
       break;

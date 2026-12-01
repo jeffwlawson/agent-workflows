@@ -298,7 +298,9 @@ export interface Delivery {
  * resolved by the pull request's author or by a holder of repository write
  * access, so without it the App resolves threads on its own pull requests
  * only (#571). It is `review:publish`'s, the one phase that resolves threads,
- * and kept from `write` so no other posting phase holds Contents: write.
+ * and `review:conclude`'s, which reuses publish's token: GitHub refuses to
+ * mark a draft pull request ready without Contents: write (#904). It is kept
+ * from `write` so no other posting phase holds Contents: write.
  * `push` adds a push to `write`: the branch's contents, and `workflows`,
  * without which GitHub refuses a push touching `.github/workflows/**`. It is
  * for the phases that push and run no agent; the runner only ever gets `read`.

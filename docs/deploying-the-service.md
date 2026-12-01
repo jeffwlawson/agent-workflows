@@ -167,7 +167,7 @@ Repository permissions:
 |---|---|---|---|
 | Metadata | `metadata` | read | every API call, a label's sender's permission, and the repositories each installation reaches, which a scan lists |
 | Variables | `actions_variables` | read | `AGENT_ORCHESTRATOR`, re-read at every token, and the variables the service reads, `AGENT_SETUP` among them: the repository's own, else its organization's shared with it, as `vars` resolves them |
-| Contents | `contents` | write | the checkout and the pull request's history, read by every phase; resolving a review thread on a pull request the App did not open, by a `resolve` token; a push, and `agent:merge`'s merge, by a `push` token only |
+| Contents | `contents` | write | the checkout and the pull request's history, read by every phase; resolving a review thread on a pull request the App did not open, and marking a draft pull request ready, by a `resolve` token; a push, and `agent:merge`'s merge, by a `push` token only |
 | Pull requests | `pull_requests` | write | the review, its threads, the title and summary, the ready mark, and `agent:merge`'s merge; a scan reads an open pull request's head and base, and those of a merged one carrying `agent:follow-ups`, and the dispatcher's reads the pull requests a check suite's or a status's commit belongs to, with their labels |
 | Issues | `issues` | write | comments and labels, the issue an implement job builds, and a PRD's parent; a scan reads the open items carrying a trigger label, and the merged pull requests carrying `agent:follow-ups`, and their `labeled` events, and comments on one it stops dispatching; it lists a served repository's labels, and creates and edits the loop's there (*The loop's labels*, below) |
 | Checks | `checks` | read | CI's result, which the review's verdict reads |
@@ -180,7 +180,8 @@ with and the only one the runner is ever handed; `ci`, which adds Actions: read 
 to `read`, for `review:collect-checks` alone, so the review sees why a CI run failed while the
 agent's token reads no Actions; `write`, which adds the pull request, issue and
 status writes of the phases that post; `resolve`, which adds Contents: write and nothing else to
-`write`, for `review:publish` alone; and `push`, which adds Contents: write and Workflows: write
+`write`, for `review:publish` and the `review:conclude` that reuses its token, since GitHub also
+refuses to mark a draft pull request ready without it (#904); and `push`, which adds Contents: write and Workflows: write
 to `write`, for the phases that push or merge and run no agent. GitHub lets a review thread be resolved by
 the pull request's author or by a holder of repository write access, so with `write` the App
 resolves threads only on the pull requests it opened (#571): with `resolve`, the one phase that
@@ -657,9 +658,10 @@ the setup check. It holds no key: it asks the dispatcher for a token at the
 start of each phase. For review: `read` for the gate, the checkout and the budget, `ci` for the CI
 wait, which reads failed runs' logs (the gate's `read` instead where `ci` is refused, so the
 evidence says the logs were refused), a fresh `read` for the runner, so the token's hour starts as the agent does, `resolve` for
-`review:publish`, and `write` for `review:conclude`. Where the `resolve` token is refused, publish
+`review:publish`, and the same token for `review:conclude`, which marks the pull request ready (a fresh `write` where
+publish did not run). Where the `resolve` token is refused, publish
 asks for `write` instead and conclude reuses it: the review posts, the threads it found fixed stay
-open and are listed under *Still open*, and the worker's log says the `resolve` token was refused. For fix: `write` for `fix:gate`, which posts its refusal and
+open and are listed under *Still open*, the ready mark is refused and conclude warns so, and the worker's log says the `resolve` token was refused. For fix: `write` for `fix:gate`, which posts its refusal and
 probes the label; `read` for the checkout and `fix:prepare`, and a fresh `read` for the runner;
 none for `fix:bundle`; and `push` for the publish checkout, `fix:publish` and `fix:conclude`, the only phases that push. Where the `push`
 token is refused, nothing is published, and `fix:conclude` asks for `write` instead, which the publish

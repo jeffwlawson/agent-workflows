@@ -24,7 +24,11 @@ const STUBS: Record<string, string> = {
   runuser: `exit 1`,
   find: `exit 0`,
   nft: `exit 1`,
-  systemctl: `exit 1`,
+  // The worker's unit is FAKE/unit, which cat prints as systemctl cat prints a
+  // unit file, under a comment naming it; anything else fails.
+  systemctl: `
+if [ "$1" = cat ] && [ -f "$FAKE/unit" ]; then echo "# /etc/systemd/system/$2.service"; cat "$FAKE/unit"; exit 0; fi
+exit 1`,
   journalctl: `exit 0`,
   curl: `printf 000`,
   python3: `
@@ -181,5 +185,66 @@ describe("check-box.sh's mise (#822)", () => {
 
     expect(output).toContain(`  PASS  mise is ${VERSION}\n`);
     expect(output).not.toMatch(/FAIL .*mise/);
+  });
+});
+
+describe("check-box.sh, the version current points at (#901)", () => {
+  const PACKAGE = path.join("node_modules", "@jeffwlawson", "agent-workflows");
+  /** The worker's unit, starting it through current or from the prefix itself, as install-box.sh writes it before #901. */
+  const writeUnit = (root: string, from: "current" | "prefix"): void => {
+    const pkg = path.join(root, "opt", ...(from === "current" ? ["current"] : []), PACKAGE);
+    fs.writeFileSync(path.join(root, "unit"), `[Service]\nUser=worker\nExecStart=/usr/local/bin/node ${pkg}/dist/cli.js worker\nRestart=always\n`);
+  };
+  /**
+   * A box whose current names `pointed`'s folder, where it is given, and whose
+   * worker last said it listens at `running`. Its unit starts the worker
+   * through current where there is one, unless `unitFrom` says otherwise.
+   */
+  const withWorker = (pointed: string | undefined, running: string, unitFrom: "current" | "prefix" = pointed === undefined ? "prefix" : "current"): string => {
+    const root = setUp();
+    if (pointed !== undefined) {
+      fs.mkdirSync(path.join(root, "opt", "versions", pointed, PACKAGE), { recursive: true });
+      fs.writeFileSync(path.join(root, "opt", "versions", pointed, PACKAGE, "package.json"), `{\n  "version": "${pointed}"\n}\n`);
+      fs.symlinkSync(path.join("versions", pointed), path.join(root, "opt", "current"));
+    }
+    if (pointed === undefined || unitFrom === "prefix") {
+      fs.mkdirSync(path.join(root, "opt", PACKAGE), { recursive: true });
+      fs.writeFileSync(path.join(root, "opt", PACKAGE, "package.json"), `{\n  "version": "${running}"\n}\n`);
+    }
+    writeUnit(root, unitFrom);
+    fs.writeFileSync(path.join(root, "bin", "journalctl"), `#!/usr/bin/env bash\necho "worker ${running} listening: jobs at http://box:8787/jobs"\n`, { mode: 0o755 });
+    return root;
+  };
+
+  it("passes where the worker runs the version current points at, and prints it for the host to compare", () => {
+    const { output } = checkBox(withWorker("1.2.3", "1.2.3"));
+
+    expect(output).toContain("  PASS  current points at, and the worker runs: 1.2.3\n");
+    expect(output).toContain("  INFO  worker version: 1.2.3 (check-unraid.sh prints the dispatcher's: they must match)\n");
+  });
+
+  it("fails where the worker runs another version than current points at, saying to restart it", () => {
+    const { status, output } = checkBox(withWorker("1.2.3", "1.2.2"));
+
+    expect(status).toBe(1);
+    expect(output).toContain("  FAIL  current points at 1.2.3, but the worker last started 1.2.2 worker: restart it\n");
+    expect(output).toContain("  INFO  worker version: 1.2.2 ");
+  });
+
+  it("fails on a box moved back across the layout, whose unit starts the prefix though current is still there", () => {
+    // Moved back to a release from before #901: its install-box.sh put the
+    // unit back to start the prefix, and left current naming 1.2.4's folder.
+    const { status, output } = checkBox(withWorker("1.2.4", "1.2.3", "prefix"));
+
+    expect(status).toBe(1);
+    expect(output).toMatch(/ {2}FAIL {2}the worker's unit does not start it through \S+\/opt\/current: the box has the single-prefix layout, or was moved back to a release from before the folder per version, and an upgrade's restart refuses it; re-run install-box\.sh \(or agent-box-ctl sync-box <version>\)/);
+    expect(output).not.toContain("PASS  current points at");
+  });
+
+  it("fails on a box still on the single-prefix layout, naming what moves it", () => {
+    const { status, output } = checkBox(withWorker(undefined, "1.2.3"));
+
+    expect(status).toBe(1);
+    expect(output).toMatch(/ {2}FAIL {2}the worker's unit does not start it through \S+\/opt\/current: the box has the single-prefix layout, or was moved back to a release from before the folder per version, and an upgrade's restart refuses it; re-run install-box\.sh \(or agent-box-ctl sync-box <version>\)/);
   });
 });

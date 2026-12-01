@@ -49,14 +49,23 @@ while [ $# -gt 0 ]; do
 done
 name=$(sed -n 's/.*"name": *"\\([^"]*\\)".*/\\1/p' "$tgz")
 mkdir -p "$prefix/node_modules/$name" && cp "$tgz" "$prefix/node_modules/$name/package.json"`,
+  // The worker's unit, as install-box.sh writes it, starting it through current (#901).
   systemctl: `
 case "$1" in
-  restart) sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "$FAKE/opt/${INSTALLED_PATH}" >"$FAKE/state/worker-running" ;;
+  cat) printf '# /etc/systemd/system/%s.service\\n[Service]\\nExecStart=/usr/local/bin/node %s worker\\n' "$2" "$FAKE/opt/current/${path.dirname(INSTALLED_PATH)}/dist/cli.js" ;;
+  restart) sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "$FAKE/opt/current/${INSTALLED_PATH}" >"$FAKE/state/worker-running" ;;
   show) echo invocation ;;
 esac`,
   journalctl: `echo "worker $(cat "$FAKE/state/worker-running") listening"`,
   sleep: "",
 };
+
+/** `version`'s folder on the box, as an install leaves it. */
+function installVersion(root: string, version: string): void {
+  const file = path.join(root, "opt", "versions", version, INSTALLED_PATH);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, pkgJson(version));
+}
 
 const pkgJson = (version: string): string => `{\n  "name": "${NAME}",\n  "version": "${version}",\n  "type": "module"\n}\n`;
 const sha = (bytes: Buffer | string): string => createHash("sha256").update(bytes).digest("hex");
@@ -99,9 +108,9 @@ const setUp = (setup: Setup = {}): string => {
   fs.writeFileSync(conf, [...(setup.conf ?? ["PACKAGE_SOURCE=owner/repo", `PACKAGE_NAME=${NAME}`]), `PREFIX=${root}/opt`, `WORK_DIR=${root}/work`, ""].join("\n"), { mode: 0o644 });
   fs.chmodSync(conf, 0o644);
   fs.symlinkSync(conf, path.join(root, "boxroot", "lib", "agent-service.conf"));
-  const installed = path.join(root, "opt", INSTALLED_PATH);
-  fs.mkdirSync(path.dirname(installed), { recursive: true });
-  fs.writeFileSync(installed, pkgJson("1.2.2"));
+  // Its folder per version, with current naming the one the worker runs (#901).
+  installVersion(root, "1.2.2");
+  fs.symlinkSync(path.join("versions", "1.2.2"), path.join(root, "opt", "current"));
   fs.writeFileSync(path.join(root, "state", "worker-running"), "1.2.2\n");
   // The release.
   const tarball = pkgJson("1.2.3");
@@ -153,7 +162,9 @@ const boxTree = (root: string): Record<string, string> => {
       }),
   );
 };
-const installedVersion = (root: string): string => fs.readFileSync(path.join(root, "opt", INSTALLED_PATH), "utf8").match(/"version": "([^"]*)"/)?.[1] ?? "";
+/** The version in `opt/<folder>`: current, unless a version's folder is named. */
+const installedVersion = (root: string, folder = "current"): string =>
+  fs.readFileSync(path.join(root, "opt", folder, INSTALLED_PATH), "utf8").match(/"version": "([^"]*)"/)?.[1] ?? "";
 const touches = (calls: readonly string[]): string[] => calls.filter((call) => /^(npm|systemctl restart|chown)/.test(call));
 
 describe("agent-box-ctl's arguments", () => {
@@ -242,8 +253,9 @@ describe("agent-box-ctl install", () => {
     for (const call of downloads) expect(call).toContain("--proto =https --proto-redir =https");
     const npm = calls.filter((call) => call.startsWith("npm "));
     expect(npm).toHaveLength(1);
-    expect(npm[0]).toMatch(new RegExp(`^npm install --prefix ${root}/opt .*${root}/stage/tmp\\.[^ ]+/${TARBALL.replaceAll(".", "\\.")}$`));
-    expect(installedVersion(root)).toBe("1.2.3");
+    expect(npm[0]).toMatch(new RegExp(`^npm install --prefix ${root}/opt/versions/\\.1\\.2\\.3\\.new .*${root}/stage/tmp\\.[^ ]+/${TARBALL.replaceAll(".", "\\.")}$`));
+    // Beside the running version, which current still names (#901).
+    expect([installedVersion(root, "versions/1.2.3"), installedVersion(root)]).toEqual(["1.2.3", "1.2.2"]);
     // The running worker is left alone.
     expect(calls.filter((call) => call.startsWith("systemctl restart"))).toEqual([]);
     const box = boxTree(root);
@@ -311,7 +323,7 @@ describe("agent-box-ctl install", () => {
     expect(output).toContain(`The release has no ${BUNDLE}: it predates the deploy bundle, so the box's scripts are kept as they are.`);
     expect(status).toBe(0);
     expect(boxTree(root)).toEqual(before);
-    expect(installedVersion(root)).toBe("1.2.3");
+    expect([installedVersion(root, "versions/1.2.3"), installedVersion(root)]).toEqual(["1.2.3", "1.2.2"]);
   });
 
   it("keeps the box's scripts, and installs the package, where the release's bundle predates the helper", () => {
@@ -322,7 +334,7 @@ describe("agent-box-ctl install", () => {
     expect(output).toContain(`${BUNDLE} holds no box control helper and its scripts: the release predates them, so the box's scripts are kept as they are.`);
     expect(status).toBe(0);
     expect(boxTree(root)).toEqual(before);
-    expect(installedVersion(root)).toBe("1.2.3");
+    expect([installedVersion(root, "versions/1.2.3"), installedVersion(root)]).toEqual(["1.2.3", "1.2.2"]);
   });
 
   it("refuses, downloading nothing, where box.conf names no PACKAGE_SOURCE", () => {
@@ -336,13 +348,14 @@ describe("agent-box-ctl install", () => {
 });
 
 describe("agent-box-ctl's other subcommands", () => {
-  it("restart restarts the worker onto the installed version and waits for it", () => {
+  it("restart points current at the installed version, restarts the worker onto it and waits for it", () => {
     const root = setUp();
-    fs.writeFileSync(path.join(root, "opt", INSTALLED_PATH), pkgJson("1.2.3"));
+    installVersion(root, "1.2.3");
     const { status, output, calls } = run(root, ["restart", "1.2.3"]);
 
     expect(status).toBe(0);
     expect(output).toContain("The worker 1.2.3 is listening.");
+    expect(fs.readlinkSync(path.join(root, "opt", "current"))).toBe("versions/1.2.3");
     expect(calls).toContain("systemctl restart agent-worker");
     expect(calls.filter((call) => call.startsWith("curl ") || call.startsWith("npm "))).toEqual([]);
   });

@@ -1142,8 +1142,12 @@ const shownOf = (job: Job): { readonly title?: string; readonly branch?: string 
  *    pull request a person opened cannot be resolved (#571). Where it is
  *    refused, a `write` token instead: the review posts, and the threads it
  *    found fixed stay open and are listed so.
- * 7. A `write` token, or publish's where that was `write`, then
- *    `review:conclude`, however the phases before it ended, told how each did.
+ * 7. Publish's token, `resolve` or the `write` it fell back to, where
+ *    publish got one, or else a fresh `write` token, then `review:conclude`,
+ *    however the phases before it ended, told how each did. Conclude marks a
+ *    finished review's pull request ready, which needs Contents: write as
+ *    well (#904): with the `write` fallback the ready mark is refused, and
+ *    conclude warns so and runs on.
  * 8. On a PRD pull request, where the gate went ahead, the head did not
  *    move and conclude does not say the review resumes after the plan's
  *    usage limit, a `write` token and `review:advance`, told how the review
@@ -1328,32 +1332,36 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   // 6. The posting phase's token, then publish, only where the review
   // finished. There is nothing to download: the hand-over is on this disk,
   // so the download the reusable's posting job makes is always a success.
-  // Publish alone is handed `resolve`, the one phase that resolves threads;
+  // Publish is handed `resolve`, the one phase that resolves threads, and
+  // conclude reuses it, the one phase that marks a pull request ready (#904);
   // where it is refused, the `write` token publish falls back to is the one
-  // conclude reuses, and a `resolve` token never is.
+  // conclude reuses.
   const finished = proceeds && review.result === "success";
-  let write: string | undefined;
+  let posting: string | undefined;
   let mintOutcome = "";
   let publishOutcome = "";
   const publishDir = outputDir("review:publish");
   if (finished) {
-    const resolving = await ask("resolve");
-    if (resolving === undefined) {
-      write = await ask("write");
-      if (write !== undefined) {
+    posting = await ask("resolve");
+    if (posting === undefined) {
+      posting = await ask("write");
+      if (posting !== undefined) {
         note(
           "thread resolution",
           "not possible: the `resolve` token was refused, so publish posts with a `write` token, and a thread on a pull request the App did not open stays open, listed as still open, until a review with Contents: write resolves it",
         );
+        note(
+          "ready mark",
+          "may fail: the `resolve` token was refused, so conclude runs with a `write` token, which lacks the Contents: write that marking a draft pull request ready needs; conclude warns where it is refused, and the pull request is marked ready by hand",
+        );
       }
     }
-    const publishing = resolving ?? write;
-    mintOutcome = publishing === undefined ? "failure" : "success";
-    if (publishing !== undefined) {
+    mintOutcome = posting === undefined ? "failure" : "success";
+    if (posting !== undefined) {
       const publishLimit = limit(POSTING_MINUTES);
       const published = await run(
         "review:publish",
-        { ...common, GH_TOKEN: publishing, LOOP_TOKEN: publishing, LOOP_TOKEN_SOURCE: TOKEN_SOURCE, REVIEWED_SHA: sha, REVIEW_DIR: reviewDir },
+        { ...common, GH_TOKEN: posting, LOOP_TOKEN: posting, LOOP_TOKEN_SOURCE: TOKEN_SOURCE, REVIEWED_SHA: sha, REVIEW_DIR: reviewDir },
         edges.runDir,
         publishLimit.signal,
       );
@@ -1365,8 +1373,9 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   }
 
   // 7. Conclude, however the run ended. It writes, so it needs a token that
-  // writes even where publish never asked for one.
-  const concluding = write ?? (await ask("write"));
+  // writes even where publish never asked for one, and publish's where it
+  // got one: `resolve`, so the ready mark can be made (#904).
+  const concluding = posting ?? (await ask("write"));
   if (concluding === undefined) {
     // Nothing can say so on the pull request, so the worker's log says why
     // the run ended as well.

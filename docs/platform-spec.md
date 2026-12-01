@@ -2176,8 +2176,9 @@ text, and `review:publish` and `review:advance` write every final string from th
 > which a thread on a pull request the App did not open cannot be resolved, and runs
 > `review:publish` with it, pointed at the runner's directory; where that is refused, a `write`
 > token, so the review posts and the threads it found fixed stay open, listed as still open. Then
-> `review:conclude`, however the run ended, pointed at publish's directory, with a `write` token,
-> publish's where it fell back to one, and `LOOP_TOKEN_SOURCE` `app`. On a PRD pull request, where the gate went ahead
+> `review:conclude`, however the run ended, pointed at publish's directory, with publish's token,
+> `resolve` or the `write` it fell back to, so it can mark the pull request ready (#904), or a fresh
+> `write` token where publish got none, and `LOOP_TOKEN_SOURCE` `app`. On a PRD pull request, where the gate went ahead
 > and conclude's `ended.json` says the head did not move, it then asks for a `write` token of
 > advance's own and runs `review:advance`, pointed at the runner's directory for `park.json` and
 > `progress.json`, and told how the review ended (`REVIEW_RESULT`), how the posting ended

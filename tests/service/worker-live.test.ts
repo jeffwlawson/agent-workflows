@@ -4,10 +4,23 @@ import { createServer, type Server } from "node:http";
 import { connect, createServer as createNetServer, type AddressInfo, type Server as NetServer } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SANDBOX_WORKTREE } from "../../engine/bwrap-args.js";
 import { RELAY_PORT } from "../../engine/proxy-relay.js";
-import { announceEnded, announceStart, installCli, liveGit, liveSandbox, liveTokens, routeThroughProxy, sandboxShell, SETUP_SHELL } from "../../service/worker-live.js";
+import {
+  announceEnded,
+  announceStart,
+  installCli,
+  liveGit,
+  liveSandbox,
+  liveTokens,
+  ownCli,
+  routeThroughProxy,
+  sandboxShell,
+  SETUP_SHELL,
+  stepLauncher,
+} from "../../service/worker-live.js";
 import type { SandboxVariable } from "../../service/worker.js";
 import { parseEndedNotice, sign, SIGNATURE_HEADER, type EndedNotice } from "../../service/job.js";
 import { gitEnvironment, hostEnvironment, PROXY_VARIABLES, type HostEnvironment } from "../../shared/env.js";
@@ -501,6 +514,52 @@ describe.skipIf(!bwrapRuns())("setup's network, in a real sandbox (skipped where
     expect(read("proxied.txt").trim()).toBe("reply:proxied");
     const interfaces = read("interfaces.txt").split("\n").slice(2).filter((line) => line.trim() !== "");
     expect(interfaces.map((line) => line.split(":")[0]!.trim())).toEqual(["lo"]);
+  });
+});
+
+describe("the steps a worker starts, across an upgrade of the box (#901)", () => {
+  /**
+   * The box's layout: each version an npm prefix of its own under
+   * `versions/`, and `current` a relative symlink naming one, which the unit
+   * starts the worker through. Each version's `cli.js` writes its version and
+   * the subcommand it was given, so a step's log says whose code ran.
+   */
+  const PACKAGE = path.join("node_modules", "@jeffwlawson", "agent-workflows", "dist");
+  const install = (version: string): void => {
+    const dist = path.join(scratch, "opt", "versions", version, PACKAGE);
+    fs.mkdirSync(path.join(dist, "service"), { recursive: true });
+    fs.writeFileSync(path.join(dist, "cli.js"), `console.log(${JSON.stringify(version)} + " ran " + process.argv[2]);\n`);
+  };
+  const point = (version: string): void => {
+    const current = path.join(scratch, "opt", "current");
+    fs.symlinkSync(path.join("versions", version), `${current}.new`);
+    fs.renameSync(`${current}.new`, current);
+  };
+  /** The worker's module, as the unit names it: through `current`, never resolved. */
+  const startedThroughCurrent = (): string => pathToFileURL(path.join(scratch, "opt", "current", PACKAGE, "service", "worker-live.js")).href;
+  const step = async (cli: string): Promise<string> => {
+    const log = path.join(scratch, "step.log");
+    fs.rmSync(log, { force: true });
+    const code = await stepLauncher(cli)({ subcommand: "fix:publish", env: { PATH: process.env["PATH"] ?? "" }, cwd: scratch, log, signal: new AbortController().signal });
+    expect(code).toBe(0);
+    return fs.readFileSync(log, "utf8").trim();
+  };
+
+  it("are its own version's, from its version's folder, though current names another after it started", async () => {
+    install("1.0.0");
+    point("1.0.0");
+    const cli = ownCli(startedThroughCurrent());
+    expect(cli).toBe(path.join(fs.realpathSync(scratch), "opt", "versions", "1.0.0", PACKAGE, "cli.js"));
+
+    // An upgrade's install, then its restart phase moving the pointer: the
+    // worker started as 1.0.0 has not been restarted yet.
+    install("1.0.1");
+    expect(await step(cli)).toBe("1.0.0 ran fix:publish");
+    point("1.0.1");
+
+    expect(await step(cli)).toBe("1.0.0 ran fix:publish");
+    // And a worker started after the pointer moved runs the new version's.
+    expect(await step(ownCli(startedThroughCurrent()))).toBe("1.0.1 ran fix:publish");
   });
 });
 

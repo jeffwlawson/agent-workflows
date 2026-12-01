@@ -11,7 +11,8 @@
 # sandbox, #822), the `worker` user (no
 # sudo), the AppArmor profile that lets bwrap make user namespaces, the egress
 # rule limiting `worker` to loopback (and so to tinyproxy), tinyproxy and its
-# list, the package in /opt, the worker's settings and its systemd unit. To
+# list, the package in /opt (a folder per version, and current naming the one
+# the worker runs), the worker's settings and its systemd unit. To
 # those agent-service.conf may add, for every repository on the box, apt
 # packages (BOX_EXTRA_PACKAGES) and hosts on tinyproxy's list (EGRESS_PRESETS,
 # EGRESS_EXTRA_HOSTS); a change to them is applied by running this again.
@@ -29,6 +30,11 @@
 #   - the agent's model token, from `claude setup-token`.
 # Where both are in the worker's settings already, it asks nothing and needs
 # no terminal, so agent-box-ctl sync-box runs it over ssh.
+# A box from before the folder per version (#901), with the package in
+# /opt/agent-workflows itself, is moved to it: the version is put in its
+# folder (copied from there where it is that version already), current made,
+# the unit's ExecStart pointed through current, the worker restarted, and only
+# then the old install removed. A second run finds nothing more to do.
 # Where the package is not at <version>, it needs PACKAGE_SOURCE in
 # agent-service.conf beside it: the package is installed from that repository's
 # release tarball, downloaded over https and checked against its .sha256, with
@@ -71,7 +77,14 @@ MISE_VERSION=${MISE_VERSION:-2026.10.18}
 CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION:-2.1.316}
 WORKER_USER=${WORKER_USER:-worker}
 PREFIX=${PREFIX:-/opt/agent-workflows}
-PKG_JSON=$PREFIX/node_modules/@jeffwlawson/agent-workflows/package.json
+# The package's layout under PREFIX (#901): each version an npm prefix of its
+# own, versions/<version>, and current a symlink naming the one the worker's
+# unit starts. An upgrade installs beside the running one and moves current
+# only at the restart (upgrade-box.sh), so a running worker's steps stay its own.
+package=@jeffwlawson/agent-workflows
+VERSIONS=$PREFIX/versions
+CURRENT=$PREFIX/current
+PACKAGE_DIR=node_modules/$package
 # The repository the release's tarball is downloaded from, as <owner>/<repo>.
 PACKAGE_SOURCE=${PACKAGE_SOURCE:-}
 ENV_FILE=${ENV_FILE:-/etc/agent-worker/worker.env}
@@ -164,8 +177,11 @@ for host in "${extra_hosts[@]}"; do
   case " ${allowed[*]} " in *" $host "*) ;; *) allowed+=("$host") ;; esac
 done
 allowlist=$(for host in "${allowed[@]}"; do printf '^%s$\n' "${host//./\\.}"; done)
-installed() { grep -m1 '"version"' "$PKG_JSON" 2>/dev/null | sed 's/.*"version": *"\([^"]*\)".*/\1/' || true; }
-if [ "$(installed)" != "$version" ] && ! [[ $PACKAGE_SOURCE =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+# The version the npm prefix $1 holds, or nothing: a version's folder, or
+# PREFIX itself on a box from before the folder per version.
+version_in() { grep -m1 '"version"' "$1/$PACKAGE_DIR/package.json" 2>/dev/null | sed 's/.*"version": *"\([^"]*\)".*/\1/' || true; }
+if [ "$(version_in "$VERSIONS/$version")" != "$version" ] && [ "$(version_in "$PREFIX")" != "$version" ] &&
+  ! [[ $PACKAGE_SOURCE =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
   echo "The package is not at $version, and its release is downloaded from the repository PACKAGE_SOURCE names: set PACKAGE_SOURCE=<owner>/<repo> in $conf. Nothing was changed." >&2
   exit 2
 fi
@@ -372,13 +388,28 @@ systemctl enable -q tinyproxy
 if [ -n "$proxy_changed" ]; then systemctl restart tinyproxy; else systemctl start tinyproxy; fi
 
 echo "== The package"
-package=@jeffwlawson/agent-workflows
-if [ "$(installed)" = "$version" ]; then
-  echo "  unchanged  $package $version in $PREFIX"
+dest=$VERSIONS/$version
+# A version is put in its folder through a staging folder beside it, renamed
+# once whole, so no folder under a version's name is ever half there.
+staging=$VERSIONS/.$version.new
+if [ "$(version_in "$dest")" = "$version" ]; then
+  echo "  unchanged  $package $version in $dest"
+elif [ ! -L "$CURRENT" ] && [ "$(version_in "$PREFIX")" = "$version" ]; then
+  # A box from before the folder per version, at the version already: its
+  # install is copied, and left where it is for the worker running from it.
+  rm -rf "$staging"
+  mkdir -p "$staging"
+  cp -a "$PREFIX/node_modules" "$staging/"
+  for file in package.json package-lock.json; do
+    if [ -f "$PREFIX/$file" ]; then cp -a "$PREFIX/$file" "$staging/"; fi
+  done
+  rm -rf "$dest"
+  mv "$staging" "$dest"
+  echo "  copied     $package $version from $PREFIX, the single-prefix install, into $dest"
 else
   # The release's tarball, as upgrade.sh downloads it: the package name with
   # its @ dropped and / made -, over https only, redirects too, and checked
-  # against its .sha256 before the installed package is touched.
+  # against its .sha256 before anything is installed.
   tarball=${package#@}
   tarball="${tarball//\//-}-$version.tgz"
   url="https://github.com/$PACKAGE_SOURCE/releases/download/v$version/$tarball"
@@ -397,14 +428,17 @@ else
     exit 1
   fi
   echo "  downloaded $url; it matches its .sha256"
-  mkdir -p "$PREFIX"
-  npm install --prefix "$PREFIX" --no-fund --no-audit --no-update-notifier "$stage/$tarball"
+  rm -rf "$staging"
+  mkdir -p "$staging"
+  npm install --prefix "$staging" --no-fund --no-audit --no-update-notifier "$stage/$tarball"
   rm -rf "$stage"
-  if [ "$(installed)" != "$version" ]; then
-    echo "The install finished but $PKG_JSON says $(installed), not $version." >&2
+  rm -rf "$dest"
+  mv "$staging" "$dest"
+  if [ "$(version_in "$dest")" != "$version" ]; then
+    echo "The install finished but $dest/$PACKAGE_DIR/package.json says $(version_in "$dest"), not $version." >&2
     exit 1
   fi
-  echo "  installed  $package $version in $PREFIX"
+  echo "  installed  $package $version in $dest"
 fi
 
 echo "== The worker's settings"
@@ -451,6 +485,16 @@ if systemctl is-active --quiet agent-orchestrator 2>/dev/null || systemctl is-en
   systemctl disable --now -q agent-orchestrator
   echo "  stopped    the prototype's agent-orchestrator, which holds port $JOBS_PORT"
 fi
+# current: made here where there is none, which only a box from before the
+# folder per version (whose worker does not start through it) or a new box
+# lacks; otherwise moved to the version only for the restart below.
+pointer_changed=
+if [ ! -L "$CURRENT" ]; then
+  ln -sfn "versions/$version" "$CURRENT"
+  echo "  created    $CURRENT, naming versions/$version"
+elif [ "$(basename "$(readlink -f "$CURRENT")")" != "$version" ]; then
+  pointer_changed=1
+fi
 unit_changed=
 put /etc/systemd/system/$UNIT.service 644 "$(cat <<EOF
 [Unit]
@@ -464,7 +508,7 @@ User=$WORKER_USER
 Group=$WORKER_USER
 EnvironmentFile=$ENV_FILE
 WorkingDirectory=$WORK_DIR
-ExecStart=/usr/local/bin/node $PREFIX/node_modules/@jeffwlawson/agent-workflows/dist/cli.js worker
+ExecStart=/usr/local/bin/node $CURRENT/$PACKAGE_DIR/dist/cli.js worker
 Restart=always
 RestartSec=10
 
@@ -475,8 +519,14 @@ EOF
 systemctl daemon-reload
 systemctl enable -q "$UNIT"
 running=$(systemctl show -p InvocationID --value "$UNIT")
-if [ -n "$unit_changed$env_changed$proxy_changed$egress_changed" ] || [ -z "$running" ] ||
+if [ -n "$unit_changed$env_changed$proxy_changed$egress_changed$pointer_changed" ] || [ -z "$running" ] ||
   ! journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$running" 2>/dev/null | grep -qF "worker $version listening"; then
+  # Moved by a rename, straight before the restart, as upgrade-box.sh moves it.
+  if [ -n "$pointer_changed" ]; then
+    ln -sfn "versions/$version" "$CURRENT.new"
+    mv -Tf "$CURRENT.new" "$CURRENT"
+    echo "  pointed    $CURRENT at versions/$version"
+  fi
   systemctl restart "$UNIT"
   echo "  restarted  $UNIT"
   ready=
@@ -493,6 +543,12 @@ if [ -n "$unit_changed$env_changed$proxy_changed$egress_changed" ] || [ -z "$run
   fi
 else
   echo "  unchanged  $UNIT, already running $version"
+fi
+# The single-prefix install, once the worker said it runs from its version's
+# folder: nothing starts from it now. Kept where the worker did not start.
+if [ -z "${status:-}" ] && [ -e "$PREFIX/node_modules" ]; then
+  rm -rf "$PREFIX/node_modules" "$PREFIX/package.json" "$PREFIX/package-lock.json"
+  echo "  removed    the single-prefix install in $PREFIX, which nothing starts now"
 fi
 
 echo "== The box's control helper"
@@ -525,7 +581,7 @@ ln -sfn "$BOX_CONF" "$BOX_LIB/agent-service.conf"
 # package's repository, as github:<owner>/<repo>.
 source=$PACKAGE_SOURCE
 if [ -z "$source" ]; then
-  source=$(sed -n 's/.*"repository": *"github:\([^"]*\)".*/\1/p' "$PKG_JSON" 2>/dev/null | head -n1 || true)
+  source=$(sed -n 's/.*"repository": *"github:\([^"]*\)".*/\1/p' "$VERSIONS/$version/$PACKAGE_DIR/package.json" 2>/dev/null | head -n1 || true)
 fi
 box_conf="# box.conf: the box's settings, root's alone to change, written by install-box.sh
 # from agent-service.conf (ADR 0013). agent-box-ctl reads it, and so do the

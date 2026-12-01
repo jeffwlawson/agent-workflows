@@ -345,7 +345,6 @@ describe("the worker's job, on an ordinary pull request", () => {
       "review",
       "resolve token",
       "review:publish",
-      "write token",
       "review:conclude",
     ]);
   });
@@ -449,22 +448,37 @@ describe("the worker's job, on an ordinary pull request", () => {
       expect(Object.values(s.env(subcommand)).filter((value) => value.includes("resolve-token")), subcommand).toEqual([]);
     }
     expect(s.env("review:publish")).toMatchObject({ GH_TOKEN: "resolve-token-4", LOOP_TOKEN: "resolve-token-4", LOOP_TOKEN_SOURCE: "app" });
-    expect(s.env("review:conclude")).toMatchObject({ GH_TOKEN: "write-token-5", LOOP_TOKEN: "write-token-5", LOOP_TOKEN_SOURCE: "app" });
-    expect(s.asked).toEqual(["read", "ci", "read", "resolve", "write"]);
+    // #904: conclude marks the pull request ready, which needs Contents:
+    // write, so it reuses publish's `resolve` token.
+    expect(s.env("review:conclude")).toMatchObject({ GH_TOKEN: "resolve-token-4", LOOP_TOKEN: "resolve-token-4", LOOP_TOKEN_SOURCE: "app" });
+    expect(s.asked).toEqual(["read", "ci", "read", "resolve"]);
   });
 
-  it("hands the resolve token to review:publish alone: not conclude, not advance", async () => {
+  it("hands the resolve token to review:publish and review:conclude alone: not advance", async () => {
     const s = setup({ ...ORDINARY, "review:conclude": { files: { "ended.json": { moved: false } } } });
     await runJob({ ...JOB, branch: "agent/prd-453-the-service" }, s.edges);
 
-    expect(s.asked).toEqual(["read", "ci", "read", "resolve", "write", "write"]);
+    expect(s.asked).toEqual(["read", "ci", "read", "resolve", "write"]);
     const holders = s.launched.filter(({ env }) => Object.values(env).some((value) => value.includes("resolve-token"))).map(({ subcommand }) => subcommand);
-    expect(holders).toEqual(["review:publish"]);
+    expect(holders).toEqual(["review:publish", "review:conclude"]);
   });
 
-  it("publishes with a write token where the resolve token is refused, reuses it for conclude, and logs that threads stay open", async () => {
+  // #904: a review that recommends approval with no round to follow is the
+  // one whose conclude marks the pull request ready.
+  it("concludes an approval with no fix round to follow with a resolve token", async () => {
+    const s = setup(ORDINARY);
+    await runJob(JOB, s.edges);
+
+    expect(s.env("review:conclude")).toMatchObject({ VERDICT: "approve", FIX_ROUND: "false", GH_TOKEN: "resolve-token-4", LOOP_TOKEN: "resolve-token-4" });
+  });
+
+  it("publishes with a write token where the resolve token is refused, reuses it for conclude, and logs that threads stay open and the ready mark may fail", async () => {
     const s = setup(ORDINARY, { refused: [4] });
     const phases = await runJob(JOB, s.edges);
+
+    const ready = phases.find(({ name }) => name === "ready mark");
+    expect(ready?.outcome).toContain("may fail");
+    expect(ready?.outcome).toContain("Contents: write");
 
     expect(s.asked).toEqual(["read", "ci", "read", "resolve", "write"]);
     expect(s.env("review:publish")).toMatchObject({ GH_TOKEN: "write-token-5", LOOP_TOKEN: "write-token-5" });
@@ -754,10 +768,10 @@ describe("the worker's job, on a PRD pull request", () => {
     const s = setup(reviewed);
     await runJob(PRD, s.edges);
 
-    expect(s.events.slice(-5)).toEqual(["review:publish", "write token", "review:conclude", "write token", "review:advance"]);
+    expect(s.events.slice(-4)).toEqual(["review:publish", "review:conclude", "write token", "review:advance"]);
     expect(s.env("review:advance")).toMatchObject({
-      GH_TOKEN: "write-token-6",
-      LOOP_TOKEN: "write-token-6",
+      GH_TOKEN: "write-token-5",
+      LOOP_TOKEN: "write-token-5",
       LOOP_TOKEN_SOURCE: "app",
       PR_NUMBER: "7",
       BRANCH: "agent/prd-453-the-service",
@@ -828,7 +842,7 @@ describe("the worker's job, on a PRD pull request", () => {
   });
 
   it("logs that the chain was not advanced where no token to advance it with was granted", async () => {
-    const s = setup(reviewed, { refused: [6] });
+    const s = setup(reviewed, { refused: [5] });
     const phases = await runJob(PRD, s.edges);
 
     expect(s.events).not.toContain("review:advance");
@@ -1705,7 +1719,7 @@ describe("the run's directory", () => {
       "review:conclude",
       "review:advance",
     ]);
-    expect(s.asked).toHaveLength(6);
+    expect(s.asked).toHaveLength(5);
     for (const token of [...s.asked.map((kind, at) => `${kind}-token-${at + 1}`), AGENT.CLAUDE_CODE_OAUTH_TOKEN]) {
       expect(text).not.toContain(token);
     }

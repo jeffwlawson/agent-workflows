@@ -54,7 +54,9 @@ the declaration.
    `AGENT_SETUP` is, one more fleet default (#824): a name in `FLEET_DEFAULTS` and the dispatcher's
    settings (`service/settings.ts`), its row in the dispatcher's settings table and in the list
    under *Fleet defaults* in `docs/deploying-the-service.md`. `tests/service/settings.test.ts` is red
-   until all are in.
+   until all are in. A repository variable is a stopgap: per-repository settings head toward a file
+   in the repository ([ADR 0015](../adr/0015-per-repository-settings-head-toward-a-file.md)), so a
+   new one is also added to #910's list of variables to migrate, in the same change.
 6. **A change to anything a runner reads from the record** (a marker, a status context, a trailer,
    a branch pattern, a trusted login) is a change to `docs/platform-spec.md` §4 in the same commit.
    Where TypeScript spells it, it spells it once, in `shared/record.ts`.

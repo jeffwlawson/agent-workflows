@@ -5,6 +5,10 @@ date: 2026-11-06
 
 # The box is the version; a repository holds configuration
 
+> **Superseded in part, 2026-12-01, by [ADR 0015](./0015-per-repository-settings-head-toward-a-file.md).**
+> A repository's settings head toward a file in the repository, read from the base branch, instead
+> of repository variables. The repository contract below carries over to the file's keys.
+
 One box now serves more than one repository: this one, and `jeffwlawson/unraid-stacks`, a Python
 repository whose first run stopped at setup (#818). The maintainer expects 5, 10 or 20. Two worries
 came with that: that every release would mean an upgrade in every repository, and that every

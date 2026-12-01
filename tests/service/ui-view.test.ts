@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { StatusSnapshot } from "../../service/dispatcher.js";
 import type { EndedNotice, HeldJobDetail, LaneName, LaneSummary } from "../../service/job.js";
@@ -7,7 +8,9 @@ import {
   banners,
   branchIssue,
   buildBoard,
+  BOARD_TITLE,
   connectionPill,
+  DISCONNECTED_TEXT,
   DISPATCHER_HINT,
   failedOutcome,
   findJob,
@@ -21,12 +24,14 @@ import {
   laneSummaries,
   listen,
   ordinal,
+  pageTitle,
   RETRY_MS,
   stepName,
+  UNREACHABLE_TEXT,
   visibleJobs,
   WORKER_HINT,
 } from "../../service/ui/view.js";
-import { LABEL_KINDS } from "../../service/dispatcher.js";
+import { LABEL_KINDS, RECENT_RUNS } from "../../service/dispatcher.js";
 import { AGENT_LANE_PHASE, LANES as WORKER_LANES, serviceRunUrl } from "../../service/worker.js";
 
 /**
@@ -382,9 +387,9 @@ describe("lanes", () => {
     const three: LaneSummary[] = [...LANES, { name: "agent-2", label: "Agent 2", capacity: 2, active: 1, paused: true }];
 
     expect(laneSummaries(three)).toEqual([
-      { name: "agent", text: "Agent lane 1/1", paused: false, help: `Agent lane, 1 of 1 in use: ${LANE_ABOUT.agent}` },
-      { name: "light", text: "Light lane 0/1", paused: false, help: `Light lane, 0 of 1 in use: ${LANE_ABOUT.light}` },
-      { name: "agent-2", text: "Agent 2 lane 1/2 · paused", paused: true },
+      { name: "agent", text: "Agent lane 1/1", paused: false, label: "Agent lane", about: LANE_ABOUT.agent },
+      { name: "light", text: "Light lane 0/1", paused: false, label: "Light lane", about: LANE_ABOUT.light },
+      { name: "agent-2", text: "Agent 2 lane 1/2 · paused", paused: true, label: "Agent 2 lane" },
     ]);
     expect(laneSummaries([])).toEqual([]);
     expect(buildBoard(snapshot({ worker: { reachable: true, version: "9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: null, lanes: three } })).lanes).toHaveLength(3);
@@ -532,6 +537,21 @@ describe("skipped jobs", () => {
     expect(visibleJobs(item, true).map((job) => job.id)).toEqual(["r3", "r2", "r1"]);
     expect(board.sections.finished.find((each) => each.key === `${REPO}#issue:16`)?.skipped).toBe(0);
   });
+
+  it("heads a finished item with its newest job that was not skipped, and with a skipped one only where all were", () => {
+    const board = buildBoard(
+      snapshot({
+        recent: [
+          ended({ id: "gate", workflow: "merge", number: 42, branch: "agent/issue-15-x", outcome: "skipped", startedAt: "2026-11-30T09:40:00.000Z" }),
+          ended({ id: "review", workflow: "review", number: 42, branch: "agent/issue-15-x", outcome: "ok", startedAt: "2026-11-30T09:30:00.000Z" }),
+          ended({ id: "only", workflow: "implement", number: 16, outcome: "skipped" }),
+        ],
+      }),
+    );
+
+    expect(board.sections.finished.find((each) => each.key === `${REPO}#issue:15`)).toMatchObject({ status: "passed", headline: { id: "review" } });
+    expect(board.sections.finished.find((each) => each.key === `${REPO}#issue:16`)).toMatchObject({ status: "skipped", headline: { id: "only" } });
+  });
 });
 
 describe("a usage-limit pause", () => {
@@ -572,7 +592,7 @@ describe("a usage-limit pause", () => {
 describe("an unreachable worker", () => {
   it("shows a red banner with its error", () => {
     expect(banners(snapshot({ worker: unreachableWorker }), { connected: true })).toEqual([
-      { kind: "unreachable", text: "Worker unreachable: the worker could not be reached: connect ECONNREFUSED", hint: WORKER_HINT },
+      { kind: "unreachable", text: UNREACHABLE_TEXT, error: "the worker could not be reached: connect ECONNREFUSED", hint: WORKER_HINT },
     ]);
   });
 
@@ -599,26 +619,62 @@ describe("an unreachable worker", () => {
 });
 
 describe("what a banner says to do", () => {
-  it("names the command that shows the loop's state, on Unraid, for both outages", () => {
-    expect(WORKER_HINT).toMatch(/agent-service\.sh status/);
-    expect(DISPATCHER_HINT).toMatch(/agent-service\.sh status/);
+  it("names the command that shows the loop's state, on whatever host runs the service, for both outages", () => {
+    expect(WORKER_HINT).toMatch(/: agent-service\.sh status$/);
+    expect(DISPATCHER_HINT).toMatch(/: agent-service\.sh status$/);
+    // The service is host-agnostic (ADR 0011): no hint names one host.
+    for (const hint of [WORKER_HINT, DISPATCHER_HINT]) expect(hint).not.toMatch(/Unraid/);
+  });
+
+  it("leads an unreachable worker with words, not the socket's error", () => {
+    expect(UNREACHABLE_TEXT).not.toMatch(/ECONN|:\d+/);
   });
 });
 
 describe("a dropped stream", () => {
   it("shows only a red Disconnected banner, ticking from the last update", () => {
     expect(banners(snapshot({ worker: unreachableWorker }), { connected: false, lastUpdate: "2026-11-30T10:05:00.000Z" })).toEqual([
-      { kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", hint: DISPATCHER_HINT, since: "2026-11-30T10:05:00.000Z" },
+      { kind: "disconnected", text: DISCONNECTED_TEXT, hint: DISPATCHER_HINT, since: "2026-11-30T10:05:00.000Z" },
     ]);
-    expect(banners(undefined, { connected: false })).toEqual([{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", hint: DISPATCHER_HINT }]);
+    expect(banners(undefined, { connected: false })).toEqual([{ kind: "disconnected", text: DISCONNECTED_TEXT, hint: DISPATCHER_HINT }]);
     expect(connectionPill(snapshot(), false)).toEqual({ state: "disconnected", text: "Disconnected" });
     expect(connectionPill(undefined, false)).toEqual({ state: "disconnected", text: "Disconnected" });
+  });
+
+  it("says the board below it is the last update, not live", () => {
+    expect(DISCONNECTED_TEXT).toMatch(/^Disconnected from the dispatcher; reconnecting\. .*not live\.$/);
   });
 
   // fu-6117b381: the door's first event can wait HELD_TIMEOUT_MS for a worker that never answers.
   it("says Connecting, with no banner, while the stream is open but has sent no snapshot yet", () => {
     expect(banners(undefined, { connected: true })).toEqual([]);
     expect(connectionPill(undefined, true)).toEqual({ state: "connecting", text: "Connecting" });
+  });
+});
+
+describe("Recently finished's reach", () => {
+  it("says the dispatcher keeps as many ended jobs as it does", () => {
+    const board = readFileSync(new URL("../../service/ui/board.js", import.meta.url), "utf8");
+    expect(/^const RECENT_RUNS = (\d+);$/m.exec(board)?.[1]).toBe(String(RECENT_RUNS));
+  });
+});
+
+describe("the browser tab's title", () => {
+  const ask = (number: number, repo = REPO) => ({ repo, number, label: "agent:implement", dispatches: 3, told: true });
+
+  it("is the board's name while nothing needs saying, or before the first snapshot", () => {
+    expect(pageTitle(snapshot(), true)).toBe(BOARD_TITLE);
+    expect(pageTitle(undefined, true)).toBe(BOARD_TITLE);
+  });
+
+  it("counts what needs the reader, over every repository", () => {
+    expect(pageTitle(snapshot({ attention: [ask(5), ask(9, "other/repo")] }), true)).toBe(`(2) Needs you · ${BOARD_TITLE}`);
+  });
+
+  it("says the worker is unreachable after the count, and only Disconnected when the stream is lost", () => {
+    const worker = { reachable: false as const, error: "connect ECONNREFUSED", heldUntil: null, lanes: [] };
+    expect(pageTitle(snapshot({ worker, attention: [ask(5)] }), true)).toBe(`(1) Needs you · Worker unreachable · ${BOARD_TITLE}`);
+    expect(pageTitle(snapshot({ attention: [ask(5)] }), false)).toBe(`Disconnected · ${BOARD_TITLE}`);
   });
 });
 

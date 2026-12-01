@@ -108,16 +108,16 @@ export const laneLabel = (name, lanes) => {
 /**
  * The worker's lanes as the board's **Working now** heading reads them, one
  * entry per lane the worker reports, however many: `Agent lane 1/1`, and
- * whether the lane is paused.
+ * whether the lane is paused; with its name and what it is, for the list the
+ * lanes button opens. Its load is in `text` already, so `about` leaves it out.
  */
 export const laneSummaries = (lanes) =>
   lanes.map((lane) => ({
     name: lane.name,
     text: `${lane.label} lane ${lane.active}/${lane.capacity}${lane.paused ? " · paused" : ""}`,
     paused: lane.paused,
-    ...(Object.hasOwn(LANE_ABOUT, lane.name)
-      ? { help: `${lane.label} lane, ${lane.active} of ${lane.capacity} in use${lane.paused ? ", paused" : ""}: ${LANE_ABOUT[lane.name]}` }
-      : {}),
+    label: `${lane.label} lane`,
+    ...(Object.hasOwn(LANE_ABOUT, lane.name) ? { about: LANE_ABOUT[lane.name] } : {}),
   }));
 
 /**
@@ -148,32 +148,65 @@ export const connectionPill = (snapshot, connected) => {
   return { state: "online", text: "Online" };
 };
 
+/** The board's name, its browser tab's title where nothing needs saying. */
+export const BOARD_TITLE = "Agent Workflows";
+
 /**
- * The red banners across the top of the board, most critical first, each
+ * The browser tab's title, which a person sees with the board in a
+ * background tab: what needs them, `(2) Needs you`, counted over every
+ * repository whatever the filter, then what is wrong, `Disconnected` or
+ * `Worker unreachable`, then the board's name. A disconnected board's count
+ * is stale, so it says only that.
+ */
+export const pageTitle = (snapshot, connected) => {
+  if (!connected) return `Disconnected · ${BOARD_TITLE}`;
+  if (snapshot === undefined) return BOARD_TITLE;
+  const needs = buildBoard(snapshot).sections["needs-you"].length;
+  const parts = [...(needs > 0 ? [`(${needs}) Needs you`] : []), ...(snapshot.worker.reachable ? [] : ["Worker unreachable"])];
+  return [...parts, BOARD_TITLE].join(" · ");
+};
+
+/**
+ * The banners across the top of the board, most critical first (red for
+ * what is wrong, grey for the usage limit, which ends by itself), each
  * shown only while its state holds: the browser has lost the dispatcher's
  * stream (with when the last snapshot arrived, `since`, which the board ticks
  * as `last update 12s ago`), the dispatcher has lost the worker (with its
  * error), or a usage limit holds a lane (with when it resets, `until`, which
  * the board counts down). A disconnected board's snapshot is stale, so it
- * says only that. An open stream with no snapshot yet has lost nothing, so it
+ * says only that, and that what is drawn below it is no longer live. An open stream with no snapshot yet has lost nothing, so it
  * shows none (the pill says `Connecting`).
  */
 export const banners = (snapshot, { connected, lastUpdate }) => {
   if (!connected) {
-    return [{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", hint: DISPATCHER_HINT, ...(lastUpdate === undefined ? {} : { since: lastUpdate }) }];
+    return [{ kind: "disconnected", text: DISCONNECTED_TEXT, hint: DISPATCHER_HINT, ...(lastUpdate === undefined ? {} : { since: lastUpdate }) }];
   }
   if (snapshot === undefined) return [];
   const worker = snapshot.worker;
-  if (!worker.reachable) return [{ kind: "unreachable", text: `Worker unreachable: ${worker.error}`, hint: WORKER_HINT }];
+  if (!worker.reachable) return [{ kind: "unreachable", text: UNREACHABLE_TEXT, error: worker.error, hint: WORKER_HINT }];
   const paused = [...pausedLanes(worker)];
   if (paused.length === 0) return [];
   const names = paused.map((name) => laneLabel(name, worker.lanes)).join(", ");
   return [{ kind: "paused", text: `Claude usage limit: the ${names} ${paused.length > 1 ? "are" : "is"} paused.`, ...(worker.heldUntil === null ? {} : { until: worker.heldUntil }) }];
 };
 
-/** What a person can do when the board loses the dispatcher, or the dispatcher loses the worker. */
-export const DISPATCHER_HINT = "If it lasts, check the dispatcher on Unraid: agent-service.sh status";
-export const WORKER_HINT = "Check the worker on Unraid: agent-service.sh status";
+/** What the board says when it loses the dispatcher's stream: everything under it is the last update, frozen. */
+export const DISCONNECTED_TEXT = "Disconnected from the dispatcher; reconnecting. The board below is the last update, not live.";
+
+/**
+ * What the board says when the dispatcher loses the worker, in words; the
+ * worker's own error follows it in small print (`error`), since a socket's
+ * error names what failed to a person who can fix it, not to one reading.
+ */
+export const UNREACHABLE_TEXT = "The dispatcher can't reach the worker, so what is running and queued can't be shown.";
+
+/**
+ * What a person can do when the board loses the dispatcher, or the
+ * dispatcher loses the worker: the service's own status command, on
+ * whatever host runs it (ADR 0011), not one host by name.
+ */
+export const DISPATCHER_HINT = "If it lasts, check the service on its host: agent-service.sh status";
+export const WORKER_HINT = "Check the service on its host: agent-service.sh status";
 
 /**
  * Whether a phase's outcome is an ending that failed, as the worker decides
@@ -374,7 +407,10 @@ export const buildBoard = (snapshot, { repo = ALL_REPOSITORIES } = {}) => {
     const running = jobs.filter((job) => job.status === "running");
     const queued = jobs.filter((job) => job.position !== undefined).sort((a, b) => a.position - b.position);
     const section = item.attention !== undefined ? "needs-you" : running.length > 0 ? "working" : queued.length > 0 ? "up-next" : "finished";
-    const headline = section === "working" ? running[0] : section === "up-next" ? queued[0] : jobs[0];
+    // A finished item is summed up by its newest job that did something: a skipped one (a gate's
+    // wait, a deferred issue-shape) only says the loop looked, so it heads the card only where
+    // every job on it was skipped.
+    const headline = section === "working" ? running[0] : section === "up-next" ? queued[0] : (jobs.find((job) => job.status !== "skipped") ?? jobs[0]);
     const issueUrl = item.issue === undefined ? undefined : githubUrl(item.repo, "issue", item.issue);
     const prUrl = item.pr === undefined ? undefined : githubUrl(item.repo, "pr", item.pr);
     const links = [

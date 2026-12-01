@@ -83,8 +83,10 @@ export interface LaneSummaryView {
   readonly name: string;
   readonly text: string;
   readonly paused: boolean;
-  /** What the lane is, for a hint on hover (`LANE_HELP`), where the board knows. */
-  readonly help?: string;
+  /** `Agent lane`. */
+  readonly label: string;
+  /** What the lane is (`LANE_ABOUT`), where the board knows. */
+  readonly about?: string;
 }
 
 export interface RepositoryOption {
@@ -121,6 +123,8 @@ export interface Banner {
   readonly text: string;
   /** What a person can do about it, where there is something. */
   readonly hint?: string;
+  /** The worker's own error, in small print after `text`, where it is unreachable. */
+  readonly error?: string;
   /** When the last snapshot arrived, ticked as `last update 12s ago`. */
   readonly since?: string;
   /** When the usage limit resets, counted down. */
@@ -128,6 +132,10 @@ export interface Banner {
 }
 
 export const SECTIONS: readonly Section[];
+export const BOARD_TITLE: string;
+export const DISCONNECTED_TEXT: string;
+export const UNREACHABLE_TEXT: string;
+export function pageTitle(snapshot: StatusSnapshot | undefined, connected: boolean): string;
 export function branchIssue(branch: string): number | undefined;
 export function githubUrl(repo: string, kind: "issue" | "pr", number: number): string | undefined;
 export function formatDuration(ms: number): string;

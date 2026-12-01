@@ -1,4 +1,4 @@
-import { ALL_REPOSITORIES, banners, buildBoard, connectionPill, findJob, formatDuration, jobFromHash, listen, ordinal, visibleJobs } from "./view.js";
+import { ALL_REPOSITORIES, banners, buildBoard, connectionPill, findJob, formatDuration, jobFromHash, listen, ordinal, pageTitle, visibleJobs } from "./view.js";
 
 /**
  * **The Priority Board** (#884, ADR 0014): the status door's snapshot, drawn.
@@ -38,7 +38,7 @@ const GLYPHS = {
   passed: () => [ring(), shape("path", { d: "M5.4 8.2l1.8 1.8 3.6-3.8" })],
   failed: () => [ring(), shape("path", { d: "M6 6l4 4M10 6l-4 4" })],
   skipped: () => [ring(), shape("path", { d: "M5.5 8h5" })],
-  external: () => [shape("path", { d: "M6.5 4H12v5.5M12 4l-7.5 7.5" })],
+  leads: () => [shape("path", { d: "M2.5 8h10.5M9 4l4 4-4 4" })],
 };
 
 const icon = (name, className) => {
@@ -72,7 +72,7 @@ const STATE_WORDS = {
  */
 // `connected` starts true, so a page load says Connecting rather than flashing Disconnected
 // before the stream opens; the stream's first error sets it false.
-const state = { snapshot: undefined, lastUpdate: undefined, connected: true, open: new Set(), showSkipped: new Set(), repo: ALL_REPOSITORIES, skew: 0, seek: undefined, linked: undefined, revealed: new Set() };
+const state = { snapshot: undefined, lastUpdate: undefined, connected: true, open: new Set(), showSkipped: new Set(), repo: ALL_REPOSITORIES, skew: 0, seek: undefined, linked: undefined, revealed: new Set(), lanesHelp: false };
 
 /** How long skipped jobs just shown stay marked before their mark fades (`.job`'s transition): about two seconds in all. */
 const REVEAL_MS = 1500;
@@ -110,11 +110,17 @@ const countdown = (until) => {
   return node;
 };
 
+/**
+ * Each timer's next second. A board that has lost its stream is the last
+ * update, frozen: only the banner's `last update … ago` keeps counting, so no
+ * card's elapsed time or countdown goes on as if it were live.
+ */
 const tick = () => {
-  for (const node of document.querySelectorAll("[data-since]")) {
+  const live = state.connected ? "" : "#banners ";
+  for (const node of document.querySelectorAll(`${live}[data-since]`)) {
     node.textContent = `${formatDuration(now() - Date.parse(node.dataset.since))}${node.dataset.suffix ?? ""}`;
   }
-  for (const node of document.querySelectorAll("[data-until]")) node.textContent = formatDuration(Date.parse(node.dataset.until) - now());
+  for (const node of document.querySelectorAll(`${live}[data-until]`)) node.textContent = formatDuration(Date.parse(node.dataset.until) - now());
 };
 
 /** A lane's name, in plain text at a row's right edge, with what the lane is on hover where the board knows. */
@@ -130,17 +136,23 @@ const laneTag = (text, help) => {
 /** A GitHub label, drawn as GitHub draws one: `agent:fix`. */
 const githubLabel = (name) => element("span", "gh-label", name);
 
-/** `Issue #15 → PR #42`, each number a link to GitHub opened apart from this page. */
+/**
+ * `Issue #15 → PR #42`, the arrow drawn at the weight of the status icons so
+ * it reads as the issue leading to the pull request; each number a link to
+ * GitHub, opened apart from this page, which a reader of the board expects of
+ * an issue number and needs no icon to say.
+ */
 const reference = (item) => {
   const ref = element("span", "ref");
   item.links.forEach((link, index) => {
-    if (index > 0) ref.append(element("span", "arrow", " → "));
+    if (index > 0) ref.append(icon("leads", "leads"), element("span", "visually-hidden", " led to "));
     if (link.url === undefined) return void ref.append(element("span", "", link.text));
     const anchor = element("a", "", link.text);
     anchor.href = link.url;
     anchor.target = "_blank";
     anchor.rel = "noopener noreferrer";
-    anchor.append(icon("external", "external"), element("span", "visually-hidden", " (opens GitHub in a new tab)"));
+    anchor.title = "Open on GitHub";
+    anchor.append(element("span", "visually-hidden", " (opens GitHub in a new tab)"));
     ref.append(anchor);
   });
   return ref;
@@ -178,7 +190,9 @@ const jobMeta = (job, { current }) => {
   const meta = element("div", "line detail job-meta");
   const parts = [];
   if (job.status === "running" && job.waitReason === undefined) {
-    parts.push(job.current === undefined ? "starting" : `on ${job.current.name}`, `${job.completedCount} ${job.completedCount === 1 ? "step" : "steps"} done`);
+    if (job.current === undefined) parts.push("starting");
+    else meta.append("on ", element("span", "current-step", job.current.name), " · ");
+    parts.push(`${job.completedCount} ${job.completedCount === 1 ? "step" : "steps"} done`);
   }
   if (job.position !== undefined) parts.push(`${ordinal(job.position)} in line`);
   if (job.waitReason !== undefined) parts.push(job.waitReason);
@@ -190,7 +204,7 @@ const jobMeta = (job, { current }) => {
   } else if (job.startedAt !== undefined) {
     meta.append(sep(), timer(job.startedAt));
   } else if (job.queuedAt !== undefined) {
-    meta.append(sep(), job.waitReason === undefined ? "waiting " : "", timer(job.queuedAt));
+    meta.append(sep(), "waiting ", timer(job.queuedAt));
   }
   return meta;
 };
@@ -218,16 +232,18 @@ const jobEntry = (job, { open, current }) => {
   head.append(laneTag(job.laneText, job.help));
   entry.append(head, jobMeta(job, { current }));
   if (job.failure !== undefined) entry.append(failureLine(job));
-  // The rest: the step running and the step that failed are said above already.
+  // The steps, newest first: the one running heads the list, so the list goes on from the line
+  // above; the step that failed is said above already.
   const failed = job.phases.findIndex((phase) => phase.failed);
-  const rest = job.phases.filter((phase, index) => !phase.running && !(job.failure !== undefined && index === failed)).reverse();
-  if (open && rest.length > 0) {
+  const rest = job.phases.filter((phase, index) => !(job.failure !== undefined && index === failed)).reverse();
+  if (open && rest.some((phase) => !phase.running)) {
     const phases = element("ol", "phases");
-    phases.setAttribute("aria-label", "Earlier steps, newest first");
+    phases.setAttribute("aria-label", "Steps, newest first");
     for (const phase of rest) {
       const step = element("li", "phase");
       if (phase.failed) step.dataset.failed = "true";
-      step.append(element("span", "phase-name", phase.name), element("span", "phase-outcome", phase.outcome ?? ""));
+      if (phase.running) step.dataset.running = "true";
+      step.append(element("span", "phase-name", phase.name), element("span", "phase-outcome", phase.running ? "in progress" : (phase.outcome ?? "")));
       phases.append(step);
     }
     entry.append(phases);
@@ -249,11 +265,10 @@ const askEntry = (ask, lastEnded) => {
   entry.append(head);
   if (lastEnded !== undefined) entry.append(element("div", "line detail job-meta", `last job ended ${clock(lastEnded)}`));
   const why = element("div", "line ask-detail");
-  // Inside a sentence the label is inline code, as GitHub writes one in text: a pill would crowd the line above.
+  // The pill above names the label; the sentence names it once more, as inline code (as GitHub writes a
+  // label in text), only where the reader acts on it.
   why.append(
-    "Started ",
-    element("code", "label-name", ask.label),
-    ` ${ask.dispatches} times without finishing, so the loop stopped retrying. Look at it, then add `,
+    `Started ${ask.dispatches} times without finishing, so the loop stopped retrying. Look at it, then add `,
     element("code", "label-name", ask.label),
     " again to retry.",
   );
@@ -380,7 +395,7 @@ const card = (item) => {
   return node;
 };
 
-/** The red card **Working now** gives a lane a usage limit holds, counting down to its reset. */
+/** The calm, grey card **Working now** gives a lane a usage limit holds, counting down to its reset. */
 const pausedCard = (lane) => {
   const node = element("article", "card paused-lane");
   node.dataset.status = "paused";
@@ -399,6 +414,7 @@ const banner = (each) => {
   const node = element("div", "banner");
   node.dataset.kind = each.kind;
   node.append(icon(each.kind === "paused" ? "paused" : "unreachable", "status-icon"), element("span", "", each.text));
+  if (each.error !== undefined) node.append(element("span", "detail banner-error", each.error));
   if (each.since !== undefined) node.append(element("span", "detail", "last update"), timer(each.since, " ago"));
   if (each.until !== undefined) node.append(element("span", "detail", `resets at ${resetClock(each.until)} · in`), countdown(each.until));
   if (each.hint !== undefined) {
@@ -496,11 +512,35 @@ const seek = () => {
   return id;
 };
 
+/** How many ended jobs the dispatcher keeps: `RECENT_RUNS` in `service/dispatcher.ts`, which a test holds this to. */
+const RECENT_RUNS = 50;
+
 const EMPTY = {
-  "needs-you": "Nothing needs you.",
-  working: "Nothing is running.",
-  "up-next": "Nothing is queued.",
-  finished: "Nothing has finished since the dispatcher started.",
+  "needs-you": "Nothing needs you",
+  working: "Nothing is running",
+  "up-next": "Nothing is queued",
+  finished: "Nothing has finished since the dispatcher started",
+};
+
+/** An empty section's line: on one repository, it says the filter is why, so it never reads as the whole loop's. */
+const emptyText = (section, repo) => `${EMPTY[section]}${repo === ALL_REPOSITORIES ? "" : ` in ${repo}`}.`;
+
+/**
+ * Under **Needs you** on one repository: how many items need the reader in
+ * the others, which the filter hides, and the way back to all of them. The
+ * section's first question is whether anything needs the reader, anywhere.
+ */
+const elsewhereNote = (count) => {
+  const note = element("p", "section-note elsewhere");
+  const show = element("button", "text-button", "Show all repositories");
+  show.type = "button";
+  show.addEventListener("click", () => {
+    state.repo = ALL_REPOSITORIES;
+    render();
+    document.getElementById("repo").focus();
+  });
+  note.append(`${count} more ${count === 1 ? "needs" : "need"} you in other repositories. `, show);
+  return note;
 };
 
 const UNAVAILABLE = "Unavailable while the worker is unreachable.";
@@ -508,17 +548,30 @@ const UNAVAILABLE = "Unavailable while the worker is unreachable.";
 /**
  * What a screen reader is told: the connection's state, said once when it
  * changes, apart from the banners, whose timers tick every second and would
- * be read out at each tick. A page that loads and comes online says nothing.
+ * be read out at each tick; and each item that newly needs the reader. A
+ * page that loads says nothing until something changes: not `Connecting`,
+ * not `Online`, not the items that already needed them.
  */
 let announced;
+/** The keys of the items **Needs you** held at the last snapshot, every repository's; undefined before the first. */
+let asked;
 
 const announce = (pill, shown) => {
   const said = `${pill.state}|${shown.map((each) => each.kind).join(",")}`;
   if (said === announced) return;
-  const first = announced === undefined || announced.startsWith("connecting|");
+  const quiet = announced === undefined || announced.startsWith("connecting|");
   announced = said;
-  if (first && pill.state === "online") return;
+  if (pill.state === "connecting" || (quiet && pill.state === "online")) return;
   document.getElementById("announce").textContent = shown.length > 0 ? shown.map((each) => each.text).join(" ") : pill.text;
+};
+
+/** Says each item that has come to need the reader since the last snapshot, by its links and repository. */
+const announceAsks = (items) => {
+  const keys = new Set(items.map((item) => item.key));
+  const fresh = asked === undefined ? [] : items.filter((item) => !asked.has(item.key));
+  asked = keys;
+  if (fresh.length === 0) return;
+  document.getElementById("announce").textContent = `Needs you: ${fresh.map((item) => `${item.ref} in ${item.repo}`).join("; ")}.`;
 };
 
 const render = () => {
@@ -529,8 +582,15 @@ const render = () => {
   const shown = banners(state.snapshot, { connected: state.connected, lastUpdate: state.lastUpdate });
   document.getElementById("banners").replaceChildren(...shown.map(banner));
   announce(pill, shown);
+  document.title = pageTitle(state.snapshot, state.connected);
+  // Lost, the board is the last update: its cards are drawn muted, their timers and spinners stopped.
+  document.querySelector("main").dataset.stale = String(!state.connected);
   if (state.snapshot === undefined) return;
+  const everyAsk = buildBoard(state.snapshot).sections["needs-you"];
+  if (state.connected) announceAsks(everyAsk);
   document.getElementById("version").textContent = `dispatcher ${state.snapshot.dispatcher.version}`;
+  // History is partial, and the board says so: the dispatcher keeps its last RECENT_RUNS (50) jobs, in memory only.
+  document.getElementById("history").textContent = `Since the dispatcher started, ${clock(state.snapshot.dispatcher.startedAt)}. It keeps the last ${RECENT_RUNS} jobs.`;
   const sought = seek();
   const board = buildBoard(state.snapshot, { repo: state.repo });
   // A repository that left the snapshot leaves the filter on All repositories.
@@ -539,17 +599,25 @@ const render = () => {
   // The cards are drawn anew, so a card's toggle that held focus would lose it to <body>: note whose it was.
   const focused = document.activeElement?.closest?.(".card .timeline-toggle") ? document.activeElement.closest(".card").dataset.key : undefined;
   const focusedJob = document.activeElement?.matches?.(".job[id]") ? document.activeElement.id : undefined;
+  // Each lane's load beside Working now, a button that shows what each lane is: a hint a phone's
+  // finger and a keyboard reach too, which a hover's `title` alone does not.
   const lanes = document.getElementById("lanes");
+  const helps = board.lanes.filter((lane) => lane.about !== undefined);
+  lanes.hidden = board.lanes.length === 0;
+  lanes.disabled = helps.length === 0;
+  lanes.setAttribute("aria-expanded", String(state.lanesHelp && helps.length > 0));
   lanes.replaceChildren(
     ...board.lanes.flatMap((lane, index) => {
       const summary = element("span", "lane-summary", lane.text);
       summary.dataset.paused = String(lane.paused);
-      if (lane.help !== undefined) {
-        summary.title = lane.help;
-        summary.dataset.help = "true";
-      }
       return index > 0 ? [" · ", summary] : [summary];
     }),
+  );
+  const help = document.getElementById("lanes-help");
+  help.hidden = !(state.lanesHelp && helps.length > 0);
+  // A two-column list, each lane's name beside what it is, so each meaning starts at one edge.
+  help.replaceChildren(
+    ...helps.flatMap((lane) => [element("dt", "", lane.label), element("dd", "", `${lane.about.charAt(0).toUpperCase()}${lane.about.slice(1)}`)]),
   );
   for (const [section, items] of Object.entries(board.sections)) {
     // Every section stays on the board, empty or filtered to nothing, with its count.
@@ -567,7 +635,8 @@ const render = () => {
     count.textContent = String(items.length);
     container.dataset.count = String(items.length);
     const shown = [...(section === "working" ? board.paused.map(pausedCard) : []), ...items.map(card)];
-    cards.replaceChildren(...(shown.length === 0 ? [element("p", "empty", EMPTY[section])] : shown));
+    const elsewhere = section === "needs-you" ? everyAsk.length - items.length : 0;
+    cards.replaceChildren(...(shown.length === 0 ? [element("p", "empty", emptyText(section, board.filter.selected))] : shown), ...(elsewhere > 0 ? [elsewhereNote(elsewhere)] : []));
   }
   if (focused !== undefined) {
     const again = [...document.querySelectorAll(".card")].find((node) => node.dataset.key === focused);
@@ -632,6 +701,10 @@ const follow = () => {
   render();
 };
 
+document.getElementById("lanes").addEventListener("click", () => {
+  state.lanesHelp = !state.lanesHelp;
+  render();
+});
 document.getElementById("repo").addEventListener("change", (event) => {
   state.repo = event.target.value;
   render();

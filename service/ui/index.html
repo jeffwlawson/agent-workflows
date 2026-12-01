@@ -37,7 +37,11 @@
         <div class="cards"></div>
       </section>
       <section class="section working" id="working" aria-labelledby="working-heading">
-        <h2 id="working-heading"><span class="heading-text">Working now</span> <span class="count"></span> <span class="lanes" id="lanes"></span></h2>
+        <div class="section-head">
+          <h2 id="working-heading"><span class="heading-text">Working now</span> <span class="count"></span></h2>
+          <button type="button" class="lanes" id="lanes" aria-expanded="false" aria-controls="lanes-help"></button>
+        </div>
+        <dl class="lanes-help" id="lanes-help" hidden></dl>
         <div class="cards"></div>
       </section>
       <section class="section up-next" id="up-next" aria-labelledby="up-next-heading">
@@ -46,6 +50,7 @@
       </section>
       <section class="section finished" id="finished" aria-labelledby="finished-heading">
         <h2 id="finished-heading"><span class="heading-text">Recently finished</span> <span class="count"></span></h2>
+        <p class="section-note history" id="history"></p>
         <div class="cards"></div>
       </section>
     </main>

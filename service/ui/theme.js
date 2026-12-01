@@ -38,6 +38,12 @@
 
   apply(read());
 
+  // The computer's own theme changing, with System chosen, switches at once too, as a choice here does.
+  // An older browser without the listener skips it; its theme change only eases in.
+  window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
+    if (document.documentElement.dataset.theme === undefined) apply("system");
+  });
+
   document.addEventListener("DOMContentLoaded", () => {
     const control = document.getElementById("theme");
     if (control === null) return;

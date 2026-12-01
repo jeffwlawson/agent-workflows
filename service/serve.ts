@@ -40,6 +40,12 @@ const wholeNumber = (name: string, value: string): number => {
   return Number(value);
 };
 
+/** A number of slots from a setting: a whole number of at least one, or a throw naming it (#627). */
+const slots = (name: string, value: string): number => {
+  if (!/^[0-9]+$/.test(value) || Number(value) < 1) throw new Error(`\`${name}\` is \`${value}\`, which is not a whole number of at least 1.`);
+  return Number(value);
+};
+
 /**
  * How long the worker's held door is given to answer (#887): a read past it
  * throws, so the status snapshot says the worker is unreachable, and a scan
@@ -280,7 +286,8 @@ export const serveDispatcher = async (
 
 /**
  * The worker: the agent's CLI installed at the version its settings require,
- * then the job door, whose jobs run in two lanes (`lanes`), each in a directory of its
+ * then the job door, whose jobs run in two lanes (`lanes`), the agent lane's
+ * up to `AGENT_LANES` at once (#627), each in a directory of its
  * own under `WORK_DIR/runs`, kept afterwards with each subcommand's output
  * directory and log and the run's summary. Each phase's outcome is logged as the job ends.
  * Where `WORKER_PROXY` names a proxy, everything the worker asks of the
@@ -290,6 +297,7 @@ export const serveDispatcher = async (
 export const serveWorker = async (settings: InputValues<typeof WORKER>, stdout: (text: string) => void): Promise<void> => {
   const log = (line: string): void => stdout(`${new Date().toISOString()} ${line}\n`);
   const port = wholeNumber("JOBS_PORT", settings.JOBS_PORT);
+  const agentLanes = slots("AGENT_LANES", settings.AGENT_LANES);
   const host = hostEnvironment(proxyUrl("WORKER_PROXY", settings.WORKER_PROXY));
   // Refused here as a runner would refuse it, but at start: `AGENT_SANDBOX` is
   // `bwrap` where unset, and every job would otherwise fail the same way.
@@ -344,7 +352,9 @@ export const serveWorker = async (settings: InputValues<typeof WORKER>, stdout: 
     const notice = endedNotice(job, { startedAt: progress.startedAt, endedAt: new Date(), outcome: outcomeOf(job, phases, runDir), phases });
     void announceEnded(settings.DISPATCHER_TOKEN_URL, settings.WORKER_SECRET, notice).then((said) => log(`job ${job.id}: ${notice.outcome}, told: ${said}`));
   };
+  log(`the agent lane runs up to ${agentLanes} ${agentLanes === 1 ? "job" : "jobs"} at once (AGENT_LANES)`);
   const queue = lanes(work, (error) => log(`a job failed: ${error instanceof Error ? error.message : String(error)}`), {
+    agentLanes,
     // At the reset the dispatcher is asked to scan, as at the worker's start,
     // so the item the limit stopped, its label still on, is dispatched again.
     // A job queued past its deadline is dropped first, so the scan dispatches

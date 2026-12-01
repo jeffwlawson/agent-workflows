@@ -721,11 +721,17 @@ a hand edit of `worker.env` is put back the next time `install-box.sh` runs. The
 `AGENT_SANDBOX_PATH`, and into `AGENT_SANDBOX_RO_BINDS`. Bind the Node the agent's CLI runs on
 read-only too, through `AGENT_SANDBOX_RO_BINDS`, and put it on `AGENT_SANDBOX_PATH`.
 
-Jobs run in two lanes, each one job at a time, beneath a chain per pull request or issue (#582):
+Jobs run in two lanes beneath a chain per pull request or issue (#582). The light lane runs one job
+at a time; the agent lane runs up to `AGENT_LANES` at once (#627), one where unset:
 
 - **The agent lane** runs every job that can start an agent: review, fix, implement and
-  implement-prd, and an update-branch job's agent part. It runs them strictly in the order they
-  arrived, so two agent jobs never run at once, and a gate that refuses ends its job in this lane.
+  implement-prd, and an update-branch job's agent part, and a gate that refuses ends its job in
+  this lane. A free slot goes to the earliest-arrived job that can take it: one whose item is free,
+  or an update-branch job that has asked for the lane. A job whose item waits only on a light job,
+  and an update-branch job that has not asked yet, keeps a slot, holding its place; a job whose
+  item waits on an earlier agent-lane job keeps none, so a later job for another item may start
+  meanwhile. With one slot that is strict arrival order, as before: two agent jobs never run at
+  once, and none waits behind one that arrived after it.
   A setup check (#821) runs here too, for its whole run, though it starts no agent: its setup and
   verify command run for as long as an agent's job may, so it waits its turn as an implement job
   does, and the plan's usage limit holds it with the rest ([*The setup check*](#the-setup-check)).
@@ -736,8 +742,8 @@ Jobs run in two lanes, each one job at a time, beneath a chain per pull request 
   first job that arrived whose item is free.
 - **An update-branch job whose merge conflicts is handed off** at the point it would start its
   agent: it leaves the light lane, and its agent's job, publish and conclude run in the agent lane,
-  never beside another agent job. It holds its place in the agent lane from its arrival until it
-  ends, or asks for the lane, so an agent job that arrived after it waits for the whole of it: its
+  in a slot of their own. It holds its place, a slot, in the agent lane from its arrival until it
+  ends, or asks for the lane, so with one slot an agent job that arrived after it waits for the whole of it: its
   gate and merge, then its agent if it conflicted, or its publish and conclude
   (`UPDATE_BRANCH_POSTING_MINUTES`) if it was clean. None that arrived before it waits behind it.
   One wait is added to strict arrival order: where its item is still busy when the light lane comes
@@ -746,7 +752,7 @@ Jobs run in two lanes, each one job at a time, beneath a chain per pull request 
   order; the hand-off only waits between the merge and the agent's job, whose time limit starts once
   it has the lane.
 - **Per item**, a job starts only once every job for the same pull request or issue that arrived
-  before it has ended, whatever the lanes: a merge's follow-ups waits for an earlier run on the pull
+  before it has ended, whatever the lanes and however many agent slots are free: a merge's follow-ups waits for an earlier run on the pull
   request, and a refresh and a review on one head never overlap. A pull request whose head is a
   loop branch is in its issue's chain too, since both push to that branch: a PRD PR's jobs run in
   line with its parent's implement jobs (`agent/prd-<parent>-…`), and an issue branch's PR's
@@ -762,13 +768,14 @@ as it ends, the next such time after the run ended, a time up to an hour past re
 (`RESET_GRACE_MINUTES`, so the worker and a conclude that reads the message a few minutes later, or
 on a clock ahead, answer the same instant; a message that names a date gives that date's instant),
 and holds the agent lane until it and two
-minutes more (`RESET_MARGIN_MINUTES`, a margin for the two hosts' clocks): no agent job starts, and
-no update-branch job's agent part, so the jobs behind the stop do not hit the same limit one by one.
+minutes more (`RESET_MARGIN_MINUTES`, a margin for the two hosts' clocks): no agent slot starts
+anything, no agent job and no update-branch job's agent part, though a job already running ends as
+it would, so the jobs behind the stop do not hit the same limit one by one.
 The light lane runs on meanwhile: a filing, a clean refresh, a gate that refuses. A later reset
 extends the hold. When it ends, the worker drops every queued job already past its deadline (a
 job's deadline is its kind's time limit and `JOB_DEADLINE_MARGIN_MINUTES`, often less than a hold),
 logging each, since such a job would end at its first token request with nothing posted and its
-label still on. The agent lane runs the rest in arrival order, as before, and the worker announces
+label still on. The agent lane fills its slots with the rest, by the rule above, and the worker announces
 to the dispatcher as it does at its start, so the dispatcher's scan lists the stopped item and each
 dropped job's, their labels still on, finds nothing held for them, and dispatches them with fresh
 deadlines, decided as any label's delivery is. Where that announcement is lost, the dispatcher
@@ -792,9 +799,19 @@ ending, so the count starts again there, and the scan's "ended before its run di
 what an item waiting on a reset gets.
 
 Whether a job starts an agent is often known only once its gate or merge has run, so the lane is
-the kind's, by what it *can* do. The lanes run no more than one agent at a time, so the host's
-capacity is unchanged. A job that fails or throws stops nothing behind it, in its lane or its item's
-chain.
+the kind's, by what it *can* do. The lanes run no more agents at a time than `AGENT_LANES`, since
+the light lane starts none. A job that fails or throws stops nothing behind it, in its lane or its
+item's chain.
+
+**Sizing `AGENT_LANES`.** Every agent slot runs an agent, the repository's setup (`npm ci`, say)
+and its verify suite, and every slot shares the one `CLAUDE_CODE_OAUTH_TOKEN`, a subscription: more
+slots spend the plan's limits faster and add no capacity to it, and a usage-limit stop holds every
+slot. On the reference box, 4 vCPU and 8 GB (*A worked example*, below), `2` is the practical ceiling; more
+needs a bigger host and a plan with headroom. Two runs at once share nothing they could break: each
+has its own run directory, checkout and sandbox (home, `/tmp` and proxy relay socket), the setup's
+sandbox has a fresh home and so its own npm cache, the agent's CLI is installed once at start and
+bound read-only, the proxy takes many connections, and a token is asked for by job id. Raise it
+only when the queue's wait costs you; the status board shows it.
 
 Each runs the subcommands its reusable runs, in
 its order and under its conditions (spec §6 for `implement.yml`, §7 for `implement-prd.yml`, §8 for `review.yml`, §9 for
@@ -885,8 +902,10 @@ its report and takes the label off, as on Actions; `follow-ups:conclude` posts t
 that stopped. A stub is filed as the App, carrying `needs-triage` and `pr-follow-up`, which no
 route answers, so it starts nothing. Actions holds this job in the pull request's concurrency group
 so that a label added while a merge's run files cannot file twice; the service relies on its one
-worker instead, which runs a second run only once the first has ended, and that run finds the label
-already off and ends silently. Run one worker.
+worker's chain per item instead, which runs a second run for the pull request only once the first
+has ended, whatever `AGENT_LANES` is, and that run finds the label already off and ends silently.
+Run one worker: `AGENT_LANES` is slots in one worker, not more workers, and the chain per item is in
+that worker's memory, so a second worker would share no lock with it.
 
 A merge job runs `merge:gate`, then `merge:publish` where the gate decided `merge`, then
 `merge:conclude` however the run went, and nothing else: no checkout, no setup, no sandbox and no
@@ -994,7 +1013,10 @@ agent lane neither restarts nor extends it. A job that waits in the queue for lo
 dispatcher's `JOB_DEADLINE_MARGIN_MINUTES` is past its deadline by the time it asks for its next
 token, and ends with nothing posted, so set the margin above the longest wait you expect: for an
 agent job, the agent jobs ahead of it; for a light one, the light jobs ahead of it and any earlier
-job for its item.
+job for its item. More agent slots never make a job wait longer than one would, so a margin set
+for `AGENT_LANES=1` still covers a larger value: it covers the phases around the runner's, the
+agent jobs ahead of a job that fill every slot, any earlier job for its item, and a usage-limit
+hold.
 
 ### The repository's setup
 
@@ -1137,6 +1159,7 @@ Read from the environment. A missing required one stops the worker at start, nam
 | `WORK_DIR` | required | | where the agent's CLI is installed and each run's directory is kept |
 | `JOBS_HOST` | optional | `127.0.0.1` | the address the job door listens on: one the dispatcher reaches |
 | `JOBS_PORT` | optional | `8787` | the job door's port; jobs arrive at `POST /jobs`, which the dispatcher's `WORKER_URL` names, and a scan asks what the worker holds at `POST /held` |
+| `AGENT_LANES` | optional | `1` | how many jobs the agent lane runs at once (#627): a whole number, at least `1`; the worker refuses to start on anything else, naming it. The light lane stays at one, and two jobs for one item never overlap whatever it is. More slots spend the plan's limits faster and add no capacity: see *Sizing `AGENT_LANES`* above. On the box, set it in `agent-service.conf` and re-run `install-box.sh`, which writes it into `worker.env` |
 | `WORKER_PROXY` | optional | `""` | an `http:` or `https:` URL: the proxy the worker's own requests (the CLI's install, its token requests) and every subcommand it starts leave through, by `HTTP_PROXY`, `HTTPS_PROXY`, their lower-case forms and `NODE_USE_ENV_PROXY=1`, never with a `NO_PROXY`; empty connects directly, and the worker refuses to start on anything else. It does not reach the sandbox, whose proxy is `AGENT_SANDBOX_PROXY`. Unlike that one it may be `https:`, since the worker names the proxy by its own host, which its certificate names |
 | `AGENT_SANDBOX` | optional | `bwrap` | the sandbox the agent runs in, `bwrap` or `none` (spec §3); `none` runs the agent with the worker's own filesystem |
 | `AGENT_SANDBOX_RO_BINDS` | optional | `""` | host directories, `:`-separated, bound read-only into the sandbox for the toolchain; the CLI's prefix is added |
@@ -1360,10 +1383,12 @@ WORK_DIR=/var/lib/agent-worker
 JOBS_HOST=192.168.250.11
 JOBS_PORT=8787
 WORKER_PROXY=http://127.0.0.1:3128
+AGENT_LANES=1
 AGENT_SANDBOX=bwrap
 AGENT_SANDBOX_PROXY=http://127.0.0.1:3128
 ```
 
+`AGENT_LANES` is `agent-service.conf`'s, `1` where unset (*Sizing `AGENT_LANES`*, above).
 `AGENT_SANDBOX_RO_BINDS` and `AGENT_SANDBOX_PATH` keep their defaults: Node is under `/usr/local`,
 which the sandbox's read-only `/usr` already holds, and `/usr/local/bin` is on the default path.
 

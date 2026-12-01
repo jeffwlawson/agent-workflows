@@ -2800,8 +2800,9 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
  * the pull request's concurrency group, so a label added while a merge's run
  * files cannot file twice. Here the worker's queue (`lanes`) runs one job at a
  * time for each pull request, in the order they arrived, whatever lane each
- * runs in, so the second run finds the marker the first took off and ends
- * silently. That holds on one worker only.
+ * runs in and however many slots the agent lane has (#627), so the second run
+ * finds the marker the first took off and ends silently. That holds on one
+ * worker only: the chain per item is in its memory.
  */
 const runFollowUps = async (job: FollowUpsJob, edges: JobEdges): Promise<readonly Phase[]> => {
   const { note, limit, ask, run, done } = startRun(job, edges);
@@ -3158,12 +3159,10 @@ export interface Queue<T> {
    */
   readonly drop: (dropped: (item: T) => boolean) => readonly T[];
   /**
-   * An item whose work is running, or `undefined` where none is. Two can run
-   * at once, one in each lane: this answers the light lane's where one runs
-   * there, and the agent lane's otherwise. A merge job runs in the light lane,
-   * so where one is running, it is the one answered.
+   * Every item whose work is running, in the order they arrived: one in the
+   * light lane at most, and up to the agent lane's slots there (#627).
    */
-  readonly running: () => T | undefined;
+  readonly running: () => readonly T[];
 }
 
 /**
@@ -3208,7 +3207,7 @@ interface Held {
   readonly lane: (typeof LANES)[JobKind];
   /** The items it is for (`itemsOf`): two jobs sharing one never run at once. */
   readonly items: readonly string[];
-  /** Waiting its turn; in the light lane; handed off and waiting for the agent lane; in the agent lane. */
+  /** Waiting its turn; in the light lane; handed off and waiting for the agent lane; in one of the agent lane's slots. */
   state: HeldState;
   /** Ends a hand-off's wait, once it has the agent lane. */
   resume?: () => void;
@@ -3276,17 +3275,34 @@ export interface Lanes extends Queue<Job> {
 }
 
 /**
- * **The worker's queue** (#582): two lanes, each running one job at a time,
- * beneath a chain per pull request or issue.
+ * **The worker's queue** (#582): two lanes beneath a chain per pull request or
+ * issue. The light lane runs one job at a time; the agent lane runs up to
+ * `agentLanes` (#627, `AGENT_LANES`, default `1`).
  *
- * - **The agent lane** runs `agent` jobs, and a `hand-off` job's agent part,
- *   strictly in the order they arrived: a `hand-off` job holds its place in it
- *   from its arrival, so the lane waits at that place until the job either
- *   asks for the lane (`agentLane`, handed to its work) or ends without one.
- *   So two agent jobs never run at once, and no agent job waits behind one
- *   that arrived after it. One wait is added to strict arrival order: a `hand-off`
- *   job whose item is busy when the light lane comes free lets a later light
- *   job start first, and it and the agent jobs after it wait for that one.
+ * - **The agent lane** runs `agent` jobs, and a `hand-off` job's agent part.
+ *   A free slot goes to the earliest-arrived agent-lane entry that can take
+ *   one, walking them in arrival order, each taking or keeping a slot until
+ *   none is left:
+ *   - one that can start now takes a slot: a hand-off that has asked for the
+ *     lane (`agentLane`, handed to its work), or an agent job whose item is
+ *     free;
+ *   - one waiting only on work outside the agent lane **keeps** a slot: a
+ *     hand-off that has not asked yet (in the light lane, or waiting for it),
+ *     which then waits at its place until it asks or ends without asking, and
+ *     an agent job whose item waits on a light job. Light work is short, so
+ *     it keeps its place rather than be overtaken;
+ *   - one whose item waits on an earlier agent-lane entry (an agent job, or a
+ *     hand-off) is **passed over**, keeping no slot: that entry holds or keeps
+ *     one already, and a later entry for another item may start meanwhile.
+ *
+ *   So no agent job starts ahead of an earlier job for its item, a hand-off
+ *   included; none waits forever, since a slot is kept only for light work,
+ *   which ends, or a hand-off, which asks or ends; and with one slot the lane
+ *   runs strictly in arrival order, as before #627: two agent jobs never run
+ *   at once, and no agent job waits behind one that arrived after it. One
+ *   wait is added to strict arrival order: a `hand-off` job whose item is
+ *   busy when the light lane comes free lets a later light job start first,
+ *   and it and the agent jobs after it wait for that one.
  * - **The light lane** runs `light` jobs and a `hand-off` job until it asks
  *   for the agent lane, which frees the light lane for the next. It takes the
  *   first that arrived whose item is free, so a light job waiting on its item
@@ -3296,34 +3312,44 @@ export interface Lanes extends Queue<Job> {
  *   never overlap, whatever their lanes. A PRD chain is one item: its
  *   parent's jobs and its PRD PR's share the parent (`itemsOf`).
  *
- * - **While the plan's usage limit holds** (#635, `limit`), the agent lane
- *   starts nothing: no agent job, and no hand-off's agent part, until the
- *   reset and its margin. The light lane runs on meanwhile. At the end of the
- *   hold every queued job already past its deadline is dropped, the agent
- *   lane runs the rest in arrival order, as before, and `reset` is called
+ * - **While the plan's usage limit holds** (#635, `limit`), no agent slot
+ *   starts anything: no agent job, and no hand-off's agent part, until the
+ *   reset and its margin; a job already running is left to end. The light
+ *   lane runs on meanwhile. At the end of the hold every queued job already
+ *   past its deadline is dropped, the agent lane fills its slots with the rest
+ *   by the rule above, and `reset` is called
  *   with the dropped ones, which asks the dispatcher to scan, so it
  *   dispatches each dropped job's item again. The hold is in memory only, so
  *   a restarted worker forgets it.
  *
  * Nothing else here reads a deadline: it is the dispatcher's, set at dispatch, so a
  * job's wait counts against it in either lane, a hold's included, and a job
- * late by its turn ends at its first token request. A job that throws does not stop the ones behind it, and one
+ * late by its turn ends at its first token request. More slots never make a
+ * job wait longer than one would. A job that throws does not stop the ones behind it, and one
  * dropped before its turn is passed over.
  */
 export const lanes = (
   work: (job: Job, agentLane: () => Promise<void>, progress: Progress) => Promise<void>,
   onError: (error: unknown) => void,
-  { clock = REAL_CLOCK, reset = () => {} }: { readonly clock?: HoldClock; readonly reset?: (late: readonly Job[]) => void } = {},
+  {
+    clock = REAL_CLOCK,
+    reset = () => {},
+    agentLanes = 1,
+  }: { readonly clock?: HoldClock; readonly reset?: (late: readonly Job[]) => void; readonly agentLanes?: number } = {},
 ): Lanes => {
   const entries: Held[] = [];
   let light: Held | undefined;
-  let agent: Held | undefined;
+  /** The entries in one of the agent lane's slots. */
+  const inAgentLane = (): Held[] => entries.filter((entry) => entry.state === "agent");
   /** When the agent lane's hold ends, in milliseconds, or `undefined` where it is not held. */
   let until: number | undefined;
 
+  /** The jobs held that arrived before `entry` and share one of its items. */
+  const aheadOnItem = (entry: Held): Held[] =>
+    entries.slice(0, entries.indexOf(entry)).filter((before) => before.items.some((item) => entry.items.includes(item)));
+
   /** No job sharing one of its items arrived before it and is still held. */
-  const itemFree = (entry: Held): boolean =>
-    !entries.slice(0, entries.indexOf(entry)).some((before) => before.items.some((item) => entry.items.includes(item)));
+  const itemFree = (entry: Held): boolean => aheadOnItem(entry).length === 0;
 
   const start = (entry: Held): void => {
     const startedAt = clock.now();
@@ -3355,23 +3381,25 @@ export const lanes = (
       .finally(() => {
         entries.splice(entries.indexOf(entry), 1);
         if (light === entry) light = undefined;
-        if (agent === entry) agent = undefined;
         pump();
       });
   };
 
   const pump = (): void => {
     const held = until !== undefined && clock.now() < until;
-    if (agent === undefined && !held) {
-      const front = entries.find((entry) => entry.lane !== "light");
-      if (front?.state === "waiting") {
-        agent = front;
-        front.state = "agent";
-        front.resume?.();
-      } else if (front?.lane === "agent" && front.state === "queued" && itemFree(front)) {
-        agent = front;
-        front.state = "agent";
-        start(front);
+    let free = held ? 0 : agentLanes - inAgentLane().length;
+    // The agent lane's rule, in `lanes`' doc comment: take, keep or pass over.
+    for (const entry of entries) {
+      if (free <= 0) break;
+      if (entry.lane === "light" || entry.state === "agent") continue;
+      if (aheadOnItem(entry).some((before) => before.lane !== "light")) continue;
+      free -= 1;
+      if (entry.state === "waiting") {
+        entry.state = "agent";
+        entry.resume?.();
+      } else if (entry.lane === "agent" && itemFree(entry)) {
+        entry.state = "agent";
+        start(entry);
       }
     }
     if (light === undefined) {
@@ -3396,7 +3424,7 @@ export const lanes = (
       pump();
       return taken.map((entry) => entry.job);
     },
-    running: () => light?.job ?? agent?.job,
+    running: () => entries.filter((entry) => entry === light || entry.state === "agent").map((entry) => entry.job),
     limit: (resets) => {
       const ends = resets.getTime() + RESET_MARGIN_MINUTES * 60_000;
       if (until !== undefined && ends <= until) return;
@@ -3419,7 +3447,7 @@ export const lanes = (
     report: () => {
       const paused = until !== undefined && clock.now() < until;
       const summaries: LaneSummary[] = [
-        { name: "agent", label: LANE_LABELS.agent, capacity: 1, active: agent === undefined ? 0 : 1, paused },
+        { name: "agent", label: LANE_LABELS.agent, capacity: agentLanes, active: inAgentLane().length, paused },
         { name: "light", label: LANE_LABELS.light, capacity: 1, active: light === undefined ? 0 : 1, paused: false },
       ];
       const at = (ms: number): string => new Date(ms).toISOString();
@@ -3485,7 +3513,7 @@ export const admit = (queue: Queue<Job>, job: Job): string | undefined => {
   const running = queue.running();
   const waiting = queue
     .held()
-    .find((held): held is MergeJob => held !== running && held.workflow === "merge" && held.repo === job.repo && held.pr === job.pr);
+    .find((held): held is MergeJob => !running.includes(held) && held.workflow === "merge" && held.repo === job.repo && held.pr === job.pr);
   if (waiting === undefined) {
     queue.add(job);
     return undefined;

@@ -197,6 +197,13 @@ export const DISPATCHER = {
  *   and its token requests, leave through, and every subcommand it starts is
  *   told to use (#460). Empty is none: each connects directly. It does not
  *   reach the sandbox, whose proxy is `AGENT_SANDBOX_PROXY`.
+ * - `AGENT_LANES`: how many jobs the agent lane runs at once (#627,
+ *   `lanes` in `worker.ts`), a whole number of at least `1`; anything else is
+ *   refused at start. `1` where unset, one agent job at a time. The light lane
+ *   stays at one. Every slot runs an agent, the repository's setup and its
+ *   verify, and every slot shares the one model token, so more slots spend
+ *   the plan's limits faster and add no capacity: the deployment guide's
+ *   sizing note says how far a host goes.
  */
 export const WORKER = {
   WORKER_SECRET: REQUIRED,
@@ -207,6 +214,7 @@ export const WORKER = {
   JOBS_HOST: { required: false, default: "127.0.0.1" },
   JOBS_PORT: { required: false, default: "8787" },
   WORKER_PROXY: { required: false, default: "" },
+  AGENT_LANES: { required: false, default: "1" },
   ...SANDBOX,
   AGENT_SANDBOX: { ...SANDBOX.AGENT_SANDBOX, default: "bwrap" },
 } as const satisfies Inputs;

@@ -143,6 +143,33 @@ describe("install-box.sh's BOX_EXTRA_PACKAGES", () => {
   });
 });
 
+describe("install-box.sh's AGENT_LANES (#627)", () => {
+  it.each(["0", "-1", "1.5", "two", "02"])("refuses %j before changing anything, naming it", (value) => {
+    const { status, output, calls } = refuse([`AGENT_LANES='${value}'`]);
+
+    expect(status).toBe(2);
+    expect(output).toContain("Nothing was changed.");
+    expect(output).toContain(`AGENT_LANES is '${value}', which is not a whole number of at least 1.`);
+    expect(calls.filter((call) => !call.startsWith("id "))).toEqual([]);
+  });
+
+  it("runs on with 2, and with none set", () => {
+    for (const conf of [["AGENT_LANES=2"], []]) {
+      const { status, output } = install(conf);
+      expect(output).not.toContain("Nothing was changed");
+      expect(status).toBe(0);
+    }
+  });
+
+  it("writes it into the worker's settings, 1 where unset, and keeps it in box.conf for a run with no conf beside it", () => {
+    const [start, end] = between(SCRIPT, 'put "$ENV_FILE" 600', "unset secret oauth_token");
+    expect(SCRIPT.slice(start, end)).toMatch(/^AGENT_LANES=\$AGENT_LANES$/m);
+    expect(SCRIPT).toMatch(/^AGENT_LANES=\$\{AGENT_LANES:-1\}$/m);
+    const [listStart, listEnd] = between(SCRIPT, "BOX_SETTINGS=(", ")");
+    expect(SCRIPT.slice(listStart, listEnd).split(/\s+/)).toContain("AGENT_LANES");
+  });
+});
+
 describe("install-box.sh's EGRESS_PRESETS and EGRESS_EXTRA_HOSTS", () => {
   it("adds the python preset's hosts beside the base, anchored and escaped", () => {
     const { status, allowlist } = install(['EGRESS_PRESETS="python"']);

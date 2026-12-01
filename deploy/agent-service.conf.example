@@ -132,6 +132,13 @@
 # tinyproxy's port on the box's loopback.
 #PROXY_PORT=3128
 
+# How many jobs the worker's agent lane runs at once: a whole number, at least 1.
+# Each runs an agent, the repository's setup and its verify, and all share the
+# one model token, so more spend the plan's limits faster and add no capacity.
+# On a 4 vCPU / 8 GB box, 2 is the practical ceiling. To apply a change, edit it
+# here and re-run install-box.sh, which writes it into the worker's settings.
+#AGENT_LANES=1
+
 # Where the package is on the box (#901): each version in a folder of its own,
 # PREFIX/versions/<version>, and PREFIX/current a symlink naming the one the
 # worker's unit starts, which only a restart moves. install-box.sh,

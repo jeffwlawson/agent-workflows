@@ -3617,11 +3617,11 @@ describe("admitting a job to the queue", () => {
 
     for (const id of ["m-2", "m-3", "m-4", "m-5", "m-6"]) admit(queue, pushed(id));
 
-    expect(queue.running()?.id).toBe("m-1");
+    expect(queue.running().map((job) => job.id)).toEqual(["m-1"]);
     expect(queue.held().map((job) => job.id)).toEqual(["m-1", "m-2"]);
     releases[0]?.();
     await settle();
-    expect(queue.running()?.id).toBe("m-2");
+    expect(queue.running().map((job) => job.id)).toEqual(["m-2"]);
   });
 
   it("absorbs nothing for another pull request", () => {
@@ -4356,6 +4356,192 @@ describe("the worker's queue", () => {
     expect(phases.at(-1)?.name).toBe("update-branch:conclude");
     expect(phases.at(-1)?.outcome).toMatch(/^not run: the dispatcher granted no token/);
     expect(queue.held()).toEqual([]);
+  });
+
+  // #627: with one agent slot a blocked front keeps its place, as before; the
+  // setting only adds slots.
+  it("keeps one agent slot where none is asked for: an agent job whose item waits for a light job holds the lane, as before", async () => {
+    const w = queued();
+    w.queue.add(followUps("file", 7));
+    w.queue.add(review("review", 7));
+    w.queue.add(implement("build", 12));
+    await settle();
+    expect(w.running).toEqual(new Set(["file"]));
+
+    await w.end("file");
+    expect(w.running).toEqual(new Set(["review"]));
+    await w.end("review");
+    expect(w.running).toEqual(new Set(["build"]));
+    expect(w.queue.report().lanes[0]).toMatchObject({ name: "agent", capacity: 1 });
+  });
+
+  /**
+   * More than one agent slot (#627): the agent lane runs up to `agentLanes`
+   * jobs at once, still beneath the chain per item.
+   */
+  describe("with two agent slots (#627)", () => {
+    const two = (hold: Parameters<typeof lanes>[2] = {}) => queued({ ...hold, agentLanes: 2 });
+
+    it("runs two agent jobs for different items at once, and a third waits until one ends", async () => {
+      const w = two();
+      w.queue.add(implement("first", 12));
+      w.queue.add(review("second", 20));
+      w.queue.add(implement("third", 13));
+      await settle();
+      expect(w.running).toEqual(new Set(["first", "second"]));
+
+      await w.end("second");
+      expect(w.running).toEqual(new Set(["first", "third"]));
+      await w.end("first");
+      await w.end("third");
+      expect(w.mostAgentParts()).toBe(2);
+      expect(w.queue.held()).toEqual([]);
+    });
+
+    it("never runs two jobs for one item together, runs them in arrival order, and lets a later item start meanwhile", async () => {
+      const w = two();
+      w.queue.add(review("review", 7));
+      w.queue.add({ ...FIX_JOB, id: "fix", pr: 7 });
+      w.queue.add(implement("build", 12));
+      await settle();
+      expect(w.running).toEqual(new Set(["review", "build"]));
+
+      await w.end("build");
+      expect(w.running).toEqual(new Set(["review"]));
+      await w.end("review");
+      expect(w.running).toEqual(new Set(["fix"]));
+      expect(w.events.filter((event) => event.startsWith("review") || event.startsWith("fix"))).toEqual(["review starts", "review ends", "fix starts"]);
+    });
+
+    it("never runs a parent's slice build and its PRD PR's review together", async () => {
+      const w = two();
+      w.queue.add(implementPrd("slice", 585));
+      w.queue.add(review("prd review", 599, "agent/prd-585-the-two-lane-worker"));
+      w.queue.add(implementPrd("again", 585));
+      await settle();
+      expect(w.running).toEqual(new Set(["slice"]));
+
+      await w.end("slice");
+      expect(w.running).toEqual(new Set(["prd review"]));
+      await w.end("prd review");
+      expect(w.running).toEqual(new Set(["again"]));
+      expect(w.mostAgentParts()).toBe(1);
+    });
+
+    it("keeps a slot for a hand-off that has not asked yet, fills the other, and gives it the kept one when it asks", async () => {
+      const w = two();
+      w.queue.add(updateBranch("refresh", 9));
+      w.queue.add(implement("build", 12));
+      w.queue.add(implement("later", 13));
+      await settle();
+      expect(w.running).toEqual(new Set(["refresh", "build"]));
+
+      await w.conflict("refresh");
+      expect(w.events.at(-1)).toBe("refresh has the agent lane");
+      expect(w.running).toEqual(new Set(["refresh", "build"]));
+
+      await w.end("refresh");
+      expect(w.running).toEqual(new Set(["build", "later"]));
+      expect(w.mostAgentParts()).toBe(2);
+    });
+
+    it("frees the slot a hand-off kept where its merge was clean", async () => {
+      const w = two();
+      w.queue.add(updateBranch("refresh", 9));
+      w.queue.add(implement("build", 12));
+      w.queue.add(implement("later", 13));
+      await settle();
+
+      await w.end("refresh");
+      expect(w.running).toEqual(new Set(["build", "later"]));
+    });
+
+    it("starts no agent job for a hand-off's item ahead of it, and lets another item's start meanwhile", async () => {
+      const w = two();
+      w.queue.add(updateBranch("refresh", 7));
+      w.queue.add(review("review", 7));
+      w.queue.add(implement("build", 12));
+      w.queue.add(implement("later", 13));
+      await settle();
+      // The refresh keeps one slot, and the review waits on its item without keeping one.
+      expect(w.running).toEqual(new Set(["refresh", "build"]));
+
+      await w.conflict("refresh");
+      expect(w.running).toEqual(new Set(["refresh", "build"]));
+      await w.end("refresh");
+      expect(w.running).toEqual(new Set(["build", "review"]));
+      await w.end("build");
+      expect(w.running).toEqual(new Set(["review", "later"]));
+      expect(w.events.indexOf("review starts")).toBeGreaterThan(w.events.indexOf("refresh ends"));
+      expect(w.mostAgentParts()).toBe(2);
+    });
+
+    it("passes over a hand-off waiting on an agent job for its item, so it keeps no slot until it can start", async () => {
+      const w = two();
+      w.queue.add(review("review", 7));
+      w.queue.add(updateBranch("refresh", 7));
+      w.queue.add(implement("build", 12));
+      await settle();
+      expect(w.running).toEqual(new Set(["review", "build"]));
+
+      await w.end("review");
+      expect(w.running).toEqual(new Set(["build", "refresh"]));
+      await w.conflict("refresh");
+      expect(w.events.at(-1)).toBe("refresh has the agent lane");
+      expect(w.mostAgentParts()).toBe(2);
+    });
+
+    it("starts nothing in either slot while the plan's usage limit holds, then drops the late jobs and fills both", async () => {
+      let now = Date.parse("2026-11-01T01:10:00Z");
+      const timers: (() => void)[] = [];
+      const late: string[][] = [];
+      const w = two({ clock: { now: () => now, after: (_, then) => void timers.push(then) }, reset: (dropped) => late.push(dropped.map((job) => job.id)) });
+      w.queue.limit(new Date("2026-11-01T02:00:00Z"));
+      w.queue.add({ ...implement("stale", 11), deadline: "2026-11-01T01:30:00.000Z" });
+      w.queue.add({ ...implement("first", 12), deadline: "2026-11-01T09:00:00.000Z" });
+      w.queue.add({ ...review("second", 20), deadline: "2026-11-01T09:00:00.000Z" });
+      w.queue.add({ ...implement("third", 13), deadline: "2026-11-01T09:00:00.000Z" });
+      await settle();
+      expect(w.events).toEqual([]);
+
+      now = Date.parse("2026-11-01T02:05:00Z");
+      for (const then of timers) then();
+      await settle();
+
+      expect(late).toEqual([["stale"]]);
+      expect(w.running).toEqual(new Set(["first", "second"]));
+    });
+
+    it("reports the agent lane's capacity as two and how many run, and holds every job queued or running", async () => {
+      const w = two();
+      w.queue.add(implement("first", 12));
+      w.queue.add(review("second", 20));
+      w.queue.add(implement("third", 13));
+      w.queue.add(followUps("file", 30));
+      await settle();
+
+      const { lanes: summaries, jobs } = w.queue.report();
+      expect(summaries).toEqual([
+        { name: "agent", label: "Agent", capacity: 2, active: 2, paused: false },
+        { name: "light", label: "Light", capacity: 1, active: 1, paused: false },
+      ]);
+      expect(jobs.map((job) => [job.id, job.state])).toEqual([
+        ["first", "agent"],
+        ["second", "agent"],
+        ["third", "queued"],
+        ["file", "light"],
+      ]);
+      expect(w.queue.held().map((job) => job.id)).toEqual(["first", "second", "third", "file"]);
+      expect(w.queue.running().map((job) => job.id)).toEqual(["first", "second", "file"]);
+
+      // The upgrade's wait for idle (#602) reads the held list: busy while either slot is.
+      await w.end("file");
+      await w.end("first");
+      await w.end("third");
+      expect(w.queue.held().map((job) => job.id)).toEqual(["second"]);
+      await w.end("second");
+      expect(w.queue.held()).toEqual([]);
+    });
   });
 });
 

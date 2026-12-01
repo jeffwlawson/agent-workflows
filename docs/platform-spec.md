@@ -3949,7 +3949,7 @@ PR of the parent's and every sub-issue's, each under its issue. Then, only where
 > **Concurrency relies on one worker.** Actions holds this job in the pull request's concurrency
 > group, so a label added while a merge's run files cannot file twice. The service has no lock of
 > its own: the worker's queue runs one job at a time for each pull request, whatever lane each
-> runs in, so a second run starts only once the first has ended, finds the checklist it posted and the marker it took off, and ends silently. A deployment with more than one
+> runs in and however many agent slots it has (`AGENT_LANES`), so a second run starts only once the first has ended, finds the checklist it posted and the marker it took off, and ends silently. A deployment with more than one
 > worker would lose that guarantee.
 
 ### `follow-ups:file`
@@ -4256,7 +4256,7 @@ no fresh merge-check, since the head is the armed commit plus clean merges of th
 >
 > **Concurrency relies on one worker**, as for follow-ups (§11): Actions holds the job in the pull
 > request's own group, and the worker's queue, which runs one job at a time for each pull request
-> whatever lane each runs in, is what keeps two gates on one pull request from racing to the merge.
+> whatever lane each runs in and however many agent slots it has, is what keeps two gates on one pull request from racing to the merge.
 
 ### `merge:gate`
 

@@ -63,7 +63,8 @@ if [ -f "$conf" ]; then . "$conf"; fi
 # agent-box-ctl and the box's scripts read. PACKAGE_SOURCE and PACKAGE_NAME are
 # always written.
 BOX_SETTINGS=(BOX_SSH_USER BOX_EXTRA_PACKAGES EGRESS_PRESETS EGRESS_EXTRA_HOSTS NODE_VERSION MISE_VERSION
-  CLAUDE_CODE_VERSION WORKER_USER PREFIX ENV_FILE WORK_DIR HOST_IP BOX_IP TOKEN_PORT JOBS_PORT PROXY_PORT UNIT WAIT_SECONDS)
+  CLAUDE_CODE_VERSION WORKER_USER PREFIX ENV_FILE WORK_DIR HOST_IP BOX_IP TOKEN_PORT JOBS_PORT PROXY_PORT UNIT WAIT_SECONDS
+  AGENT_LANES)
 kept_settings=()
 for name in "${BOX_SETTINGS[@]}"; do
   if [ -n "${!name+set}" ]; then kept_settings+=("$name"); fi
@@ -95,6 +96,9 @@ TOKEN_PORT=${TOKEN_PORT:-8791}
 JOBS_PORT=${JOBS_PORT:-8787}
 PROXY_PORT=${PROXY_PORT:-3128}
 PROXY=http://127.0.0.1:$PROXY_PORT
+# How many jobs the worker's agent lane runs at once (#627), written into its
+# settings. The worker refuses anything but a whole number of at least 1.
+AGENT_LANES=${AGENT_LANES:-1}
 UNIT=${UNIT:-agent-worker}
 # The box's admin account, which the Unraid side's upgrade logs in as: given
 # agent-box-ctl with no password where it is set.
@@ -157,6 +161,10 @@ for name in "${presets[@]}"; do
     exit 2
   fi
 done
+if ! [[ $AGENT_LANES =~ ^[1-9][0-9]*$ ]]; then
+  echo "AGENT_LANES is '$AGENT_LANES', which is not a whole number of at least 1. Nothing was changed." >&2
+  exit 2
+fi
 host_name='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
 for host in "${extra_hosts[@]}"; do
   if ! [[ $host =~ ^$host_name(\.$host_name)*$ ]]; then
@@ -470,6 +478,7 @@ JOBS_PORT=$JOBS_PORT
 AGENT_SANDBOX=bwrap
 AGENT_SANDBOX_PROXY=$PROXY
 WORKER_PROXY=$PROXY
+AGENT_LANES=$AGENT_LANES
 WORKER_SECRET=$secret
 CLAUDE_CODE_OAUTH_TOKEN=$oauth_token
 EOF

@@ -36,6 +36,7 @@ const SETTINGS = {
   AGENT_SANDBOX_RO_BINDS: "",
   AGENT_SANDBOX_PATH: "/usr/bin",
   AGENT_SANDBOX_PROXY: "",
+  AGENT_LANES: "1",
 } as const;
 
 describe("the worker's start", () => {
@@ -79,6 +80,18 @@ describe("the worker's start", () => {
     expect(fs.readdirSync(scratch)).toEqual([]);
   });
 
+  // #627: the agent lane's slots, a whole number of at least one.
+  it.each(["0", "-1", "1.5", "two", ""])("refuses an AGENT_LANES of %j, naming the setting, before it installs anything", async (agentLanes) => {
+    const lines: string[] = [];
+
+    await expect(
+      serveWorker({ ...SETTINGS, WORK_DIR: scratch, AGENT_SANDBOX_PROXY: "http://127.0.0.1:3128", AGENT_LANES: agentLanes }, (text) => lines.push(text)),
+    ).rejects.toThrow(/`AGENT_LANES` is `[^`]*`.*at least 1/);
+
+    expect(lines).toEqual([]);
+    expect(fs.readdirSync(scratch)).toEqual([]);
+  });
+
   // Past the refusal it installs the CLI, which this test stops at once with a
   // `WORK_DIR` that is a file, rather than reaching a registry.
   it.each([
@@ -86,6 +99,7 @@ describe("the worker's start", () => {
     ["bwrap, with a proxy", { AGENT_SANDBOX_PROXY: "http://127.0.0.1:3128" }],
     ["none, with an https: sandbox proxy", { AGENT_SANDBOX: "none", AGENT_SANDBOX_PROXY: "https://proxy.example:3128" }],
     ["bwrap, with an https: WORKER_PROXY and an http: sandbox proxy", { WORKER_PROXY: "https://proxy.example:3128", AGENT_SANDBOX_PROXY: "http://127.0.0.1:3128" }],
+    ["two agent slots", { AGENT_SANDBOX_PROXY: "http://127.0.0.1:3128", AGENT_LANES: "2" }],
   ] as const)("starts with %s", async (_, given) => {
     const lines: string[] = [];
     const file = path.join(scratch, "not-a-directory");

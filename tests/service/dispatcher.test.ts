@@ -2697,7 +2697,7 @@ describe("merge jobs coalesced in the worker's queue", () => {
     await five(s);
 
     expect(held(s)).toEqual(["merge 7", "merge 7"]);
-    expect(s.queue.running()?.id).toBe("job-1");
+    expect(s.queue.running().map((job) => job.id)).toEqual(["job-1"]);
     expect(s.queue.held().map((job) => job.id)).toEqual(["job-1", "job-2"]);
     expect(s.coalesced).toHaveLength(4);
 

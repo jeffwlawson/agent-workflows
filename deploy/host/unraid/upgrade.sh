@@ -49,7 +49,9 @@
 #   4. restart the worker, then straight after it the dispatcher, each waited for.
 #      The box's restart points current at the version first. Rolling back is
 #      the same run at the earlier version: on the box that moves current back
-#      to its folder, installing it only where it has been pruned.
+#      to its folder, installing it only where it has been pruned. Back to a
+#      release from before the folder per version, the run is given --sync-box
+#      (below), since that release's box scripts never move current.
 #      With --sync-box, the worker's restart is the box's whole install
 #      instead, install-box.sh at <version> (agent-box-ctl sync-box), which
 #      brings its packages, mise, proxy and helper to the release, a Per box:
@@ -407,7 +409,10 @@ pasted_opts=("${ssh_opts[@]}")
 if [ -n "$BOX_SSH_KEY" ]; then pasted_opts+=(-i "$BOX_SSH_KEY"); fi
 box_ssh=$(printf '%q ' ssh "${pasted_opts[@]}" -t "$box")
 # The way back, should a step stop partway: this script at the version the
-# dispatcher had, which installs it on the box first. It downloads that
+# dispatcher had, which on the box points current back at that version's
+# folder, installing it first only where the folder has been pruned; to a
+# release from before the folder per version (#901) it adds --sync-box itself,
+# where that release's bundle says so (see the update below). It downloads that
 # release's tarball, which a release published before its tarball was attached
 # to it does not carry, and no script here installs a release without one.
 earlier=${previous:-<the version the dispatcher runs>}
@@ -498,7 +503,7 @@ auto_rollback() {
       outcome="Rolled back: both machines run $previous again and share the secret. Later --auto runs do not try $version again; upgrade to it by hand with bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $version, or wait for a later release."
     else
       subject="agent-service: the upgrade to $version failed, and so did the rollback to $previous"
-      outcome="The rollback to $previous failed too (it ended with $code): the two machines may run different versions. Run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $previous from a terminal and read its output."
+      outcome="The rollback to $previous failed too (it ended with $code): the two machines may run different versions. Run bash $AGENT_SERVICE_DIR/agent-service.sh upgrade $previous from a terminal and read its output; where $previous is from before the box's folder per version (#901), that is upgrade --sync-box $previous."
     fi
     echo "$outcome" >&2
   fi
@@ -536,6 +541,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # The release's deploy scripts, before anything else is done with this run's.
 bundle="agent-service-$version.tgz"
+# True where the upgrade-box.sh at $1 moves the box by the folder per version
+# (#901): it names current, the line upgrade-box.sh keeps for this.
+knows_folder_per_version() { grep -qF 'CURRENT=$PREFIX/current' "$1"; }
 if [ -n "$reexec" ]; then
   echo "--reexec: these are the scripts this upgrade updated, so they are not updated again."
 else
@@ -543,6 +551,20 @@ else
   update_deploy_tree "$stage" "https://github.com/$source/releases/download/v$version/$bundle" "$bundle" || updated=$?
   case "$updated" in
     0)
+      # A release from before the box's folder per version (#901), most often
+      # the way back: its upgrade-box.sh installs in the prefix itself and
+      # restarts a unit it expects to start from there, while a box moved to
+      # this layout starts the worker through current, which it never moves.
+      # Its restart would start the version current names and wait for the
+      # other. Its install-box.sh puts the unit back as that release had it,
+      # so the box's restart is its whole install (--sync-box). Read here,
+      # while these scripts still run: the release's own know nothing of it.
+      # --auto is never here for one (it moves only to the latest release).
+      box_script="$stage/bundle/deploy/box/upgrade-box.sh"
+      if [ -z "$sync_box" ] && [ -z "$auto" ] && [ -z "$current" ] && [ -f "$box_script" ] && ! knows_folder_per_version "$box_script"; then
+        echo "v$version's box scripts are from before the box's folder per version (#901): their restart would leave the worker on what current names, so the box's whole install restarts it instead (--sync-box), putting its unit back as v$version had it."
+        sync_box=1
+      fi
       # exec runs no EXIT trap, and the new run stages again.
       cleanup
       trap - EXIT

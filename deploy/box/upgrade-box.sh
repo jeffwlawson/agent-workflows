@@ -48,6 +48,8 @@ PREFIX=${PREFIX:-/opt/agent-workflows}
 UNIT=${UNIT:-agent-worker}
 # The layout install-box.sh makes (#901): each version an npm prefix of its
 # own under versions/, and current a symlink naming the one the unit starts.
+#   upgrade.sh reads the CURRENT line below, as written, to tell a release's
+#   box scripts that know this layout from those before it: keep it.
 VERSIONS=$PREFIX/versions
 CURRENT=$PREFIX/current
 PACKAGE_DIR=node_modules/@jeffwlawson/agent-workflows

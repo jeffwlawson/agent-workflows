@@ -517,12 +517,6 @@ describe.skipIf(!bwrapRuns())("setup's network, in a real sandbox (skipped where
   });
 });
 
-/**
- * The checkout the service's git edge makes (#567), from a repository on disk
- * that `HOME`'s git configuration names in place of the GitHub URL, so
- * nothing reaches a network. The base carries a release tag behind its tip,
- * annotated as `npm version` makes one, and a lightweight tag at its tip.
- */
 describe("the steps a worker starts, across an upgrade of the box (#901)", () => {
   /**
    * The box's layout: each version an npm prefix of its own under
@@ -569,6 +563,12 @@ describe("the steps a worker starts, across an upgrade of the box (#901)", () =>
   });
 });
 
+/**
+ * The checkout the service's git edge makes (#567), from a repository on disk
+ * that `HOME`'s git configuration names in place of the GitHub URL, so
+ * nothing reaches a network. The base carries a release tag behind its tip,
+ * annotated as `npm version` makes one, and a lightweight tag at its tip.
+ */
 describe("the checkout the service makes", () => {
   let home: string;
   let origin: string;

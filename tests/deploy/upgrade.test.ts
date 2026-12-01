@@ -1204,7 +1204,53 @@ describe("the box's folder per version on an upgrade (#901)", { concurrent: true
     expect(installed(root, "opt")).toBe("1.2.2");
     expect(installed(root, "opt/versions/1.2.3")).toBe("1.2.3");
   });
+
+  it("rolls back to a release from before the folder per version by the box's whole install, which puts its unit back", async () => {
+    // Both run 1.2.4 from its folder; 1.2.3, the earlier release, carries the
+    // box scripts of v0.9.21, from before #901: its upgrade-box.sh installs in
+    // the prefix itself, and its install-box.sh writes a unit starting there.
+    const root = setUp({ installed: "1.2.4" });
+    withBoxCtl(root);
+    fs.appendFileSync(path.join(root, "boxroot", "etc", "box.conf"), "WAIT_SECONDS=2\n");
+    attachBundle(root, (deploy) => {
+      fs.copyFileSync(path.resolve("tests", "fixtures", "box-before-901", "upgrade-box.sh"), path.join(deploy, "box", "upgrade-box.sh"));
+      for (const file of ["runs.sh", "agent-box-ctl"]) fs.copyFileSync(deployFile(`box/${file}`), path.join(deploy, "box", file));
+      fs.writeFileSync(path.join(deploy, "box", "install-box.sh"), INSTALL_BOX_BEFORE_901);
+    });
+    const { status, output, calls } = await run(root);
+
+    expect(output).toContain("v1.2.3's box scripts are from before the box's folder per version (#901)");
+    expect(output).toContain("Starting again on the updated scripts: agent-service.sh upgrade --reexec --sync-box 1.2.3");
+    expect(output).toContain("Both machines run 1.2.3 and share the secret.");
+    expect(status).toBe(0);
+    expect(calls.filter((call) => call.startsWith("sudo -n") && / (restart|sync-box) /.test(call))).toEqual(["sudo -n /usr/local/sbin/agent-box-ctl sync-box 1.2.3"]);
+    expect([running(root, "dispatcher"), running(root, "worker")]).toEqual(["1.2.3", "1.2.3"]);
+  });
+
+  it("keeps the box's restart where the release's box scripts know the folder per version", async () => {
+    const root = setUp({ installed: "1.2.4" });
+    withBoxCtl(root);
+    attachBundle(root, (deploy) => markScript(deploy, "box/upgrade-box.sh"));
+    const { status, output } = await run(root);
+
+    expect(status).toBe(0);
+    expect(output).toContain("Starting again on the updated scripts: agent-service.sh upgrade --reexec 1.2.3");
+    expect(output).not.toContain("--sync-box");
+    expect(running(root, "worker")).toBe("1.2.3");
+  });
 });
+
+/**
+ * A stand-in for an install-box.sh from before the folder per version (#901),
+ * as it moves a box back: its unit starts the worker from the prefix itself,
+ * where that release's upgrade-box.sh installed it. The stubbed systemctl
+ * starts what current names, so the stand-in has current name the prefix.
+ */
+const INSTALL_BOX_BEFORE_901 = `#!/usr/bin/env bash
+echo "install-box.sh $* ran, from before #901"
+ln -sfn . "$FAKE/opt/current"
+systemctl restart agent-worker
+`;
 
 describe("the deploy bundle on an upgrade (#859)", { concurrent: true }, () => {
   it("updates the host's scripts from the verified bundle, keeping its conf, known_hosts and key, and starts again on them once", async () => {

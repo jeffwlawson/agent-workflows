@@ -111,7 +111,12 @@ npm install --prefix /opt/agent-workflows ./<tarball>
 `<owner>/<repo>` is the repository the package is released from, and `<tarball>` the asset's name
 on its Release, `<scope>-<name>-<version>.tgz` (the package name with its `@` dropped and `/` made
 `-`). `npm install --prefix /opt/agent-workflows "$url"` installs the same file in one step, without
-the check. An **upgrade** is the same commands at the new version, then a restart. This route
+the check. On the agent box the prefix is the version's own folder,
+`/opt/agent-workflows/versions/<version>`, never `/opt/agent-workflows` itself: the box's worker
+starts through `/opt/agent-workflows/current`, so a package installed in the prefix itself is one
+nothing starts (*The box's folder per version*, below). An **upgrade** there is the same commands
+at the new version, into its folder, then `current` pointed at that folder and a restart, which
+`upgrade-box.sh` does; on a host with one prefix it is the same commands, then a restart. This route
 works only where the repository is public: a private repository's Release assets need a token too.
 
 **The registry route** is the other one: `npm install --prefix /opt/agent-workflows
@@ -1578,7 +1583,13 @@ passed. So on the box:
   `--auto`'s rollback, points it at the earlier version's folder, installing that version first
   only where its folder has been pruned. Nothing is ever installed over a folder a running worker
   uses. Before a restart, `--auto`'s put-back installs nothing on the box at all: `current` never
-  moved.
+  moved. **Back across this layout**, to a release from before it, that release's box scripts
+  install in `/opt/agent-workflows` itself and restart a unit that starts through `current`,
+  which they never move, so their restart would leave the worker where it was. The way back there
+  is the box's whole install at that release, `agent-service.sh upgrade --sync-box <earlier
+  version>`, whose `install-box.sh` puts the unit back as that release had it. `upgrade` adds
+  `--sync-box` itself where the release's deploy bundle holds box scripts from before this layout,
+  saying so; on a run given `--reexec`, which reads no bundle, give it yourself.
 - **Old versions are pruned** after a restart the worker said it is listening from: every folder
   but `current`'s and the one `current` named before (the way back) is removed. Where the worker
   does not say it listens at the version, nothing is removed.

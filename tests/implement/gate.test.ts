@@ -131,7 +131,7 @@ describe("implement:gate leaves an issue with sub-issues to implement-prd", () =
     ["a closed one", INPUTS({ ISSUE_STATE: "closed" }), {}],
     ["a nested one, with a parent", INPUTS(), { parent: 3 }],
     ["one that is a planning issue and blocked", INPUTS(), { blockedBy: [{ number: 4, state: "open" as const }] }],
-  ])("defers on %s, writing nothing to the record", async (_, inputs, over) => {
+  ])("defers on %s, writing nothing to the record and saying it deferred", async (_, inputs, over) => {
     github.issues.set(ISSUE, { subIssues: 2, blockedBy: [], ...over });
     github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, "wayfinder:map"]);
 
@@ -142,7 +142,7 @@ describe("implement:gate leaves an issue with sub-issues to implement-prd", () =
     expect(labels()).toEqual([IMPLEMENT_LABEL, "wayfinder:map"]);
     expect(reads.map((r) => r.method)).toEqual(["issueShape"]);
     expect(logged).toContain(`#${ISSUE} has 2 sub-issue(s), so agent-implement-prd owns this label event.`);
-    expect(decided).toEqual({ proceed: "false" });
+    expect(decided).toEqual({ proceed: "false", deferred: "true" });
   });
 });
 

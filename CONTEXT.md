@@ -765,10 +765,10 @@ holding one. A job has a **kind**, one per workflow
 the service serves, named in its `workflow` field and routed to from the trigger label: at this
 release the kinds are `review` (`ReviewJob`), from `agent:review`, `fix` (`FixJob`), from
 `agent:fix`, and `update-branch` (`UpdateBranchJob`), from `agent:update-branch`, each on a pull
-request's delivery, and `implement` (`ImplementJob`, #517) and `implement-prd` (`ImplementPrdJob`,
-#518), both from `agent:implement` on an issue's: that label starts two jobs, as it starts two
-workflows on Actions, and each gate defers the other's issue shape without a word, so the
-dispatcher never reads the shape. The last kind, `follow-ups` (`FollowUpsJob`, #519), is the one
+request's delivery, and `implement` (`ImplementJob`, #517), from `agent:implement` on an issue's:
+one job where Actions starts two workflows (#902), whose `implement:gate` defers a PRD to
+`implement-prd`'s run (`ImplementPrdJob`, #518) in the same job, so the dispatcher never reads the
+shape. The last kind, `follow-ups` (`FollowUpsJob`, #519), is the one
 not started by a label alone: every merge of a same-repository pull request starts it, whatever its
 labels (#544), with no author gate, as does `agent:follow-ups` added to a closed pull request, with
 one. And `merge` (`MergeJob`, #591), from `agent:merge`, runs `merge.yml`'s three commands with no

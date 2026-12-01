@@ -433,7 +433,7 @@ describe("a step's name", () => {
 
 describe("a job's name", () => {
   it("is the GitHub label that starts its workflow, from the dispatcher's own table", () => {
-    const tables = [...Object.entries(LABEL_KINDS.pull_request).map(([label, kind]) => [label, [kind]] as const), ...Object.entries(LABEL_KINDS.issues)];
+    const tables = [...Object.entries(LABEL_KINDS.pull_request).map(([label, kind]) => [label, [kind]] as const), ...Object.entries(LABEL_KINDS.issues).map(([label, kind]) => [label, [kind]] as const)];
     for (const [label, kinds] of tables) for (const kind of kinds) expect(jobLabel(kind), kind).toBe(label);
     for (const kind of Object.keys(WORKER_LANES)) expect(tables.some(([label]) => label === jobLabel(kind)), kind).toBe(true);
     expect(buildBoard(snapshot({ recent: [ended({ id: "r1", workflow: "implement-prd", number: 880 })] })).sections.finished[0]?.headline?.label).toBe("agent:implement");

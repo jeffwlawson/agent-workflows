@@ -93,7 +93,9 @@ const shownLane = (job) => {
 /**
  * The GitHub label that starts a job of this workflow, as the board names
  * the job: `agent:fix`. Both implement workflows start from `agent:implement`
- * (`service/dispatcher.ts`).
+ * (`service/dispatcher.ts`): the dispatcher starts an implement job alone
+ * (#902), and an implement-prd job is named so for one held from an earlier
+ * release, and in history.
  */
 export const jobLabel = (workflow) => `agent:${workflow === "implement-prd" ? "implement" : workflow}`;
 

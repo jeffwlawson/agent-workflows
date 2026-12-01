@@ -87,3 +87,43 @@ function follows `implement.yml`'s agent's job up to its runner and stops there,
 §13 says so in place of an `Actions orchestrator:` block. Its label is a trigger label the service
 alone answers, so the dispatcher converges it, `doctor` demands it of a service repository, and
 `init`, which derives its labels from the callers, writes it nowhere.
+
+## Note, 2026-12-01: `agent:implement` is one request, and one job, on the service (#902)
+
+"One job kind per workflow" left `agent:implement` starting two jobs on the service, an `implement`
+job and an `implement-prd` job, as Actions starts both `implement.yml` and `implement-prd.yml` on
+the label. Each gate partitions on the issue's shape and defers the other's without a word. On
+Actions that costs nothing: the two workflows run side by side, and the one that defers ends within
+seconds. On the service the two jobs are on one item, so the worker runs them one behind the other,
+and that cost three things (jeffwlawson/bpc-watch#111, 2026-12-01):
+
+- **A build-length wait.** The job that only defers took a turn in the agent lane after the other's
+  whole build, delaying every job queued behind it.
+- **A duplicate on the board.** The status door showed a second, queued `agent:implement` on the
+  item, which read as a double dispatch.
+- **A build-length window for both gates to go ahead.** The second gate read the shape only after
+  the first job's build, so a sub-issue added during that build built the issue as a single issue
+  *and* started a PRD chain on it. On Actions that window is the seconds between the two gates.
+
+**So the service answers `agent:implement` with one job, of kind `implement`, whose run is
+whichever of the two workflows' run functions the gates choose.** Its first step is
+`implement:gate`. Where that gate defers because the issue has sub-issues (it says so in its
+`gate.json`, `deferred`), the same job, holding the same item and lane, goes on to
+`implement-prd`'s run, its gate first. Anything else `implement:gate` decides, the job does what an
+implement job always did. The gates stay the one place the shape is decided, and keep their
+partition as it was, since Actions still starts both workflows and relies on it: the dispatcher
+reads nothing of the shape. Where `implement-prd:gate`, handed the issue, in turn defers because
+the sub-issues are gone, the job ends failed and says so, rather than silent with the label on.
+The job's time limit is the longer path's, `implement-prd`'s.
+
+`implement-prd` stays a kind, with its parser and run function, so a job a worker held across the
+upgrade still runs; no label starts one any more. The exception to "one job kind per workflow" is
+this one: two workflows behind one kind, because on the service they are one request.
+
+### Considered options
+
+- **Name the kind on the board** (`agent:implement (PRD)`). Rejected as the whole answer: it
+  explains the second row but keeps the wait and the window.
+- **The dispatcher reads the issue's shape and dispatches the kind that will proceed.** Rejected:
+  it puts a second reader of the shape in front of the gates, which would still have to keep their
+  partition as the check that decides, and the dispatcher deliberately reads nothing of an issue.

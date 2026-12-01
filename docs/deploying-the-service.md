@@ -265,11 +265,11 @@ when all of these hold:
   kind, per event: on a `pull_request` delivery `agent:review` to a review job, `agent:fix` to a
   fix job, `agent:update-branch` to an update-branch job, `agent:follow-ups` to a follow-ups
   job and `agent:merge` to a merge job, and on an `issues` delivery
-  `agent:implement` to two jobs, an implement job and an implement-prd job, as Actions starts both
-  workflows on it, and `agent:setup-check` to a setup-check job, the one kind no Actions workflow
+  `agent:implement` to one implement job, where Actions starts both `implement.yml` and
+  `implement-prd.yml` (#902; below), and `agent:setup-check` to a setup-check job, the one kind no Actions workflow
   runs ([*The setup check*](#the-setup-check))). A label is answered on its own event only, and an `issues` delivery about a
-  pull request is ignored. The dispatcher reads nothing of an issue's shape: each job's gate does,
-  and the one whose shape it is not ends without a word. Or it is a merge: a `pull_request`
+  pull request is ignored. The dispatcher reads nothing of an issue's shape: the job's gates do,
+  and the one whose shape it is not stands down without a word. Or it is a merge: a `pull_request`
   `closed` delivery with `merged` `true`, whatever its labels, which becomes a follow-ups job, as
   Actions starts its job on every merge: the run posts the post-merge checklist, and files only
   where `agent:follow-ups` is on the pull request. A close without a merge is ignored before the
@@ -302,13 +302,14 @@ repository variables the service reads (`AGENT_MODEL`, `AGENT_MODEL_REVIEW`, `AG
 `AGENT_EFFORT_IMPLEMENT_PRD`, `AGENT_PROMPT_CACHE_TTL`, `AGENT_REVIEW_TIMEOUT_MINUTES`, `AGENT_TIMEOUT_MINUTES`, `AGENT_MAX_FIX_ROUNDS`, `AGENT_FIX_MIN_SEVERITY`, `AGENT_SETUP` and `AGENT_VERIFY`,
 each the repository's own, else the dispatcher's fleet default, else empty: [*Fleet
 defaults*](#fleet-defaults), below), the App's login, a job id, a deadline and the package's version. An
-implement job and an implement-prd job each carry the issue's number, title and state, and the
-repository's default branch as its base, which stands in for the `default-branch` a caller hands
+implement job carries the issue's number, title and state, and the repository's default branch as
+its base, which stands in for the `default-branch` a caller hands
 `implement.yml` and `implement-prd.yml`; a setup-check job carries the same. A follow-ups job carries the pull request's number alone,
 since nothing is checked out. A merge job carries what a review job does, and whether the pull
 request is a draft, whether it was started by `agent:merge`'s own delivery, the one that may arm,
 and its sender. The deadline is the job's own time limit, review's, or
-fix's, update-branch's and implement's, or implement-prd's, the sum of its jobs' limits, or
+fix's and update-branch's, or implement's, implement-prd's, the sum of that workflow's jobs'
+limits, since an implement job may take the PRD path, or
 follow-ups', 10 minutes, or merge's, 20, or a setup check's, the agent's job's limit and the
 report's 5 minutes (below), plus `JOB_DEADLINE_MARGIN_MINUTES`.
 It carries no token: the worker asks for one per phase, `read`, `ci`, `write`, `resolve` or `push`, and the dispatcher mints
@@ -748,7 +749,7 @@ Jobs run in two lanes, each one job at a time, beneath a chain per pull request 
   before it has ended, whatever the lanes: a merge's follow-ups waits for an earlier run on the pull
   request, and a refresh and a review on one head never overlap. A pull request whose head is a
   loop branch is in its issue's chain too, since both push to that branch: a PRD PR's jobs run in
-  line with its parent's implement-prd jobs (`agent/prd-<parent>-…`), and an issue branch's PR's
+  line with its parent's implement jobs (`agent/prd-<parent>-…`), and an issue branch's PR's
   with its issue's (`agent/issue-<n>-…`).
 
 **The plan's usage limit holds the agent lane** (#635). The agent's CLI stops a run that hits the
@@ -800,7 +801,7 @@ its order and under its conditions (spec §6 for `implement.yml`, §7 for `imple
 `fix.yml`, §10 for `update-branch.yml`, §11 for `follow-ups.yml`), each a child process of the worker's own
 install, with an environment built from its declaration in the contract and the host's `PATH`,
 `HOME` and `LANG`, and nothing else of the worker's. Not run, at this release: the red check. The
-repository's setup is run by a fix job, an implement job, an implement-prd job that builds a slice, and an update-branch job whose merge
+repository's setup is run by a fix job, an implement job, on either path where it builds, and an update-branch job whose merge
 conflicted, before its runner, and not by a review, as on Actions.
 
 The fix-round budget is the repository's `AGENT_MAX_FIX_ROUNDS`, read as on Actions: a review
@@ -840,8 +841,13 @@ resolution and adds `agent:review` as the App, which the dispatcher answers as t
 `update-branch:conclude` ends every run, and asks for `agent:update-branch` again, as the App, where
 the head moved on while the job ran and no other trigger label is on.
 
-An implement job runs `implement:gate`, and ends there where it refused the issue or deferred a PRD
-to implement-prd. Where it claimed the run, the agent's job checks out the commit the gate read the
+An implement job runs `implement:gate`, and ends there where it refused the issue. Where the gate
+deferred because the issue has sub-issues, the same job runs implement-prd's run, below, from its
+gate on (#902): one `agent:implement` is one job on the service, holding its item and its lane
+turn, so the board shows it once and no second job waits out its build to stand down. Where
+`implement-prd:gate` then defers too, because the sub-issues were removed between the two reads,
+the job ends failed, saying the sub-issues changed and to remove `agent:implement` and add it
+again; nothing was written. Where it claimed the run, the agent's job checks out the commit the gate read the
 default branch at, and runs `implement:prepare`, which creates the agent's branch there and fetches
 a stopped run's rescue branch, the setup, the runner, and `implement:bundle`, however those ended.
 Where they succeeded, `implement:publish`, in a checkout of the base of its own, pushes the branch,
@@ -855,8 +861,9 @@ App's own page with the job's id in its fragment, `https://github.com/apps/<slug
 (below). Review's, fix's and update-branch's failure
 comments, which build their link from the Actions run, give none on the service.
 
-An implement-prd job runs `implement-prd:gate`, and ends there where it refused the PRD or deferred
-a regular issue to implement. Where it claimed the run, the gate decided one of three things. **A
+Implement-prd's run starts with `implement-prd:gate`, and ends there where it refused the PRD. No
+label starts an implement-prd job any more; one a worker held from an earlier release runs this run
+on its own, and ends silently where its gate defers a regular issue to implement. Where it claimed the run, the gate decided one of three things. **A
 build** runs the catch-up first, in a checkout of the default branch of its own:
 `implement-prd:catch-up` merges the default branch into the PRD branch where it has moved and
 pushes it, or parks the chain on a conflict, naming `agent:update-branch`. Unless it parked or
@@ -904,9 +911,8 @@ check just before it completed would end `wait` with nothing left to start it ag
 On a PRD pull request (head `agent/prd-…`), where the review went ahead and the head did not move
 while it ran, the worker asks for one more `write` token and runs `review:advance` after
 `review:conclude`, as the reusable's advance job does. Advance may put `agent:implement` back on
-the PRD's parent. The service answers that label with an implement job and an implement-prd job
-again: the implement job's gate defers the PRD without a word, and the implement-prd job builds the
-next slice. So the whole chain runs on the service, a job per slice, with other jobs between them.
+the PRD's parent. The service answers that label with an implement job again: its gate defers the
+PRD without a word, and the same job's implement-prd run builds the next slice. So the whole chain runs on the service, a job per slice, with other jobs between them.
 The service keeps nothing of the chain between slices: each gate reads where it stands from the
 record, so a worker restarted between two slices picks the chain up at the next
 `agent:implement`.
@@ -918,8 +924,8 @@ pull request, because no token to write with was granted, says why in the worker
 
 Each run leaves a directory under `WORK_DIR/runs`, named for when it started and its job: the
 checkout (a fix job's `checkout` and `publish-checkout`, an update-branch job's `gate-checkout`,
-`checkout` and `publish-checkout`, an implement job's `checkout` and `publish-checkout`, and an implement-prd job's `catch-up-checkout`,
-`checkout` and `publish-checkout`, one per job of its reusable that checks out), each subcommand's output directory under `out/` and its log under `logs/`, and
+`checkout` and `publish-checkout`, an implement job's `checkout` and `publish-checkout`, and on the PRD path its `catch-up-checkout`
+as well, one per job of its reusable that checks out), each subcommand's output directory under `out/` and its log under `logs/`, and
 `summary.json`, the job, each phase's outcome, and each subcommand's environment, with every token
 redacted. The worker's own log says how each phase ended, redacted the same way. Nothing removes
 old runs: prune `WORK_DIR/runs` as you see fit.
@@ -974,7 +980,8 @@ gets 15. An implement job's gate gets 10 minutes; the agent's job's steps share
 `AGENT_TIMEOUT_MINUTES` (30 where unset), and a build ended at it publishes nothing and says it
 timed out; `implement:bundle` gets 5 of its own, so a build stopped at its limit still hands its
 commits over for the rescue; publish's checkout and `implement:publish` share 15 minutes, and
-`implement:conclude` gets 15. An implement-prd job's gate gets 10 minutes, and the catch-up's checkout and
+`implement:conclude` gets 15. An implement job's deadline is set from implement-prd's limits, the
+longer path's. Implement-prd's gate gets 10 minutes, and the catch-up's checkout and
 `implement-prd:catch-up` 10 together; the agent's job's steps share `AGENT_TIMEOUT_MINUTES` (30 where
 unset); `implement-prd:bundle` gets 5 of its own, so a build stopped at its limit still hands its
 commits over for the rescue; publish's checkout and `implement-prd:publish` share 15 minutes, and
@@ -996,8 +1003,8 @@ else its verify command needs, the same text a caller's `setup:` input holds on 
 admin can set it. It is never a fleet default ([*Fleet defaults*](#fleet-defaults)). The dispatcher reads it with the other variables and the job carries it; the
 worker hands it to the sandbox's shell through the environment, as written, and never splices it
 into a command line. Unset or empty, the setup is skipped. A fix job runs it after `fix:prepare`
-and before its runner, an implement job after `implement:prepare`, an implement-prd job after
-`implement-prd:prepare`, and an update-branch job after `update-branch:prepare`, only where its merge
+and before its runner, an implement job after `implement:prepare`, or after
+`implement-prd:prepare` on the PRD path, and an update-branch job after `update-branch:prepare`, only where its merge
 conflicted; a review runs none, as `review.yml` runs none; a setup check runs it after its
 checkout, and the verify command after it ([*The setup check*](#the-setup-check)). A setup that fails starts no
 runner, and the round's failure comment quotes the end of its output.

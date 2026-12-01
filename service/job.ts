@@ -105,7 +105,8 @@ export const IMPLEMENT_PRD_OTHER_MINUTES = 10 + 10 + 15;
  * An implement-prd job's time limit, in minutes: the sum of its jobs' limits,
  * the agent's (`fixTimeLimit`) among them, since unlike the other kinds two of
  * its jobs ask for a token before the agent's starts, the gate's and the
- * catch-up's. The dispatcher's deadline for an implement-prd job starts from it.
+ * catch-up's. The dispatcher's deadline for an implement job starts from it,
+ * since the job may take the PRD path (#902), and an implement-prd job's.
  */
 export const implementPrdTimeLimit = (variable: string): number => IMPLEMENT_PRD_OTHER_MINUTES + fixTimeLimit(variable);
 
@@ -136,9 +137,9 @@ export const SETUP_CHECK_REPORT_MINUTES = 5;
 /**
  * The workflows the service runs, one job kind each (ADR 0008): the field a
  * job names its workflow in, and the worker's run function for it, follow
- * from the kind. The dispatcher routes a trigger label to one, or, for
- * `agent:implement`, to two, as Actions starts two workflows on it; a
- * merge, the one trigger that is not a label, to `follow-ups`; and a push,
+ * from the kind, but for one: an `implement` job runs `implement-prd`'s run
+ * as well where its gate defers to it (#902). The dispatcher routes a trigger
+ * label to one; a merge, the one trigger that is not a label, to `follow-ups`; and a push,
  * a check suite's completion or a status on an armed head to `merge`, as
  * `agent:merge` itself is (#591). `setup-check` (#821), from
  * `agent:setup-check` on an issue, is the one kind with no workflow behind it
@@ -216,8 +217,9 @@ export interface UpdateBranchJob extends PullRequestJob {
 
 /**
  * One `agent:implement` delivery on an issue, as a job for `implement`, which
- * builds a regular issue and defers a PRD: what the issue's event carried and
- * what the dispatcher read. An issue has no head and no base of its own, so
+ * builds a regular issue and, where its gate defers a PRD, goes on in the same
+ * job to `implement-prd`'s gate and build (#902): what the issue's event
+ * carried and what the dispatcher read. An issue has no head and no base of its own, so
  * the job carries none read off a pull request: its base is the repository's default branch, which stands in for
  * the `default-branch` a caller hands `implement.yml`. It carries no token.
  */
@@ -235,9 +237,9 @@ export interface ImplementJob extends JobBase {
 
 /**
  * One `agent:implement` delivery on an issue, as a job for `implement-prd`:
- * what an implement job carries, for the same event. Which of the two answers
- * is `implement-prd:gate`'s to say, from the issue's shape, so the job is
- * dispatched beside an implement job whatever the issue is.
+ * what an implement job carries, for the same event. The dispatcher no longer
+ * starts one (#902): an implement job takes the PRD path itself. It is still
+ * parsed and run, for one a worker holds from an earlier release.
  */
 export interface ImplementPrdJob extends Omit<ImplementJob, "workflow"> {
   readonly workflow: "implement-prd";
@@ -309,7 +311,9 @@ export const TIME_LIMITS: Readonly<Record<JobKind, (variables: Readonly<Record<R
   review: (variables) => reviewTimeLimit(variables.AGENT_REVIEW_TIMEOUT_MINUTES),
   fix: (variables) => fixTimeLimit(variables.AGENT_TIMEOUT_MINUTES),
   "update-branch": (variables) => fixTimeLimit(variables.AGENT_TIMEOUT_MINUTES),
-  implement: (variables) => fixTimeLimit(variables.AGENT_TIMEOUT_MINUTES),
+  // An implement job takes the PRD path where its gate defers for sub-issues
+  // (#902), so its limit is the longer of the two paths', the PRD path's.
+  implement: (variables) => implementPrdTimeLimit(variables.AGENT_TIMEOUT_MINUTES),
   "implement-prd": (variables) => implementPrdTimeLimit(variables.AGENT_TIMEOUT_MINUTES),
   "follow-ups": () => FOLLOW_UPS_MINUTES,
   merge: () => MERGE_MINUTES,

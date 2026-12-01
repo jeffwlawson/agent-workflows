@@ -222,7 +222,7 @@ describe("implement-prd:gate leaves an issue with no sub-issues to implement", (
 
     expect(made?.writes).toEqual([]);
     expect(labels()).toEqual([IMPLEMENT_LABEL]);
-    expect(decided).toEqual({ proceed: "false" });
+    expect(decided).toEqual({ proceed: "false", deferred: "true" });
     expect(snapshot).toBeUndefined();
     expect(reads.map((r) => r.method)).toEqual(["issueShape"]);
     expect(logged).toContain(`#${PARENT} has no sub-issues, so agent-implement owns this label event.`);

@@ -55,6 +55,7 @@ import {
   serviceRunUrl,
   SETUP_PHASE,
   startRun,
+  SUB_ISSUES_CHANGED,
   TOOLCHAIN_BIN_PATHS,
   TOOLCHAIN_DIR,
   TOOLCHAIN_PHASE,
@@ -2064,21 +2065,6 @@ describe("the worker's implement job, where the gate does not claim the run", ()
     expect(s.asked).toEqual(["write"]);
   });
 
-  it("runs nothing after deferring an issue with sub-issues to implement-prd, asks for no other token, and writes nothing for the PRD", async () => {
-    // A deferral is the gate's `proceed: false` with no write: it leaves no write log.
-    const s = setup({ ...IMPLEMENT_ORDINARY, "implement:gate": { files: { "gate.json": { proceed: "false" } } } });
-    const phases = await runJob(IMPLEMENT_JOB, s.edges);
-
-    expect(s.events).toEqual(["write token", "implement:gate"]);
-    expect(s.asked).toEqual(["write"]);
-    expect(s.launched.map(({ subcommand }) => subcommand)).toEqual(["implement:gate"]);
-    expect(s.checkouts).toEqual([]);
-    expect(s.sandboxed).toEqual([]);
-    // The worker writes nothing to the record itself, and nothing but the gate ran to write it.
-    expect(fs.readdirSync(s.env("implement:gate")["OUTPUT_DIR"]!)).toEqual(["gate.json"]);
-    expect(phases.map(({ name }) => name)).toEqual(["write token", "implement:gate", "implement:gate"]);
-  });
-
   it("runs no agent's job where the gate decided nothing, and concludes undecided under the publish job's own token", async () => {
     const s = setup({ ...IMPLEMENT_ORDINARY, "implement:gate": { exit: 1, files: { "failure_reason.txt": "Couldn't read the issue's shape." } } });
     await runJob(IMPLEMENT_JOB, s.edges);
@@ -2119,6 +2105,97 @@ describe("the worker's implement job, where the gate does not claim the run", ()
     expect(phases).toContainEqual({ name: "implement:gate", outcome: "not run: the dispatcher granted no token to claim the issue with" });
     expect(s.events).toEqual(["write token", "push token", "implement:conclude"]);
     expect(s.env("implement:conclude")).toMatchObject({ GATE_RESULT: "failure", AGENT_RESULT: "skipped" });
+  });
+});
+
+/** `implement:gate`'s deferral of an issue with sub-issues: `proceed` `false`, said to be a deferral, and no write. */
+const DEFERS_TO_PRD: Canned = { files: { "gate.json": { proceed: "false", deferred: "true" } } };
+
+/**
+ * One `agent:implement` is one job on the service (#902): where
+ * `implement:gate` defers an issue with sub-issues, the same job goes on to
+ * `implement-prd:gate` and, where it goes ahead, implement-prd's build.
+ */
+describe("the worker's implement job, where its gate hands the issue to implement-prd (#902)", () => {
+  it("goes on, in the same job, to implement-prd's gate, catch-up, agent's job, publish and conclude, and none of implement's after its gate", async () => {
+    const s = setup({ ...PRD_BUILD, "implement:gate": DEFERS_TO_PRD });
+    const phases = await runJob({ ...IMPLEMENT_JOB, variables: { ...IMPLEMENT_JOB.variables, AGENT_SETUP: "npm ci" } }, s.edges);
+
+    expect(s.events).toEqual([
+      "write token",
+      "implement:gate",
+      "write token",
+      "implement-prd:gate",
+      "push token",
+      "checkout",
+      "implement-prd:catch-up",
+      "read token",
+      "checkout",
+      "implement-prd:prepare",
+      "sandbox",
+      "read token",
+      "implement-prd",
+      "implement-prd:bundle",
+      "push token",
+      "checkout",
+      "implement-prd:publish",
+      "implement-prd:conclude",
+    ]);
+    expect(phases).toContainEqual({ name: "implement:gate", outcome: "deferred: the issue has sub-issues, so this job goes on to implement-prd's gate" });
+    expect(outcomeOf(IMPLEMENT_JOB, phases, s.runDir)).toBe("ok");
+    // The run's summary is the one job's, from its first phase to its last.
+    const summary = JSON.parse(fs.readFileSync(path.join(s.runDir, SUMMARY_FILE), "utf8")) as { phases: { name: string }[] };
+    expect(summary.phases.map(({ name }) => name).slice(0, 4)).toEqual(["write token", "implement:gate", "implement:gate", "write token"]);
+    expect(summary.phases.at(-1)?.name).toBe("implement-prd:conclude");
+  });
+
+  it("hands implement-prd's gate and runner what an implement-prd job would, and the runner the PRD's model and effort", async () => {
+    const s = setup({ ...PRD_BUILD, "implement:gate": DEFERS_TO_PRD });
+    const variables = { ...IMPLEMENT_JOB.variables, AGENT_MODEL_IMPLEMENT_PRD: "prd-model", AGENT_EFFORT_IMPLEMENT_PRD: "high" };
+    await runJob({ ...IMPLEMENT_JOB, variables }, s.edges);
+
+    expect(s.env("implement-prd:gate")).toMatchObject({ ISSUE_NUMBER: "12", ISSUE_STATE: "open", RUN_URL, GH_TOKEN: "write-token-2" });
+    expect(s.env("implement-prd")).toMatchObject({ AGENT_MODEL_IMPLEMENT_PRD: "prd-model", AGENT_EFFORT_IMPLEMENT_PRD: "high" });
+  });
+
+  it("ends at implement-prd's gate where it refuses, as an implement-prd job does, which said so on the issue", async () => {
+    const refuses: Canned = { files: { "gate.json": { proceed: "false" }, "write_log.jsonl": `${JSON.stringify({ ended: "finished", writes: 2 })}\n` } };
+    const s = setup({ ...PRD_BUILD, "implement:gate": DEFERS_TO_PRD, "implement-prd:gate": refuses });
+    const phases = await runJob(IMPLEMENT_JOB, s.edges);
+
+    expect(s.events).toEqual(["write token", "implement:gate", "write token", "implement-prd:gate"]);
+    expect(phases.at(-1)).toEqual({ name: "implement-prd:gate", outcome: "refused or deferred: the run ends here, as no job after the gate runs then" });
+    expect(outcomeOf(IMPLEMENT_JOB, phases, s.runDir)).toBe("ok");
+  });
+
+  it("ends failed, saying the sub-issues changed and to add the label again, where implement-prd's gate then finds none", async () => {
+    const s = setup({ ...PRD_BUILD, "implement:gate": DEFERS_TO_PRD, "implement-prd:gate": DEFERS_TO_PRD });
+    const phases = await runJob(IMPLEMENT_JOB, s.edges);
+
+    expect(s.events).toEqual(["write token", "implement:gate", "write token", "implement-prd:gate"]);
+    expect(phases.at(-1)).toEqual({ name: "implement-prd:gate", outcome: `failure: ${SUB_ISSUES_CHANGED(12)}` });
+    expect(SUB_ISSUES_CHANGED(12)).toMatch(/sub-issues changed/);
+    expect(SUB_ISSUES_CHANGED(12)).toContain("add it again");
+    expect(SUB_ISSUES_CHANGED(12)).toContain("`agent:implement`");
+    expect(outcomeOf(IMPLEMENT_JOB, phases, s.runDir)).toBe("failed");
+  });
+
+  it("does not hand over where its gate refuses, or failed, so no implement-prd gate runs then", async () => {
+    const refused = setup({ ...PRD_BUILD, "implement:gate": { files: { "gate.json": { proceed: "false" }, "write_log.jsonl": "{}" } } });
+    await runJob(IMPLEMENT_JOB, refused.edges);
+    expect(refused.events).toEqual(["write token", "implement:gate"]);
+
+    const failed = setup({ ...PRD_BUILD, "implement:gate": { exit: 1, files: { "gate.json": { proceed: "false", deferred: "true" } } } });
+    await runJob(IMPLEMENT_JOB, failed.edges);
+    expect(failed.launched.map(({ subcommand }) => subcommand)).not.toContain("implement-prd:gate");
+  });
+
+  it("runs an implement-prd job held from an earlier release as before, its gate's deferral ending it silently", async () => {
+    const s = setup({ ...PRD_BUILD, "implement-prd:gate": DEFERS_TO_PRD });
+    const phases = await runJob(PRD_JOB, s.edges);
+
+    expect(s.events).toEqual(["write token", "implement-prd:gate"]);
+    expect(outcomeOf(PRD_JOB, phases, s.runDir)).toBe("skipped");
   });
 });
 

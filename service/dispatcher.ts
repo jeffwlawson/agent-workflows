@@ -366,8 +366,12 @@ export const SERVICE_APP_PERMISSIONS: Readonly<Record<string, string>> = MINTS.r
   return needed;
 }, {});
 
-/** The kinds a label on an issue starts: each carries the issue, and the repository's default branch as its base. */
-type IssueKind = "implement" | "implement-prd" | "setup-check";
+/**
+ * The kinds a label on an issue starts: each carries the issue, and the
+ * repository's default branch as its base. `implement-prd` carries the same,
+ * but no label starts it any more (#902).
+ */
+type IssueKind = "implement" | "setup-check";
 
 /**
  * The job kind each trigger label the service answers starts (ADR 0008), by
@@ -381,16 +385,21 @@ type IssueKind = "implement" | "implement-prd" | "setup-check";
  * push, a check suite's completion and a status on the head of a pull
  * request carrying it.
  *
- * An issue's label starts a list of kinds: `agent:implement` starts both
- * `implement` and `implement-prd`, as Actions starts both workflows on it.
- * Each one's gate partitions on the issue's shape and defers the other's
- * without a word, so the dispatcher reads nothing of the shape itself.
+ * An issue's label starts one kind, as a pull request's does. `agent:implement`
+ * starts one `implement` job, where Actions starts both `implement.yml` and
+ * `implement-prd.yml` (#902): two jobs on one item would run one behind the
+ * other, so the one that only defers would wait out the other's build in the
+ * agent lane, show on the board as a second `agent:implement`, and give a
+ * sub-issue added during that build the chance to make both gates go ahead.
+ * The gates still decide: the implement job's gate defers an issue with
+ * sub-issues, and the same job then runs `implement-prd`'s gate and build, so
+ * the dispatcher reads nothing of the shape itself.
  * `agent:setup-check` (#821) starts a `setup-check` job, on an open issue
  * alone, and has no workflow on Actions behind it.
  */
 export const LABEL_KINDS: {
-  readonly pull_request: Readonly<Record<string, Exclude<JobKind, IssueKind>>>;
-  readonly issues: Readonly<Record<string, readonly IssueKind[]>>;
+  readonly pull_request: Readonly<Record<string, Exclude<JobKind, IssueKind | "implement-prd">>>;
+  readonly issues: Readonly<Record<string, IssueKind>>;
 } = {
   pull_request: {
     [REVIEW_LABEL]: "review",
@@ -400,8 +409,8 @@ export const LABEL_KINDS: {
     [MERGE_LABEL]: "merge",
   },
   issues: {
-    [IMPLEMENT_LABEL]: ["implement", "implement-prd"],
-    [SETUP_CHECK_LABEL]: ["setup-check"],
+    [IMPLEMENT_LABEL]: "implement",
+    [SETUP_CHECK_LABEL]: "setup-check",
   },
 };
 
@@ -450,6 +459,13 @@ export const CONVERGED_LABEL_SPECS: readonly LabelSpec[] = [
 const SCAN_LABELS: readonly string[] = SERVICE_LABELS.filter((label) => label !== FOLLOW_UPS_LABEL);
 
 /** What `label` starts in one event's map, or `undefined` where it starts nothing there, an inherited property's name included. */
+/**
+ * The kinds a held job of which answers `kind`'s label on its item already:
+ * its own, and for `implement` an `implement-prd` job a worker holds from a
+ * release before #902, which answered the same `agent:implement`.
+ */
+const heldAs = (kind: JobKind): readonly JobKind[] => (kind === "implement" ? ["implement", "implement-prd"] : [kind]);
+
 const kindOf = <K>(kinds: Readonly<Record<string, K>>, label: string): K | undefined =>
   Object.hasOwn(kinds, label) ? kinds[label] : undefined;
 
@@ -926,7 +942,7 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     const job = { ...fields, id: newId(), version: edges.version, instance, deadline: deadline.toISOString(), appLogin: login, variables } as Job;
 
     if (redelivered) {
-      const skip = heldFor(fields.repo, number, [fields.workflow], holding);
+      const skip = heldFor(fields.repo, number, heldAs(fields.workflow), holding);
       if (skip !== undefined) return `skipped on ${where}${at}: a redelivery, and ${skip}`;
     }
     prune();
@@ -998,18 +1014,14 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     return `skipped on ${where}: a redelivery, and \`${label}\` has since been removed`;
   };
 
-  /** Dispatches a job of each kind an issue's label starts, in turn; the line is each dispatch's. */
-  const dispatchIssue = async (
-    kinds: readonly IssueKind[],
+  /** Dispatches the job of the kind an issue's label starts; the line is the dispatch's. */
+  const dispatchIssue = (
+    kind: IssueKind,
     fields: { readonly repo: string; readonly issue: number; readonly title: string; readonly state: string; readonly baseRef: string },
     login: string,
     where: string,
     origin: Origin,
-  ): Promise<string> => {
-    const outcomes: string[] = [];
-    for (const kind of kinds) outcomes.push(await dispatch({ workflow: kind, ...fields }, login, where, ` to ${kind}`, origin));
-    return outcomes.join("; ");
-  };
+  ): Promise<string> => dispatch({ workflow: kind, ...fields }, login, where, ` to ${kind}`, origin);
 
   /**
    * **A merge's route** (#519), `follow-ups.yml`'s other entry point: a
@@ -1211,12 +1223,12 @@ export const createDispatcher = (edges: DispatcherEdges) => {
    * no head to check: an issue has none. Nor is its state checked: a closed
    * issue goes to the gates carrying its state, and the one whose issue it is
    * says so on the issue and takes the label off, as on Actions. Nor is its
-   * shape: a job of each kind the label starts is dispatched, in turn, and the
-   * gate of the one whose shape it is not defers without a word. Its base is
+   * shape: the one job the label starts is dispatched, and its gates decide
+   * which workflow's run it is (#902). Its base is
    * the repository's default branch, the nearest the event has to the
    * `default-branch` a caller hands `implement.yml` and `implement-prd.yml`.
    * An `issues` delivery about a pull request is ignored: a pull request's
-   * labels are answered on its own route. The line logged is each dispatch's.
+   * labels are answered on its own route. The line logged is the dispatch's.
    */
   const issue = async (payload: unknown, origin: Origin): Promise<string> => {
     const p = (payload ?? {}) as IssueLabelEvent;
@@ -1243,8 +1255,8 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     if (p.issue?.pull_request !== undefined && p.issue.pull_request !== null) {
       return `ignored on ${where}: the issue is a pull request, whose labels are answered on its \`pull_request\` event`;
     }
-    const kinds = kindOf(LABEL_KINDS.issues, label);
-    if (kinds === undefined) return `ignored on ${where}: \`${label}\` is not a label this release's service answers on an issue`;
+    const kind = kindOf(LABEL_KINDS.issues, label);
+    if (kind === undefined) return `ignored on ${where}: \`${label}\` is not a label this release's service answers on an issue`;
     const why = await unserved(repo);
     if (why !== undefined) return `refused on ${where}: ${why}`;
     const login = appLogin((await edges.github.app()).slug);
@@ -1252,11 +1264,11 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     if (distrust !== undefined) return `refused on ${where}: ${distrust}`;
     // The one issue kind with no gate to say so (#821): a check of a closed
     // issue's repository reports on nothing anyone is reading.
-    if (kinds.includes("setup-check") && state !== "open") return `ignored on ${where}: the issue is ${state}, and \`${label}\` is answered on an open one`;
+    if (kind === "setup-check" && state !== "open") return `ignored on ${where}: the issue is ${state}, and \`${label}\` is answered on an open one`;
     const gone = await removed(origin, repo, number, label, where);
     if (gone !== undefined) return gone;
     if (asks.delete(askedKey(repo, number, label))) changed();
-    return dispatchIssue(kinds, { repo, issue: number, title, state, baseRef }, login, where, origin);
+    return dispatchIssue(kind, { repo, issue: number, title, state, baseRef }, login, where, origin);
   };
 
   /**
@@ -1590,9 +1602,9 @@ export const createDispatcher = (edges: DispatcherEdges) => {
   const rescan = async (repo: string, label: string, item: Labelled, held: readonly HeldJob[], login: string, baseRef: () => Promise<string>): Promise<string> => {
     const where = `${repo}#${item.number}`;
     if (item.type === "issues") {
-      const kinds = kindOf(LABEL_KINDS.issues, label);
-      if (kinds === undefined) return `ignored on ${where}: \`${label}\` is not a label a scan answers on an issue`;
-      const skip = heldFor(repo, item.number, kinds, held);
+      const kind = kindOf(LABEL_KINDS.issues, label);
+      if (kind === undefined) return `ignored on ${where}: \`${label}\` is not a label a scan answers on an issue`;
+      const skip = heldFor(repo, item.number, heldAs(kind), held);
       if (skip !== undefined) return `skipped on ${where}: ${skip}`;
       const waits = await waitsOnReset(repo, item.number, label, login, where);
       if (waits !== undefined) return waits;
@@ -1601,7 +1613,7 @@ export const createDispatcher = (edges: DispatcherEdges) => {
       const asker = await unasked(repo, item.number, label, login, where);
       if ("refusal" in asker) return asker.refusal;
       const fields = { repo, issue: item.number, title: item.title, state: item.state, baseRef: await baseRef() };
-      return dispatchIssue(kinds, fields, login, where, scanOf(label));
+      return dispatchIssue(kind, fields, login, where, scanOf(label));
     }
     const kind = kindOf(LABEL_KINDS.pull_request, label);
     if (kind === undefined || kind === "follow-ups") return `ignored on ${where}: \`${label}\` is not a label a scan answers on a pull request`;

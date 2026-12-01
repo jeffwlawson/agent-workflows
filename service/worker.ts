@@ -5,7 +5,7 @@ import { SANDBOX_WORKTREE } from "../engine/bwrap-args.js";
 import { COMMANDS, RUNNERS, type Command, type Runner } from "../shared/contract.js";
 import type { HostEnvironment } from "../shared/env.js";
 import { sandboxRefusal } from "../shared/sandbox.js";
-import { branchIssue, fixRescueBranch, issueRescueBranch, PRD_BRANCH_PREFIX, prdRescueBranch, SERVICE_ORCHESTRATOR } from "../shared/record.js";
+import { branchIssue, fixRescueBranch, IMPLEMENT_LABEL, issueRescueBranch, PRD_BRANCH_PREFIX, prdRescueBranch, SERVICE_ORCHESTRATOR } from "../shared/record.js";
 import { usageLimitReset } from "../shared/usage-limit.js";
 import type { DoorRequest, DoorResponse } from "./dispatcher.js";
 import {
@@ -1066,7 +1066,9 @@ const failedOutcome = (outcome: string): boolean => /^(failure|timed out|not run
  *   whatever else it decided;
  * - `skipped`, any other run that ended silently by design: an implement or
  *   implement-prd gate that deferred the other kind's issue shape (it decided
- *   not to go ahead and wrote nothing), a merge gate that decided `wait`, and
+ *   not to go ahead and wrote nothing), though an implement job whose gate
+ *   deferred to implement-prd's run in the same job (#902) is judged by that
+ *   run's phases, a merge gate that decided `wait`, and
  *   a follow-ups run whose filing wrote nothing and whose conclude had
  *   nothing to say;
  * - `ok`, every other.
@@ -1076,7 +1078,10 @@ export const outcomeOf = (job: Job, phases: readonly Phase[], runDir: string): J
   // First, so that no silent ending below can hide a phase that failed after it (a waiting merge's conclude).
   if (phases.some((phase) => failedOutcome(phase.outcome))) return "failed";
   if (job.workflow === "implement" || job.workflow === "implement-prd") {
-    const gate = `${job.workflow}:gate` as const;
+    // An implement job that went on to implement-prd's run is judged by its
+    // phases, its gate's among them, not by the deferral that handed it over.
+    const prd = job.workflow === "implement-prd" || phases.some((phase) => phase.name === "implement-prd:gate");
+    const gate = prd ? "implement-prd:gate" : "implement:gate";
     const decided = decisions(path.join(runDir, "out", gate.replace(":", "-")), "gate.json");
     if (decided["proceed"] === "false" && phases.some((phase) => phase.name === gate && phase.outcome === "success") && wroteNothing(runDir, gate)) {
       return "skipped";
@@ -2056,10 +2061,13 @@ const runUpdateBranch = async (job: UpdateBranchJob, edges: JobEdges): Promise<r
  *
  * 1. The gate job: a `write` token, then `implement:gate`, which defers an
  *    issue with sub-issues to implement-prd without a word, refuses, or
- *    claims the issue. A refusal or a deferral (`refused` `true`) ends the
- *    run there, as on Actions it skips both jobs after the gate: no token is
- *    asked for after it, and neither the agent's job, publish nor conclude
- *    runs. A PRD therefore gets silence, as it does on Actions.
+ *    claims the issue. A refusal (`refused` `true`) ends the run there, as on
+ *    Actions it skips both jobs after the gate: no token is asked for after
+ *    it, and neither the agent's job, publish nor conclude runs. A deferral
+ *    (`deferred` `true` beside it) hands the issue to implement-prd's run in
+ *    this same job (#902), holding the same item and lane: where Actions
+ *    starts `implement-prd.yml` beside this workflow, the service starts one
+ *    job, and the gates decide which run it is.
  * 2. The agent's job, where the gate succeeded and claimed the run: a `read`
  *    token, the checkout of `BASE_REF` by name; `implement:prepare`, with the
  *    same token, which creates the gate's `BRANCH` there at the commit the
@@ -2089,7 +2097,8 @@ const runUpdateBranch = async (job: UpdateBranchJob, edges: JobEdges): Promise<r
  * share `IMPLEMENT_POSTING_MINUTES`, and conclude has as long.
  */
 const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonly Phase[]> => {
-  const { note, limit, outputDir, checkout, ask, run, runAgent, setup, notStarted, done } = startRun(job, edges);
+  const started = startRun(job, edges);
+  const { note, limit, outputDir, checkout, ask, run, runAgent, setup, notStarted, done } = started;
   const publishCheckout = path.join(edges.runDir, "publish-checkout");
   const runUrl = serviceRunUrl(job.appLogin, job.id);
   const rescueBranch = issueRescueBranch(job.issue);
@@ -2130,9 +2139,15 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
   }
   // The gate job's `refused`: empty where the gate decided nothing.
   const refused = gate["proceed"] === "true" ? "false" : gate["proceed"] === "false" ? "true" : "";
-  // The gate said it and took the label off, or deferred to implement-prd and
-  // says nothing by design: the agent's job and the publish job do not run, so
-  // no token is asked for after it and conclude does not run.
+  // The issue has sub-issues: implement-prd's, whose run this job goes on to,
+  // its gate first, which says nothing of this one's deferral (#902).
+  if (refused === "true" && gateResult === "success" && gate["deferred"] === "true") {
+    note("implement:gate", "deferred: the issue has sub-issues, so this job goes on to implement-prd's gate");
+    return runImplementPrd(job, edges, started);
+  }
+  // The gate said it and took the label off: the agent's job and the publish
+  // job do not run, so no token is asked for after it and conclude does not
+  // run.
   if (refused === "true") {
     note("implement:gate", "refused or deferred: the run ends here, as neither job after the gate runs then");
     return done();
@@ -2342,11 +2357,25 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
 };
 
 /**
+ * Why an implement job that `implement:gate` handed over for sub-issues ended
+ * failed where `implement-prd:gate` then found none (#902): nothing was built
+ * or written, and the label is still on.
+ */
+export const SUB_ISSUES_CHANGED = (issue: number): string =>
+  `#${issue} had sub-issues when \`implement:gate\` read it and none when \`implement-prd:gate\` did, so its sub-issues changed while this run started, and nothing was built. Remove \`${IMPLEMENT_LABEL}\` and add it again.`;
+
+/**
  * **An implement-prd job**: one run of a PRD's chain, in `implement-prd.yml`'s
  * order and under each of its jobs' and steps' `if:`s, which the `Actions
- * orchestrator:` blocks of spec §7 describe. It is dispatched beside an
- * implement job on every `agent:implement`, and each gate defers the other's
- * issue shape without a word.
+ * orchestrator:` blocks of spec §7 describe. An implement job runs it,
+ * handing over `started`, its own run, where `implement:gate` deferred for
+ * sub-issues (#902); an implement-prd job a worker holds from an earlier
+ * release, dispatched beside an implement job, runs it on its own.
+ *
+ * Where it was handed over and its gate in turn defers because the issue has
+ * no sub-issues, they were removed between the two gates' reads: neither run
+ * builds, so the job ends failed, saying so, rather than silent with the
+ * label on and nothing running.
  *
  * 1. The gate job: a `write` token, then `implement-prd:gate`, which defers a
  *    regular issue to implement without a word, refuses, or claims the PRD and
@@ -2388,8 +2417,8 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
  * hands its commits over for the rescue; publish's checkout and publish share
  * `IMPLEMENT_PRD_POSTING_MINUTES`, and conclude has as long.
  */
-const runImplementPrd = async (job: ImplementPrdJob, edges: JobEdges): Promise<readonly Phase[]> => {
-  const { note, limit, outputDir, checkout, ask, run, runAgent, setup, notStarted, done } = startRun(job, edges);
+const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEdges, started?: Run): Promise<readonly Phase[]> => {
+  const { note, limit, outputDir, checkout, ask, run, runAgent, setup, notStarted, done } = started ?? startRun(job, edges);
   const catchUpCheckout = path.join(edges.runDir, "catch-up-checkout");
   const publishCheckout = path.join(edges.runDir, "publish-checkout");
   const rescueBranch = prdRescueBranch(job.issue);
@@ -2427,6 +2456,12 @@ const runImplementPrd = async (job: ImplementPrdJob, edges: JobEdges): Promise<r
   }
   // The gate job's `refused`: empty where the gate decided nothing.
   const refused = gate["proceed"] === "true" ? "false" : gate["proceed"] === "false" ? "true" : "";
+  // Handed over for sub-issues, and deferred for none: the issue changed
+  // between the two reads, and neither gate went ahead (#902).
+  if (refused === "true" && started !== undefined && gate["deferred"] === "true") {
+    note("implement-prd:gate", `failure: ${SUB_ISSUES_CHANGED(job.issue)}`);
+    return done();
+  }
   // The gate said it and took the label off, or deferred a regular issue to
   // implement and says nothing by design: no job after the gate runs, so no
   // token is asked for after it and conclude does not run.

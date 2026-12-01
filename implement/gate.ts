@@ -17,6 +17,8 @@ type Io = CommandIo<Declared["outputs"]>;
  */
 interface Decided {
   proceed?: "true" | "false";
+  /** `true` where it deferred to `implement-prd` because the issue has sub-issues, which the service's worker hands over on (#902). */
+  deferred?: "true";
   allowProtected?: "true" | "false";
   branch?: string;
   base?: string;
@@ -63,7 +65,7 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
       // would sit beside its comment saying the opposite, and a label edit
       // would race the re-label its chain depends on.
       console.log(outcome.line);
-      record({ proceed: "false" });
+      record({ proceed: "false", deferred: "true" });
       return;
     }
     if (outcome.kind === "refuse") {

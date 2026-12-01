@@ -40,6 +40,8 @@ type Io = CommandIo<Declared["outputs"]>;
  */
 interface Decided {
   proceed?: "true" | "false";
+  /** `true` where it deferred to `implement` because the issue has no sub-issues (#902). */
+  deferred?: "true";
   /** Whether `agent:allow-protected` is on the PRD, or on the slice a build run builds (#891). */
   allowProtected?: "true" | "false";
   decision?: "build" | "open-only" | "finishing";
@@ -88,7 +90,7 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
       // Not a refusal, and deliberately touching nothing: `implement` owns
       // this shape and is running right now on the same event.
       console.log(ruling.line);
-      record({ proceed: "false" });
+      record({ proceed: "false", deferred: "true" });
       return;
     }
     if (ruling.kind === "refuse") {

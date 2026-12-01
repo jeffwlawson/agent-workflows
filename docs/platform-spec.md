@@ -747,8 +747,10 @@ build, and an orchestrator other than Actions sets its environment in its own co
 >   the gate job's `refused` is `true`, and on Actions neither the agent's job (`refused ==
 >   'false'`) nor the publish job (`refused != 'true'`) runs. So no token is asked for after the
 >   gate, neither the agent's phases, `implement:publish` nor `implement:conclude` run, and the
->   run's summary notes it. An issue with sub-issues is deferred to `implement-prd` that way, and
->   the implement-prd job the dispatcher sends beside this one on the same label builds it (§7).
+>   run's summary notes it. An issue with sub-issues is deferred to `implement-prd` that way, its
+>   `gate.json` saying `deferred` `true` beside `proceed`, and on the service the same job then
+>   runs implement-prd's run from its gate on (§7, #902): the dispatcher sends one job for the
+>   label, not one per workflow.
 > - **An undecided gate**, one that failed or ran out of time before `gate.json` said `proceed`, is
 >   not a refusal: `refused` is empty, the agent's job does not run, and the publish job does. Its
 >   token is asked for and `implement:conclude` runs, told `REFUSED` empty; the checkout and the
@@ -878,7 +880,7 @@ reads either as undecided, an empty `refused`.
 
 | Output | When it is written |
 |---|---|
-| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, with `allowProtected`, `true` or `false`, on a run it claims, then `branch`, `base` and `tip` as each is read, every value a string. |
+| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, with `deferred`, `true`, beside it where it deferred an issue with sub-issues to `implement-prd`; with `allowProtected`, `true` or `false`, on a run it claims, then `branch`, `base` and `tip` as each is read, every value a string. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended, as `review:conclude`'s. Not written where it wrote nothing. |
 
 **`doctor` cannot check this.** These tables are the command's, for the reason §6 gives.
@@ -1333,18 +1335,22 @@ earlier run of this PRD left commits on `RESCUE_BRANCH`, that branch fetched to
 > `implement-prd.yml`, not under the order alone, each a child process with a fresh `OUTPUT_DIR` of
 > its own and an environment built from its declaration, and writes nothing to the record itself.
 > The dispatcher answers `agent:implement` on an `issues` delivery, on an issue that is not a pull
-> request's, from a person who can write or from its own App (ADR 0008), with **two** jobs, an
-> implement job (§6) and an implement-prd job, as Actions starts both workflows on the label. It
-> reads nothing of the issue's shape and checks nothing a gate would refuse with a comment: each
-> gate partitions on the shape, and the one whose shape it is not defers without a word. The worker
-> asks the dispatcher for a `write` token and runs `implement-prd:gate` with the parent's number,
-> title and state as the label's event carried them.
+> request's, from a person who can write or from its own App (ADR 0008), with **one** implement
+> job (§6), where Actions starts both workflows on the label (#902). It reads nothing of the
+> issue's shape and checks nothing a gate would refuse with a comment: the gates partition on the
+> shape. Where `implement:gate` defers because the issue has sub-issues, the same job, holding the
+> same item and lane, runs this run: the worker asks the dispatcher for a `write` token and runs
+> `implement-prd:gate` with the parent's number, title and state as the label's event carried them.
+> An implement-prd job a worker held from an earlier release runs this run on its own.
 >
 > - **A refusal or a deferral ends the run at the gate.** Where `gate.json` says `proceed` `false`,
 >   the gate job's `refused` is `true`, and on Actions no job after the gate runs. So no token is
 >   asked for after the gate, neither the catch-up, the agent's phases, `implement-prd:publish` nor
 >   `implement-prd:conclude` run, and the run's summary notes it. A regular issue is deferred to
->   `implement` that way, and gets silence from this job.
+>   `implement` that way, and gets silence from an implement-prd job held from an earlier release.
+>   Handed over by `implement:gate`, a deferral here means the sub-issues were removed between the
+>   two reads: the job ends failed, its summary saying the sub-issues changed and to remove
+>   `agent:implement` and add it again, and nothing is written.
 > - **An undecided gate**, one that failed or ran out of time before `gate.json` said `proceed`, is
 >   not a refusal: `refused`, `build` and `finishing` are empty, the catch-up and the agent's job do
 >   not run, and the publish job does, its checkout skipped. Neither runs where the gate claimed the
@@ -1427,9 +1433,9 @@ earlier run of this PRD left commits on `RESCUE_BRANCH`, that branch fetched to
 >
 > **The chain's loop runs on the service alone.** The chain moves on only when a review ends on an
 > approval and `review:advance` puts `agent:implement` back on the parent. The service runs it
-> (§8), and answers the `agent:implement` it re-adds with the pair again: the implement job defers
-> the PRD without a word, and the implement-prd job builds the next slice, or hands the PRD PR
-> over. Nothing about the chain is kept in the service between slices: each gate reads where the
+> (§8), and answers the `agent:implement` it re-adds with an implement job again: its gate defers
+> the PRD without a word, and the same job's implement-prd run builds the next slice, or hands the
+> PRD PR over. Nothing about the chain is kept in the service between slices: each gate reads where the
 > chain stands from the record, as on Actions, so a worker restarted between two slices picks the
 > chain up at the next `agent:implement`. Each slice is a job of its own, so another repository's
 > jobs run between two slices of a chain.
@@ -1515,7 +1521,7 @@ them has to start a run. A refusal or a deferral is a decision, and the command 
 
 | Output | When it is written |
 |---|---|
-| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, as a string. On a run it claims, beside it: `allowProtected`, `true` or `false`; `decision`, `build`, `open-only` or `finishing`; `prdBranch`, `prdBranchExists` and `prdTip`, empty where the branch does not exist; `prdPr`, where one is open; `landed`, every slice landed, those before the upgrade included; `total`, the sub-issues; on a build, `slice`, its `number`, `position` from 1 and `title`; and past an approval, `approved`, the approved slice's `number`, the head's `sha` and the approving `review`'s link. Written the moment it decides, and again however it ends: one that died before deciding writes none where an input could not be read, and `{}` where it failed after that. |
+| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, as a string, with `deferred`, `true`, beside it where it deferred an issue with no sub-issues to `implement`. On a run it claims, beside it: `allowProtected`, `true` or `false`; `decision`, `build`, `open-only` or `finishing`; `prdBranch`, `prdBranchExists` and `prdTip`, empty where the branch does not exist; `prdPr`, where one is open; `landed`, every slice landed, those before the upgrade included; `total`, the sub-issues; on a build, `slice`, its `number`, `position` from 1 and `title`; and past an approval, `approved`, the approved slice's `number`, the head's `sha` and the approving `review`'s link. Written the moment it decides, and again however it ends: one that died before deciding writes none where an input could not be read, and `{}` where it failed after that. |
 | `prd-issue.json` | Once the sub-issues are read: the parent's labels and its sub-issues, each with its number, title and state, as the shell query this replaced gave them. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended, as `review:conclude`'s. Not written where it wrote nothing. |
 

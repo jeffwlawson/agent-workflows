@@ -33,6 +33,7 @@ import {
   SETUP_CHECK_REPORT_MINUTES,
   sign,
   SIGNATURE_HEADER,
+  TIME_LIMITS,
   TOKEN_KINDS,
   verifySignature,
   type Job,
@@ -647,14 +648,14 @@ describe("the webhook door", () => {
  */
 describe("the labels the dispatcher routes", () => {
   it("answers exactly the labels that map to a job kind, on either event, and each maps to a kind this release runs", () => {
-    const routed = [...Object.entries(LABEL_KINDS.pull_request).map(([label, kind]) => [label, [kind]] as const), ...Object.entries(LABEL_KINDS.issues)];
+    const routed = [...Object.entries(LABEL_KINDS.pull_request).map(([label, kind]) => [label, [kind]] as const), ...Object.entries(LABEL_KINDS.issues).map(([label, kind]) => [label, [kind]] as const)];
     expect(SERVICE_LABELS).toEqual(routed.map(([label]) => label));
     for (const [, kinds] of routed) for (const kind of kinds) expect(JOB_KINDS).toContain(kind);
     expect(new Set(SERVICE_LABELS).size).toBe(SERVICE_LABELS.length);
   });
 
-  it("answers agent:implement on an issue's event, with both implement and implement-prd, and every other label on a pull request's", () => {
-    expect(LABEL_KINDS.issues).toEqual({ [IMPLEMENT_LABEL]: ["implement", "implement-prd"], [SETUP_CHECK_LABEL]: ["setup-check"] });
+  it("answers agent:implement on an issue's event, with one implement job (#902), and every other label on a pull request's", () => {
+    expect(LABEL_KINDS.issues).toEqual({ [IMPLEMENT_LABEL]: "implement", [SETUP_CHECK_LABEL]: "setup-check" });
     expect(Object.keys(LABEL_KINDS.pull_request)).toEqual([REVIEW_LABEL, FIX_LABEL, UPDATE_BRANCH_LABEL, FOLLOW_UPS_LABEL, MERGE_LABEL]);
     expect(SERVICE_LABELS).toContain(IMPLEMENT_LABEL);
   });
@@ -1032,14 +1033,13 @@ const dispatchedIssue = async (s: ReturnType<typeof setup>, payload: unknown = i
 
 /**
  * An issue's route (#517, #518): an `issues` delivery adding
- * `agent:implement` to an issue becomes two jobs, an implement job and an
- * implement-prd job, after the same checks a pull request's delivery passes,
- * in the same order, and with no head to check. Actions starts both
- * workflows on the label, and each gate defers the other's issue shape
- * without a word, so the dispatcher reads nothing of the shape.
+ * `agent:implement` to an issue becomes one implement job (#902), after the
+ * same checks a pull request's delivery passes, in the same order, and with
+ * no head to check. Its gates decide whether it builds the issue or its PRD,
+ * so the dispatcher reads nothing of the shape.
  */
 describe("the issue route", () => {
-  it("dispatches an implement job and an implement-prd job for agent:implement on an issue, from a person who can write and from the App's own login alike", async () => {
+  it("dispatches one implement job for agent:implement on an issue, from a person who can write and from the App's own login alike", async () => {
     for (const sender of ["maintainer", "loop-app[bot]"]) {
       const s = setup();
       s.repository.variables["AGENT_MODEL_IMPLEMENT"] = "a-build-model";
@@ -1047,10 +1047,8 @@ describe("the issue route", () => {
       const result = await deliver(s, issueLabelled({ sender }), undefined, "issues");
 
       expect(result.status, sender).toBe(202);
-      expect(result.outcome, sender).toMatch(
-        /^dispatched owner\/repo#12 to implement as job job-1, deadline [^;]+; dispatched owner\/repo#12 to implement-prd as job job-2, deadline /,
-      );
-      expect(s.posted, sender).toHaveLength(2);
+      expect(result.outcome, sender).toMatch(/^dispatched owner\/repo#12 to implement as job job-1, deadline [^;]+$/);
+      expect(s.posted, sender).toHaveLength(1);
       const issue = {
         version: "9.9.9",
         instance: "dispatcher-1",
@@ -1083,11 +1081,10 @@ describe("the issue route", () => {
         },
       };
       expect(s.posted.map(({ body }) => parseJob(JSON.parse(body))), sender).toEqual([
-        { ...issue, workflow: "implement", id: "job-1", deadline: new Date(START.getTime() + (DEFAULT_FIX_MINUTES + MARGIN) * MINUTE_MS).toISOString() },
         {
           ...issue,
-          workflow: "implement-prd",
-          id: "job-2",
+          workflow: "implement",
+          id: "job-1",
           deadline: new Date(START.getTime() + (IMPLEMENT_PRD_OTHER_MINUTES + DEFAULT_FIX_MINUTES + MARGIN) * MINUTE_MS).toISOString(),
         },
       ]);
@@ -1095,51 +1092,44 @@ describe("the issue route", () => {
     }
   });
 
-  it("reads nothing of the issue's shape: both jobs carry the same, what the event carried, whatever the issue is", async () => {
-    const [implement, prd] = await dispatchedIssue(setup());
+  it("reads nothing of the issue's shape: the one job carries what the event carried, whatever the issue is", async () => {
+    const jobs = await dispatchedIssue(setup());
 
     // `AppGitHub` has no read of an issue at all, so the shape cannot decide
-    // which job is dispatched: each gate decides it, from the record.
-    const carried = (job: Job | undefined) => ({ ...job, workflow: undefined, id: undefined, deadline: undefined });
-    expect(carried(prd)).toEqual(carried(implement));
+    // which run the job is: its gates decide it, from the record.
+    expect(jobs).toMatchObject([{ workflow: "implement", issue: 12, title: "Add a thing", state: "open", baseRef: "main" }]);
   });
 
   it("dispatches a closed issue too, carrying its state, so the gate whose issue it is refuses it on the issue as on Actions", async () => {
     const s = setup();
     const jobs = await dispatchedIssue(s, issueLabelled({ state: "closed" }));
 
-    expect(jobs).toMatchObject([
-      { workflow: "implement", issue: 12, state: "closed" },
-      { workflow: "implement-prd", issue: 12, state: "closed" },
-    ]);
+    expect(jobs).toMatchObject([{ workflow: "implement", issue: 12, state: "closed" }]);
   });
 
   it("takes the base from the repository's default branch, as the event carries it", async () => {
     const jobs = await dispatchedIssue(setup(), issueLabelled({ defaultBranch: "trunk" }));
 
-    expect(jobs).toMatchObject([
-      { workflow: "implement", baseRef: "trunk" },
-      { workflow: "implement-prd", baseRef: "trunk" },
-    ]);
+    expect(jobs).toMatchObject([{ workflow: "implement", baseRef: "trunk" }]);
   });
 
-  it("sets an implement job's deadline from the agent's time limit, and an implement-prd job's from the sum of its jobs' limits", async () => {
+  it("sets an implement job's deadline from the sum of implement-prd's jobs' limits, the longer of its two paths", async () => {
     const s = setup();
     s.repository.variables["AGENT_TIMEOUT_MINUTES"] = "45";
-    const [implement, prd] = await dispatchedIssue(s);
+    const [implement] = await dispatchedIssue(s);
 
-    expect(implement!.deadline).toBe(new Date(START.getTime() + (45 + MARGIN) * MINUTE_MS).toISOString());
     // The gate's 10, the catch-up's 10, the agent's 45 and publish's 15.
     expect(IMPLEMENT_PRD_OTHER_MINUTES).toBe(35);
-    expect(prd!.deadline).toBe(new Date(START.getTime() + (35 + 45 + MARGIN) * MINUTE_MS).toISOString());
+    expect(implement!.deadline).toBe(new Date(START.getTime() + (35 + 45 + MARGIN) * MINUTE_MS).toISOString());
+    expect(TIME_LIMITS.implement(implement!.variables)).toBeGreaterThanOrEqual(TIME_LIMITS["implement-prd"](implement!.variables));
   });
 
-  it("logs each dispatch's outcome, where the worker refuses one", async () => {
+  it("logs the dispatch's outcome, where the worker refuses it", async () => {
     const s = setup({ workerStatus: 503 });
     const result = await deliver(s, issueLabelled(), undefined, "issues");
 
-    expect(result.outcome).toBe("failed on owner/repo#12: the worker answered 503; failed on owner/repo#12: the worker answered 503");
-    expect(s.posted.map(({ body }) => (JSON.parse(body) as { workflow: string }).workflow)).toEqual(["implement", "implement-prd"]);
+    expect(result.outcome).toBe("failed on owner/repo#12: the worker answered 503");
+    expect(s.posted.map(({ body }) => (JSON.parse(body) as { workflow: string }).workflow)).toEqual(["implement"]);
   });
 
   it.each<[string, (s: ReturnType<typeof setup>) => unknown, string]>([
@@ -1270,15 +1260,12 @@ describe("the issue route", () => {
     expect(s.posted).toEqual([]);
   });
 
-  it("mints for each job it dispatched, for that repository alone", async () => {
+  it("mints for the job it dispatched, for that repository alone", async () => {
     const s = setup();
     const jobs = await dispatchedIssue(s);
     for (const job of jobs) expect((await s.dispatcher.token(tokenRequest({ jobId: job.id, kind: "push" }))).status, job.workflow).toBe(200);
 
-    expect(s.minted).toEqual([
-      { repo: REPO, permissions: TOKEN_PERMISSIONS.push },
-      { repo: REPO, permissions: TOKEN_PERMISSIONS.push },
-    ]);
+    expect(s.minted).toEqual([{ repo: REPO, permissions: TOKEN_PERMISSIONS.push }]);
   });
 });
 
@@ -1295,7 +1282,7 @@ describe("the hand-off from implement to review", () => {
     const job = await dispatched(s, labelled({ label: REVIEW_LABEL, sender: "loop-app[bot]" }));
 
     expect(job).toMatchObject({ workflow: "review", pr: 7, branch: "agent/issue-7-a-thing", appLogin: "loop-app[bot]" });
-    expect(s.posted.map(({ body }) => (JSON.parse(body) as { workflow: string }).workflow)).toEqual(["implement", "implement-prd", "review"]);
+    expect(s.posted.map(({ body }) => (JSON.parse(body) as { workflow: string }).workflow)).toEqual(["implement", "review"]);
     expect(s.looked).toEqual(["maintainer"]);
   });
 });
@@ -1580,7 +1567,7 @@ describe("the scan after a restart", () => {
     expect(s.lines.at(-1)).toBe("scan: done");
   });
 
-  it("dispatches an open issue's agent:implement as the implement and implement-prd jobs its delivery makes", async () => {
+  it("dispatches an open issue's agent:implement as the one implement job its delivery makes", async () => {
     const delivered = setup();
     const expected = await dispatchedIssue(delivered);
     const s = setup();
@@ -1618,15 +1605,15 @@ describe("the scan after a restart", () => {
     s.repository.items = [pullItem([REVIEW_LABEL]), issueItem([IMPLEMENT_LABEL])];
     await deliver(s, labelled());
     await deliver(s, issueLabelled(), undefined, "issues");
-    expect(s.posted).toHaveLength(3);
+    expect(s.posted).toHaveLength(2);
 
     // The worker restarts: it holds nothing it held before.
     s.worker.holds = [];
     expect((await announce(s)).status).toBe(202);
 
-    expect(jobsPosted(s).slice(3).map((job) => job.workflow)).toEqual(["review", "implement", "implement-prd"]);
+    expect(jobsPosted(s).slice(2).map((job) => job.workflow)).toEqual(["review", "implement"]);
     expect((await s.dispatcher.token(tokenRequest({ jobId: "job-1", kind: "read" }))).status).toBe(404);
-    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-4", kind: "read" }))).status).toBe(200);
+    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-3", kind: "read" }))).status).toBe(200);
   });
 
   it("skips an item whose job the worker holds, queued or running, in a scan and between two scans", async () => {
@@ -1703,12 +1690,12 @@ describe("the scan after a restart", () => {
     s.heldPermissions.forEach((release) => release());
 
     expect((await pending).outcome).toBe(`skipped on owner/repo#7 at ${HEAD}: a scan has dispatched a job for it`);
-    expect(jobsPosted(s).map((job) => job.workflow)).toEqual(["review", "implement", "implement-prd"]);
+    expect(jobsPosted(s).map((job) => job.workflow)).toEqual(["review", "implement"]);
   });
 
   it.each([
     ["a pull request's", () => pullItem([REVIEW_LABEL]), () => labelled(), undefined, ["review"]],
-    ["an issue's", () => issueItem([IMPLEMENT_LABEL]), () => issueLabelled(), "issues", ["implement", "implement-prd"]],
+    ["an issue's", () => issueItem([IMPLEMENT_LABEL]), () => issueLabelled(), "issues", ["implement"]],
   ])("dispatches %s label added again after a scan's job for it has ended, which nothing skips until a deadline", async (_, item, payload, event, kinds) => {
     const s = setup();
     s.repository.items = [item()];
@@ -1728,16 +1715,16 @@ describe("the scan after a restart", () => {
     expect(s.posted).toHaveLength(2);
   });
 
-  it("does not skip an issue's other kind's job: either one held skips the label", async () => {
+  it("skips an issue whose implement-prd job, from a release before #902, the worker still holds, as its implement job would be", async () => {
     const s = setup();
     s.repository.items = [issueItem([IMPLEMENT_LABEL])];
     await deliver(s, issueLabelled(), undefined, "issues");
-    // The implement-prd job ran and ended; the implement one is still queued.
-    s.worker.holds = s.worker.holds.filter((job) => job.workflow === "implement");
+    // An earlier release's implement-prd job for the same label, queued across the upgrade.
+    s.worker.holds = s.worker.holds.map((job) => ({ ...job, workflow: "implement-prd" }) as Job);
 
     await s.dispatcher.scan();
 
-    expect(s.posted).toHaveLength(2);
+    expect(s.posted).toHaveLength(1);
     expect(s.lines).toContain("scan: skipped on owner/repo#12: the worker holds a job for it");
   });
 
@@ -1937,8 +1924,8 @@ describe("a dispatcher's restart, with the worker still up", () => {
 
   /**
    * A worker running a fix job whose label has since come off, job-1, with an
-   * issue's implement and implement-prd jobs queued behind it, job-2 and job-3,
-   * whose label is still on: all three from the first instance.
+   * issue's implement job queued behind it, job-2, whose label is still on:
+   * both from the first instance.
    */
   const busy = async () => {
     const s = setup({ queue: true });
@@ -1947,7 +1934,7 @@ describe("a dispatcher's restart, with the worker still up", () => {
     s.repository.items = [issueItem([IMPLEMENT_LABEL])];
     await tick();
     expect(ids(s.ran)).toEqual(["job-1"]);
-    expect(ids(s.queue.held())).toEqual(["job-1", "job-2", "job-3"]);
+    expect(ids(s.queue.held())).toEqual(["job-1", "job-2"]);
     return s;
   };
 
@@ -1957,17 +1944,14 @@ describe("a dispatcher's restart, with the worker still up", () => {
     s.restart();
     await s.dispatcher.scan();
 
-    expect(ids(s.queue.held())).toEqual(["job-1", "job-4", "job-5"]);
-    expect(s.queue.held().map((job) => job.instance)).toEqual(["dispatcher-1", "dispatcher-2", "dispatcher-2"]);
-    expect(linesOn(s, "owner/repo#12")).toEqual([
-      expect.stringMatching(/^scan: dispatched owner\/repo#12 to implement as job job-4, deadline [^;]+; dispatched owner\/repo#12 to implement-prd as job job-5, /),
-    ]);
-    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-4", kind: "read" }))).status).toBe(200);
+    expect(ids(s.queue.held())).toEqual(["job-1", "job-3"]);
+    expect(s.queue.held().map((job) => job.instance)).toEqual(["dispatcher-1", "dispatcher-2"]);
+    expect(linesOn(s, "owner/repo#12")).toEqual([expect.stringMatching(/^scan: dispatched owner\/repo#12 to implement as job job-3, deadline [^;]+$/)]);
+    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-3", kind: "read" }))).status).toBe(200);
 
     await s.finish();
     await s.finish();
-    await s.finish();
-    expect(ids(s.ran)).toEqual(["job-1", "job-4", "job-5"]);
+    expect(ids(s.ran)).toEqual(["job-1", "job-3"]);
     expect(s.queue.held()).toEqual([]);
   });
 
@@ -1982,8 +1966,8 @@ describe("a dispatcher's restart, with the worker still up", () => {
     await s.dispatcher.scan();
     await announce(s);
 
-    expect(ids(s.queue.held())).toEqual(["job-1", "job-2", "job-3"]);
-    expect(s.posted).toHaveLength(3);
+    expect(ids(s.queue.held())).toEqual(["job-1", "job-2"]);
+    expect(s.posted).toHaveLength(2);
     expect(linesOn(s, "owner/repo#12")).toEqual(Array(2).fill("scan: skipped on owner/repo#12: the worker holds a job for it"));
   });
 
@@ -1997,16 +1981,15 @@ describe("a dispatcher's restart, with the worker still up", () => {
     s.restart();
     await s.dispatcher.scan();
 
-    expect(ids(s.queue.held())).toEqual(["job-1", "job-4", "job-5"]);
-    expect(s.queue.held().map((job) => job.workflow)).toEqual(["review", "implement", "implement-prd"]);
+    expect(ids(s.queue.held())).toEqual(["job-1", "job-3"]);
+    expect(s.queue.held().map((job) => job.workflow)).toEqual(["review", "implement"]);
     expect(linesOn(s, "owner/repo#7")).toEqual(["scan: skipped on owner/repo#7: the worker holds a job for it"]);
     // The running job ends at its next token request, as it did before.
     expect((await s.dispatcher.token(tokenRequest({ jobId: "job-1", kind: "write" }))).status).toBe(404);
 
     await s.finish();
     await s.finish();
-    await s.finish();
-    expect(ids(s.ran)).toEqual(["job-1", "job-4", "job-5"]);
+    expect(ids(s.ran)).toEqual(["job-1", "job-3"]);
   });
 
   it("skips the pass, logged, and drops nothing where the worker cannot be reached at its start; the next scan recovers them", async () => {
@@ -2017,13 +2000,13 @@ describe("a dispatcher's restart, with the worker still up", () => {
     await s.dispatcher.scan();
 
     expect(s.lines).toContain("scan: skipped: the worker could not say which jobs it holds: connect ECONNREFUSED. The next scan retries");
-    expect(ids(s.queue.held())).toEqual(["job-1", "job-2", "job-3"]);
-    expect(s.posted).toHaveLength(3);
+    expect(ids(s.queue.held())).toEqual(["job-1", "job-2"]);
+    expect(s.posted).toHaveLength(2);
 
     s.worker.down = false;
     await announce(s);
 
-    expect(ids(s.queue.held())).toEqual(["job-1", "job-4", "job-5"]);
+    expect(ids(s.queue.held())).toEqual(["job-1", "job-3"]);
   });
 
   it("skips the pass and drops nothing where the held door refuses the question's signature", async () => {
@@ -2033,8 +2016,8 @@ describe("a dispatcher's restart, with the worker still up", () => {
     await s.dispatcher.scan();
 
     expect(s.lines).toContain("scan: skipped: the worker refused to say which jobs it holds: the worker answered 401: bad signature");
-    expect(ids(s.queue.held())).toEqual(["job-1", "job-2", "job-3"]);
-    expect(s.posted).toHaveLength(3);
+    expect(ids(s.queue.held())).toEqual(["job-1", "job-2"]);
+    expect(s.posted).toHaveLength(2);
   });
 
   it.each<[string, number, string]>([
@@ -2124,7 +2107,7 @@ describe("the scan's limit", () => {
     expect(s.lines.at(-2)).toBe(`${STOPPED("owner/repo#7", REVIEW_LABEL)}; commented on it`);
   });
 
-  it("counts each item and each label on an item apart, and an issue's label once however many kinds it starts", async () => {
+  it("counts each item and each label on an item apart", async () => {
     const s = setup();
     s.repository.items = [pullItem([REVIEW_LABEL, FIX_LABEL]), issueItem([IMPLEMENT_LABEL])];
     await s.dispatcher.scan();
@@ -2132,7 +2115,7 @@ describe("the scan's limit", () => {
     await crash(s);
     await crash(s);
 
-    expect(jobsPosted(s).slice(9).map((job) => `${job.workflow} ${"issue" in job ? job.issue : job.pr}`)).toEqual(["review 8"]);
+    expect(jobsPosted(s).slice(7).map((job) => `${job.workflow} ${"issue" in job ? job.issue : job.pr}`)).toEqual(["review 8"]);
     expect(s.lines).toContain(STOPPED("owner/repo#7", REVIEW_LABEL) + "; commented on it");
     expect(s.lines).toContain(STOPPED("owner/repo#7", FIX_LABEL) + "; commented on it");
     expect(s.lines).toContain(STOPPED("owner/repo#12", IMPLEMENT_LABEL) + "; commented on it");
@@ -2144,7 +2127,7 @@ describe("the scan's limit", () => {
 
     await crash(s);
 
-    expect(s.posted).toHaveLength(10);
+    expect(s.posted).toHaveLength(8);
     expect(s.lines).toContain(`${STOPPED("owner/repo#8", REVIEW_LABEL)}; commented on it`);
   });
 
@@ -2248,26 +2231,6 @@ describe("the scan's limit", () => {
     expect((await s.dispatcher.token(tokenRequest({ jobId: "job-1", kind: "write" }))).status).toBe(200);
 
     expect(files.held().asks).toEqual([expect.objectContaining({ number: 7, dispatches: 1 })]);
-  });
-
-  it("counts an issue's scan once where its implement job asks for a token before its implement-prd job is reserved (#600)", async () => {
-    const files = fakeFiles();
-    const s = setup({ holdPosts: true, files });
-    s.repository.items = [issueItem([IMPLEMENT_LABEL])];
-    const scanned = s.dispatcher.scan();
-    while (s.heldPosts.length === 0) await new Promise((resolve) => setImmediate(resolve));
-
-    // The implement job starts before the implement-prd job of the same dispatch is reserved.
-    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-1", kind: "read" }))).status).toBe(200);
-    s.heldPosts[0]?.();
-    while (s.heldPosts.length < 2) await new Promise((resolve) => setImmediate(resolve));
-    s.heldPosts[1]?.();
-    await scanned;
-    expect(jobsPosted(s).map((job) => job.workflow)).toEqual(["implement", "implement-prd"]);
-    expect((await s.dispatcher.token(tokenRequest({ jobId: "job-2", kind: "read" }))).status).toBe(200);
-
-    expect(files.held().asks).toEqual([expect.objectContaining({ number: 12, dispatches: 1 })]);
-    expect(files.held().jobs.map((job) => job.label)).toEqual([undefined, undefined]);
   });
 
   it("counts no delivery's dispatch", async () => {
@@ -2493,23 +2456,23 @@ describe("the scan and the plan's usage limit (#635)", () => {
     const s = setup({ scanLimit: 1 });
     s.repository.items = [issueItem([IMPLEMENT_LABEL])];
     await s.dispatcher.scan();
-    expect(jobsPosted(s).map((job) => job.workflow)).toEqual(["implement", "implement-prd"]);
+    expect(jobsPosted(s).map((job) => job.workflow)).toEqual(["implement"]);
 
     // The job ran, the plan's limit stopped it, and its conclude left the note with the label on.
     s.advance(10);
     s.repository.conversations = { 12: [note("2026-10-11T13:00:00.000Z", "2026-10-11T12:10:00.000Z")] };
     await crash(s);
-    expect(s.posted).toHaveLength(2);
+    expect(s.posted).toHaveLength(1);
     expect(s.comments).toEqual([]);
 
     s.advance(52);
     await crash(s);
-    expect(jobsPosted(s).slice(2).map((job) => job.workflow)).toEqual(["implement", "implement-prd"]);
+    expect(jobsPosted(s).slice(1).map((job) => job.workflow)).toEqual(["implement"]);
     expect(s.comments).toEqual([]);
 
     // The resume's job ends before its run does: that is the scan's limit, as for any dispatch.
     await crash(s);
-    expect(s.posted).toHaveLength(4);
+    expect(s.posted).toHaveLength(2);
     expect(s.comments[0]?.body).toContain(`for \`${IMPLEMENT_LABEL}\` once`);
   });
 });
@@ -2904,15 +2867,14 @@ describe("the dispatcher's state file", () => {
 
     expect((await s.dispatcher.token(tokenRequest({ jobId: "job-1", kind: "write" }))).status).toBe(200);
     // The queued jobs of the previous instance are still dropped (#597), and the scan re-creates them.
-    expect(ids(s.queue.held())).toEqual(["job-1", "job-4", "job-5"]);
+    expect(ids(s.queue.held())).toEqual(["job-1", "job-3"]);
     expect(linesOn(s, "owner/repo#7")).toEqual(["scan: skipped on owner/repo#7: the worker holds a job for it"]);
-    expect(files.held().jobs.map((job) => job.id)).toEqual(["job-1", "job-4", "job-5"]);
+    expect(files.held().jobs.map((job) => job.id)).toEqual(["job-1", "job-3"]);
     expect((await s.dispatcher.token(tokenRequest({ jobId: "job-2", kind: "read" }))).status).toBe(404);
 
     await s.finish();
     await s.finish();
-    await s.finish();
-    expect(ids(s.ran)).toEqual(["job-1", "job-4", "job-5"]);
+    expect(ids(s.ran)).toEqual(["job-1", "job-3"]);
   });
 
   it("drops at start a stored record of a job the worker no longer holds", async () => {
@@ -3025,7 +2987,7 @@ describe("the dispatcher's state file", () => {
     await deliver(s, labelled({ label: FIX_LABEL }));
     const recovered = `state: wrote ${STATE_PATH}, which could not be written at start; the dispatcher's state is kept in it from here`;
     expect(s.lines.filter((line) => line === recovered)).toHaveLength(1);
-    expect(files.held().jobs.map((job) => job.id)).toEqual(["job-1", "job-2", "job-3", "job-4"]);
+    expect(files.held().jobs.map((job) => job.id)).toEqual(["job-1", "job-2", "job-3"]);
     expect(files.held().asks).toEqual([expect.objectContaining({ number: 99, dispatches: 1 })]);
   });
 
@@ -3044,7 +3006,7 @@ describe("the dispatcher's state file", () => {
 
     files.faults.rename = false;
     await deliver(s, labelled({ label: FIX_LABEL }));
-    expect(files.held().jobs.map((job) => job.id)).toEqual(["job-1", "job-2", "job-3", "job-4"]);
+    expect(files.held().jobs.map((job) => job.id)).toEqual(["job-1", "job-2", "job-3"]);
   });
 
   it("writes a scan over many items once", async () => {
@@ -3142,8 +3104,8 @@ describe("redelivering a failed delivery (#774)", () => {
     expect(s.hook.redelivered).toEqual([41]);
     expect(s.lines).toEqual([expect.stringMatching(/^redelivery: asked GitHub to redeliver 1 failed delivery: 41 \(issues\.labeled, delivered at /)]);
     const result = await redeliverIt(s, issueLabelled());
-    expect(result.outcome).toMatch(/^dispatched owner\/repo#12 to implement as job job-1.*; dispatched owner\/repo#12 to implement-prd as job job-2/);
-    expect(jobsPosted(s).map((job) => job.workflow)).toEqual(["implement", "implement-prd"]);
+    expect(result.outcome).toMatch(/^dispatched owner\/repo#12 to implement as job job-1, deadline [^;]+$/);
+    expect(jobsPosted(s).map((job) => job.workflow)).toEqual(["implement"]);
   });
 
   it("redelivers a delivery the dispatcher answered with an error, and none it answered with a 2xx", async () => {
@@ -3600,7 +3562,7 @@ describe("the status door's telemetry", () => {
 
     const snapshot = await s.dispatcher.status();
 
-    expect(s.queue.held().map((job) => job.id)).toEqual(["job-1", "job-2", "job-3"]);
+    expect(s.queue.held().map((job) => job.id)).toEqual(["job-1", "job-2"]);
     expect(snapshot.worker).toEqual({
       reachable: true,
       version: "9.9.9",
@@ -3614,9 +3576,9 @@ describe("the status door's telemetry", () => {
     expect(snapshot.active).toEqual([
       expect.objectContaining({ id: "job-1", workflow: "fix", repo: REPO, number: 7, title: "Fix a thing", branch: "agent/issue-7-a-thing", lane: "agent", state: "agent" }),
     ]);
+    // One `agent:implement` is one queued job (#902), never a second one blocked behind it on its item.
     expect(snapshot.queued.map(({ id, workflow, state, title, blockedByItem }) => ({ id, workflow, state, title, blockedByItem }))).toEqual([
       { id: "job-2", workflow: "implement", state: "queued", title: "Add a thing", blockedByItem: false },
-      { id: "job-3", workflow: "implement-prd", state: "queued", title: "Add a thing", blockedByItem: true },
     ]);
     expect(snapshot.dispatcher).toEqual({ version: "9.9.9", instance: "dispatcher-2", startedAt: START.toISOString() });
     expect(snapshot.asOf).toBe(START.toISOString());

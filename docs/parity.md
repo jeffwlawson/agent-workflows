@@ -190,6 +190,16 @@ the same "this issue is not open" comment twice, seconds apart, from two runs th
 other. A nested PRD routes to the PRD path deliberately — it is the one shape both could claim, and
 the PRD path is the one that can explain what is wrong with it.
 
+**On the service the label is one job, and the gates still decide** (#902). Two jobs on one issue
+run one behind the other there, so the one that only defers waited out the other's build in the
+agent lane, and showed on the status board as a second `agent:implement`. The service starts one
+implement job, whose `implement:gate` defers a PRD and hands it, in the same job, to
+`implement-prd:gate` and its build; ADR 0008's note of 2026-12-01 records why. **The gap left on
+Actions:** both workflows read the shape at their own gate, seconds apart, so a sub-issue added in
+those seconds can make both build, the issue as a single issue and as a PRD. Accepted: closing it
+would need a routing workflow in front of both, one more job and one more caller on every
+`agent:implement`, for a window of seconds that a person has to hit by hand.
+
 **Every preflight state is safe to re-run.** The run decides what it is from two readings — which
 sub-issues the PRD branch has built, and what the PRD PR says — and each combination is a row a
 retried or interrupted run can land on without doing anything twice:

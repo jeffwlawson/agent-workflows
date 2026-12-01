@@ -12,6 +12,7 @@ import {
   SEVERITIES,
   withoutFindingMarkers,
   withoutOpeningLabel,
+  withSuggestedChange,
   type Finding,
   type PlacedFinding,
   type Severity,
@@ -976,11 +977,11 @@ export const placeByThreshold = (parts: {
   };
 };
 
-/** One of this review's findings as the minor entry it becomes: the finding whole, its label taken off. */
+/** One of this review's findings as the minor entry it becomes: the finding whole, its suggested change with it (#917), its label taken off. */
 const ownMinor = (finding: Finding, id: string): FollowUp => ({
   title: oneLine(findingTitle(finding)),
   location: `${finding.path}:${finding.line}`,
-  body: withoutOpeningLabel(finding.body).trim(),
+  body: withSuggestedChange(withoutOpeningLabel(finding.body).trim(), finding),
   severity: finding.severity,
   id,
   kind: "minor",
@@ -2500,7 +2501,7 @@ const PATH_ERROR_NOTE =
 export const movedFollowUp = (finding: Finding, pathError = false): FollowUp => ({
   title: finding.title,
   location: `${finding.path}:${finding.line}`,
-  body: `${finding.body.trim()}\n\n${pathError ? PATH_ERROR_NOTE : MOVED_NOTE}`,
+  body: `${withSuggestedChange(finding.body.trim(), finding)}\n\n${pathError ? PATH_ERROR_NOTE : MOVED_NOTE}`,
   severity: finding.severity,
 });
 

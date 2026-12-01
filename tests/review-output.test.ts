@@ -449,6 +449,28 @@ describe("recordFollowUps", () => {
     expect(second?.body).toContain("nothing in the change caused it");
   });
 
+  /**
+   * A suggested change is carried apart from the body (#917), so a moved
+   * finding's entry carries it as an ordinary code block: the issue filed on
+   * merge, and a fix run, still have the change the review proposed.
+   */
+  it("carries a moved finding's suggested change, as an ordinary code block fenced past any run in it", () => {
+    const [plain, ticked] = recordFollowUps(
+      [moved({ suggestion: "const key = hash(tenant, id);\n" }), moved({ startLine: 86, suggestion: "a ```` b" })],
+      [],
+    ).followUps;
+
+    expect(plain?.body).toContain("_The suggested replacement for line 88:_\n\n```\nconst key = hash(tenant, id);\n```");
+    expect(plain?.body).not.toContain("```suggestion");
+    expect(ticked?.body).toContain("_The suggested replacement for lines 86-88:_\n\n`````\na ```` b\n`````");
+  });
+
+  it("says a moved finding's suggested change was left out where its fence would be too long", () => {
+    const [entry] = recordFollowUps([moved({ suggestion: "`".repeat(10) })], []).followUps;
+
+    expect(entry?.body).toContain("_A suggested change was left out: it holds a run of 10 backticks");
+  });
+
   it("keeps the finding whole, and says how it got here", () => {
     const [entry] = recordFollowUps([moved()], []).followUps;
 
@@ -2831,6 +2853,19 @@ describe("what meets the fix threshold", () => {
 
   it("finds nothing to place where nothing is open", () => {
     expect(placeByThreshold({ placed: [], stillOpen: [], threshold: "medium" })).toMatchObject({ kind: "none", minor: [], transitioned: [] });
+  });
+
+  /** A minor entry is all a fix run and the filed issue see of the finding, so it keeps the suggested change (#917). */
+  it("carries an own finding's suggested change into its minor entry", () => {
+    const placement = placeByThreshold({
+      placed: [own({ severity: "low", line: 7, body: "**Fix before merge.** the log line names the wrong field", suggestion: "log(tenant);" })],
+      stillOpen: [],
+      threshold: "medium",
+      nextId: () => "fu-00000001",
+    });
+    expect(placement.minor.map((m) => m.body)).toEqual([
+      "the log line names the wrong field\n\n_The suggested replacement for line 7:_\n\n```\nlog(tenant);\n```",
+    ]);
   });
 
   /**

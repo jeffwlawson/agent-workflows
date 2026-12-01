@@ -1083,32 +1083,55 @@ export interface ReviewThread {
 export const SUGGESTION_FENCE_LIMIT = 10;
 
 /**
+ * A suggested change in a fence of its own length, with `info` after the
+ * opener: at least three backticks and one longer than any run in the change,
+ * so nothing in it closes the fence. One a renderer would not read
+ * (`SUGGESTION_FENCE_LIMIT`) leaves the change out, and says so in a line of
+ * the loop's own. Where `info` is empty, the change is posted as an ordinary
+ * code block, under a line saying which lines it was for.
+ */
+const fencedChange = (
+  change: string,
+  where: { readonly line: number; readonly startLine?: number | undefined },
+  info: "suggestion" | "",
+): string => {
+  const longest = Math.max(0, ...[...change.matchAll(/`+/g)].map((run) => run[0].length));
+  const length = Math.max(3, longest + 1);
+  if (length > SUGGESTION_FENCE_LIMIT) {
+    return `_A suggested change was left out: it holds a run of ${longest} backticks, so its fence would need ${length}, more than the ${SUGGESTION_FENCE_LIMIT} a suggestion is posted with._`;
+  }
+  const fence = "`".repeat(length);
+  const content = change.replace(/\r?\n$/, "");
+  const lines = content === "" ? [] : [content];
+  if (info === "suggestion") return [`${fence}suggestion`, ...lines, fence].join("\n");
+  const range = where.startLine === undefined ? `line ${where.line}` : `lines ${where.startLine}-${where.line}`;
+  return [`_The suggested replacement for ${range}:_`, "", fence, ...lines, fence].join("\n");
+};
+
+/**
  * A finding's suggested change as its thread carries it (#917): **the loop
  * writes the fence**, around `Code` it does not otherwise change, so a mention,
  * a link, an image or a comment in it is posted as written and renders as the
- * characters it is. The fence is at least three backticks and one longer than
- * any run in the code. One a renderer would not read (`SUGGESTION_FENCE_LIMIT`)
- * leaves the suggestion out, and says so in a line of the loop's own.
+ * characters it is (`fencedChange` has the fence's length).
  *
  * A file-level thread has no lines for a suggestion to replace, so there the
  * change is posted as an ordinary code block, under a line saying which lines
  * it was for: still the change, and nothing a click would apply to the wrong
  * place.
  */
-const suggestionBlock = (finding: PublishedFinding & { readonly suggestion: Code }): string => {
-  const { suggestion } = finding;
-  const longest = Math.max(0, ...[...suggestion.matchAll(/`+/g)].map((run) => run[0].length));
-  const length = Math.max(3, longest + 1);
-  if (length > SUGGESTION_FENCE_LIMIT) {
-    return `_A suggested change was left out: it holds a run of ${longest} backticks, so its fence would need ${length}, more than the ${SUGGESTION_FENCE_LIMIT} a suggestion is posted with._`;
-  }
-  const fence = "`".repeat(length);
-  const content = suggestion.replace(/\r?\n$/, "");
-  const lines = content === "" ? [] : [content];
-  if (finding.placement === "line") return [`${fence}suggestion`, ...lines, fence].join("\n");
-  const range = finding.startLine === undefined ? `line ${finding.line}` : `lines ${finding.startLine}-${finding.line}`;
-  return [`_The suggested replacement for ${range}:_`, "", fence, ...lines, fence].join("\n");
-};
+const suggestionBlock = (finding: PublishedFinding & { readonly suggestion: Code }): string =>
+  fencedChange(finding.suggestion, finding, finding.placement === "line" ? "suggestion" : "");
+
+/**
+ * `body` with the finding's suggested change after it, as an ordinary code
+ * block (#917): for a finding recorded rather than threaded, a minor entry or
+ * a moved one, whose body is all a fix run and the issue filed on merge see of
+ * it. Never a ```` ```suggestion ```` block, which only a thread renders, and
+ * which `clean` would make an ordinary one anyway. `body` unchanged where the
+ * finding suggested nothing.
+ */
+export const withSuggestedChange = (body: string, finding: Finding): string =>
+  finding.suggestion === undefined ? body : `${body}\n\n${fencedChange(finding.suggestion, finding, "")}`;
 
 /**
  * The thread text: the **badge**, the finding as the model wrote it minus the

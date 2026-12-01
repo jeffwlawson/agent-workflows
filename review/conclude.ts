@@ -14,6 +14,7 @@ import {
   MERGE_LABEL,
   PRD_BRANCH_PREFIX,
   REVIEW_LABEL,
+  SERVICE_ORCHESTRATOR,
   UPDATE_BRANCH_LABEL,
   USAGE_LIMIT,
   VERDICT_CONTEXT,
@@ -313,11 +314,20 @@ const removeTrigger = ({ pr, workflow }: Say): Promise<boolean> => tolerated(und
 const markReady = async (inputs: Inputs, pr: number, loop: Writer): Promise<void> => {
   if (inputs.FIX_ROUND === "true") return;
   if (inputs.BRANCH.startsWith(PRD_BRANCH_PREFIX) && !(inputs.ROUND === "final" && inputs.VERDICT === "approval recommended")) return;
-  await tolerated(
-    `Could not mark PR #${pr} ready for review. If neither the loop's App nor AGENT_PAT is set this is expected: GITHUB_TOKEN cannot do it. Mark it ready by hand.`,
-    () => loop.markReadyForReview(pr),
-  );
+  await tolerated(`Could not mark PR #${pr} ready for review. ${notReadyWhy(inputs)}Mark it ready by hand.`, () => loop.markReadyForReview(pr));
 };
+
+/**
+ * Why a ready mark may be refused, for its warning. On the service the App
+ * is always set, and the token is the dispatcher's (#904): `resolve` where it
+ * was granted, or the `write` it fell back to, which lacks the Contents:
+ * write the mark needs. On Actions, the workflow token, where neither the
+ * App nor `AGENT_PAT` is set, cannot make it.
+ */
+const notReadyWhy = (inputs: Inputs): string =>
+  inputs.ORCHESTRATOR === SERVICE_ORCHESTRATOR
+    ? "Marking a draft ready needs Contents: write beside Pull requests: write: the service's `resolve` token has it, and the `write` token conclude holds where `resolve` was refused does not (the worker's log says which it held). "
+    : "If neither the loop's App nor AGENT_PAT is set this is expected: GITHUB_TOKEN cannot do it. ";
 
 /**
  * **A review that stops the loop says so** (#425). The verdict line is the
@@ -471,7 +481,9 @@ const startFixRound = async (
       loop.comment(pr, `No automatic fix round started: ${why}. Add \`${FIX_LABEL}\` to start one by hand.`),
     );
     if (!inputs.BRANCH.startsWith(PRD_BRANCH_PREFIX)) {
-      await tolerated(`Could not mark PR #${pr} ready for review either. Mark it ready by hand.`, () => loop.markReadyForReview(pr));
+      await tolerated(`Could not mark PR #${pr} ready for review either. ${notReadyWhy(inputs)}Mark it ready by hand.`, () =>
+        loop.markReadyForReview(pr),
+      );
     }
     throw new Error(`No fix round started on PR #${pr}: ${why}.`);
   };

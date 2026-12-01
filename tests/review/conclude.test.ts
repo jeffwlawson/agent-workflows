@@ -425,6 +425,37 @@ describe("review:conclude ends a posted review", () => {
     expect(labels()).toEqual([]);
   });
 
+  /**
+   * #904: on the service the App is always set, so the warning names the
+   * token conclude held and the permission the ready mark needs, not a
+   * missing App or AGENT_PAT.
+   */
+  it("warns, on the service, that a refused ready mark needs Contents: write, naming the token kinds", async () => {
+    github.fails = (write) => write.type === "markReadyForReview";
+
+    await run(INPUTS({ ORCHESTRATOR: "service" }));
+
+    const warning = logged.find((line) => line.startsWith("::warning::Could not mark PR #7 ready for review."));
+    expect(warning).toContain("Contents: write");
+    expect(warning).toContain("`write`");
+    expect(warning).toContain("`resolve`");
+    expect(warning).toContain("Mark it ready by hand.");
+    expect(warning).not.toContain("GITHUB_TOKEN");
+    expect(warning).not.toContain("AGENT_PAT");
+    expect(warning).not.toContain("App");
+    expect(labels()).toEqual([]);
+  });
+
+  it("warns, on Actions, that the workflow token cannot mark it ready", async () => {
+    github.fails = (write) => write.type === "markReadyForReview";
+
+    await run(INPUTS({ LOOP_TOKEN_SOURCE: "workflow" }));
+
+    const warning = logged.find((line) => line.startsWith("::warning::Could not mark PR #7 ready for review."));
+    expect(warning).toContain("GITHUB_TOKEN cannot do it");
+    expect(warning).toContain("AGENT_PAT");
+  });
+
   it.each([
     ["a fix round is about to start", { ...FIX_ROUND }, false],
     ["a PRD PR's slice round approves", { BRANCH: "agent/prd-14-a-prd", ROUND: "slice" }, false],
@@ -742,6 +773,17 @@ describe("review:conclude starts the automatic fix round", () => {
     expect(writes().filter((w) => w.includes("setCommitStatus") || w.includes("agent:blocked") && w.includes("addLabel"))).toEqual([]);
     expect(ended()).toEqual({ moved: false, reviewUrl: REVIEW_URL });
     expect(logLines().at(-1)).toMatchObject({ ended: "stopped" });
+  });
+
+  it("names Contents: write, on the service, where the ready mark after no round started is refused too", async () => {
+    verdictPosted();
+    github.fails = (write, call) => (write.type === "addLabel" && call === "POST labels") || write.type === "markReadyForReview";
+
+    await expect(run(INPUTS({ ...FIX_ROUND, ORCHESTRATOR: "service" }))).rejects.toThrow("No fix round started on PR #7");
+
+    const warning = logged.find((line) => line.startsWith("::warning::Could not mark PR #7 ready for review either."));
+    expect(warning).toContain("Contents: write");
+    expect(warning).toContain("Mark it ready by hand.");
   });
 
   it("says no round started where the head's statuses cannot be read", async () => {

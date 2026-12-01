@@ -880,8 +880,9 @@ only where a command needs it, and that workflow's *Service orchestrator* block 
 budget is the repository's `AGENT_MAX_FIX_ROUNDS`, and the fix threshold its `AGENT_FIX_MIN_SEVERITY`, read as on Actions (PRD #515): the budget was held at 0
 until something answered the `agent:fix` a review adds. A token's **kind** is what it may write: `read`
 writes nothing, `write` adds what a posting phase writes (the pull request, issues and statuses),
-`resolve` is `write` with Contents: write added, for `review:publish` alone, since GitHub lets
-only a pull request's author or a holder of repository write access resolve its threads (#571),
+`resolve` is `write` with Contents: write added, for `review:publish` and the `review:conclude` that
+reuses its token, since GitHub lets only a pull request's author or a holder of repository write
+access resolve its threads (#571), and refuses the ready mark without it (#904),
 and `push` is `write` with Contents: write and Workflows: write added, for a phase that pushes. Not
 a wider `write`, which would hand review's posting phases push rights they never use, and not a
 loop/workflow split as on Actions, since on the service both would be the same App identity. The

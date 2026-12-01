@@ -132,6 +132,12 @@
 # tinyproxy's port on the box's loopback.
 #PROXY_PORT=3128
 
+# Where the package is on the box (#901): each version in a folder of its own,
+# PREFIX/versions/<version>, and PREFIX/current a symlink naming the one the
+# worker's unit starts, which only a restart moves. install-box.sh,
+# upgrade-box.sh and check-box.sh all read it; they read no PKG_JSON.
+#PREFIX=/opt/agent-workflows
+
 # What the box holds for the repositories it serves. One box runs every
 # repository's setup and agent, so these serve every repository on it, not one
 # (ADR 0012). Each is a space-separated list; unset or empty, the box is the

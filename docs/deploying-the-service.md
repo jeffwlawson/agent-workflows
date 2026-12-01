@@ -1323,15 +1323,16 @@ Inside it:
   box's services on `lo`, the job door among them, are out of the agent's reach whatever this rule
   says. The repository's setup has the same network (#537), so for setup too it is defence in
   depth. What it still limits on its own is the worker's own traffic;
-- the package installed, as root, into `/opt/agent-workflows`, so the worker never fetches it
-  itself. Both take the tokenless install (*Installing the package*, above), with no token: the
+- the package installed, as root, under `/opt/agent-workflows`, each version in a folder of its
+  own, `versions/<version>`, and `current` a symlink naming the one the worker runs (*The box's
+  folder per version*, below), so the worker never fetches it itself. Both take the tokenless install (*Installing the package*, above), with no token: the
   first install, by `install-box.sh`, downloads the release's tarball and its `.sha256` from the
   repository `PACKAGE_SOURCE` names in the `agent-service.conf` beside it, checks the digest and
   installs the tarball, stopping with the URL named and the package untouched where a download
   fails or the digest does not match; an upgrade installs a tarball Unraid downloads and copies
   here (*Upgrading both*, below);
-- the worker as a systemd unit running that install (`node
-  /opt/agent-workflows/node_modules/@jeffwlawson/agent-workflows/dist/cli.js worker`) as the
+- the worker as a systemd unit running that install through `current` (`node
+  /opt/agent-workflows/current/node_modules/@jeffwlawson/agent-workflows/dist/cli.js worker`) as the
   worker's user, after tinyproxy, its settings in an `EnvironmentFile` only root can read,
   `WORKER_PROXY` sending its own traffic and every step it runs through tinyproxy, on
   `127.0.0.1:3128`:
@@ -1549,11 +1550,56 @@ Between the two restarts the dispatcher gets 409 from the worker, its scan's dis
 the script says for how many seconds. The
 restarted dispatcher's own scan dispatches the dropped jobs again. Where the worker's restart fails, it
 stops before restarting the dispatcher, and where any step stops it prints the commands that
-finish the job, or the way back: `agent-service.sh upgrade` at the earlier version, which installs
-it on the box first. Its halves, `upgrade-unraid.sh` and
+finish the job, or the way back: `agent-service.sh upgrade` at the earlier version, which on the
+box points `current` back at its folder, installing it first only where it has been pruned. Its halves, `upgrade-unraid.sh` and
 `upgrade-box.sh`, each install a tarball they are handed and can still be run alone, to recover or
 roll back one machine. A release published before its tarball was attached to it cannot be rolled
 back to by script: none of these scripts installs a release without its tarball.
+
+**The box's folder per version** (#901). The worker starts every step of a job as `node <its
+package's cli.js> <subcommand>`, so an install over the package it runs would hand a job that is
+running the new release's steps halfway through: on 2026-12-01 two jobs a v0.9.20 worker held
+during the install of v0.9.21 ran v0.9.21's publish, which needed an input that worker never
+passed. So on the box:
+
+- **Each version has its own folder**, `/opt/agent-workflows/versions/<version>`, an npm prefix of
+  its own. An install (`upgrade-box.sh --install`, the helper's `install`) puts the version in its
+  folder, through a staging folder renamed once whole, and changes nothing the running worker
+  uses. A version whose folder is there already is not installed again.
+- **`current`**, `/opt/agent-workflows/current`, is a symlink naming the folder the worker's unit
+  starts. Only the restart (`upgrade-box.sh --restart`, the helper's `restart`, or
+  `install-box.sh`) moves it, by a rename, straight before it restarts the unit. So the install
+  phase's promise holds: the running worker is not touched.
+- **The worker runs steps from its own version.** At its start it resolves its own `cli.js` by
+  its real path, through `current`, and keeps that: a worker started as one version starts every
+  step from that version's folder after `current` names another. A job runs wholly on the version
+  it started on.
+- **Rolling back** is moving `current` back. `agent-service.sh upgrade <earlier version>`, or
+  `--auto`'s rollback, points it at the earlier version's folder, installing that version first
+  only where its folder has been pruned. Nothing is ever installed over a folder a running worker
+  uses. Before a restart, `--auto`'s put-back installs nothing on the box at all: `current` never
+  moved.
+- **Old versions are pruned** after a restart the worker said it is listening from: every folder
+  but `current`'s and the one `current` named before (the way back) is removed. Where the worker
+  does not say it listens at the version, nothing is removed.
+- **Version checks read `current`.** `check-box.sh` reports the version `current` points at and
+  fails where the worker last started another, or where there is no `current`; the host's upgrade
+  still fails where the worker runs another version than the dispatcher. `upgrade-box.sh` says
+  "Installed now:" of what `current` names.
+
+`PREFIX` in `agent-service.conf` (or `box.conf`) still moves the whole of it: the folders are
+`$PREFIX/versions/<version>` and the pointer `$PREFIX/current`. The box's scripts no longer read a
+`PKG_JSON`. The Unraid dispatcher keeps its one install prefix: it starts no steps from disk.
+
+A box installed before this layout, with the package in `/opt/agent-workflows` itself, is moved to
+it by the next `install-box.sh`, through `agent-service.sh upgrade --sync-box <version>` or
+`sudo agent-box-ctl sync-box <version>`: it puts the version in its folder (copying the install
+the box has where it is that version), makes `current`, rewrites the unit's `ExecStart` to go
+through `current`, restarts the worker, and only once it listens removes the old install. The
+worker's settings, its `WORK_DIR` and the agent's CLI installed there are left as they are, and a
+second run changes nothing. Until then an upgrade's restart on that box is refused, changing
+nothing and naming the command that moves it; its install puts the version in its folder and
+touches nothing else.
 
 **The upgrade routine** turns "every repository at once" into "every repository checked at once".
 After every upgrade of both:
@@ -1612,7 +1658,7 @@ an alert, never a password prompt. Each run, in order:
   `IDLE_WAIT_MINUTES`; the next run tries again. An interactive upgrade still waits. It asks
   again once both machines have the release installed, before restarting either; where the
   worker took a job meanwhile, it installs the version the dispatcher had again on both, which
-  both still run, restarts neither and exits `0`, telling nothing and leaving the release for the
+  both still run (on the box that installs nothing: `current` never moved), restarts neither and exits `0`, telling nothing and leaving the release for the
   next run. Where it cannot ask then, it does the same and refuses, as below.
 - **A step fails once a package is installed** (an install, a restart, either check, the
   versions or the shared secret's fingerprints): it rolls both machines back to the version the
@@ -1620,8 +1666,9 @@ an alert, never a password prompt. Each run, in order:
   restarting neither, so it waits for nothing. After a restart, it is the same upgrade at that
   version, keeping this tree's scripts and restarting without waiting. Then it tells an `alert` naming the
   failure and whether the rollback worked, and exits `1`. Later runs do not try that version
-  again; upgrade to it by hand, or wait for the next release. A rollback needs the earlier
-  release's tarball, as any rollback does.
+  again; upgrade to it by hand, or wait for the next release. On the box a rollback moves
+  `current` back to the earlier version's folder; it needs the earlier release's tarball only
+  where that folder has been pruned, and on Unraid always, as any rollback there does.
 - **Both match**: it runs the fleet check. Where it passes, it tells `normal` and exits `0`; where
   it finds a problem or cannot read a repository, it keeps the upgrade, tells a `warning` with the
   repositories that are not `ok`, and exits with the fleet check's code.

@@ -468,3 +468,107 @@ describe("install-box.sh's control helper and its sudo rule (#860)", () => {
     expect(fs.readFileSync(path.join(root, "etc", "tinyproxy", "allowlist"), "utf8").split("\n").slice(0, -1)).toEqual([...BASE_ALLOWLIST, "^nodejs\\.org$"]);
   });
 });
+
+describe("install-box.sh's folder per version (#901)", () => {
+  const PACKAGE = path.join("node_modules", "@jeffwlawson", "agent-workflows");
+  const pkgJson = (version: string): string => `{\n  "name": "@jeffwlawson/agent-workflows",\n  "version": "${version}"\n}\n`;
+  const LEGACY_EXEC = "ExecStart=/usr/local/bin/node /opt/agent-workflows/node_modules/@jeffwlawson/agent-workflows/dist/cli.js worker";
+
+  /**
+   * A box from before the folder per version, at `version`: the package in
+   * PREFIX itself, the unit starting it from there, and the worker running
+   * it. `systemctl restart` records what current names and starts the worker
+   * from it; `journalctl` says the running worker listens.
+   */
+  const legacyBox = (version: string): string => {
+    const root = setUp([]);
+    fs.appendFileSync(path.join(root, "box", "agent-service.conf"), `PREFIX=${root}/opt\nWAIT_SECONDS=1\n`);
+    fs.mkdirSync(path.join(root, "opt", PACKAGE), { recursive: true });
+    fs.writeFileSync(path.join(root, "opt", PACKAGE, "package.json"), pkgJson(version));
+    fs.writeFileSync(path.join(root, "opt", "package.json"), `{ "dependencies": { "@jeffwlawson/agent-workflows": "${version}" } }\n`);
+    fs.mkdirSync(path.join(root, "systemd"));
+    fs.writeFileSync(path.join(root, "systemd", "agent-worker.service"), `[Service]\n${LEGACY_EXEC}\n`);
+    fs.writeFileSync(path.join(root, "state", "worker-running"), `${version}\n`);
+    fs.writeFileSync(
+      path.join(root, "bin", "systemctl"),
+      `#!/usr/bin/env bash
+echo "systemctl $*" >>"$FAKE/state/calls"
+case "$1" in
+  is-active|is-enabled) exit 1 ;;
+  show) echo invocation ;;
+  restart)
+    readlink "$FAKE/opt/current" >>"$FAKE/state/current-at-restart"
+    sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "$FAKE/opt/current/${PACKAGE}/package.json" >"$FAKE/state/worker-running" ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(path.join(root, "bin", "journalctl"), `#!/usr/bin/env bash\necho "worker $(cat "$FAKE/state/worker-running") listening"\n`, { mode: 0o755 });
+    return root;
+  };
+  /** The script's settings, its put(), its package and its worker's service, with the unit's folder moved into `root`. */
+  const migrate = (root: string) => {
+    const [ttyStart] = between(SCRIPT, "# A secret already in the worker's settings", "stamp=$(date");
+    const [putStart, putEnd] = between(SCRIPT, "stamp=$(date", 'echo "== Packages"');
+    const [packageStart, packageEnd] = between(SCRIPT, 'echo "== The package"', `echo "== The worker's settings"`);
+    const [serviceStart, serviceEnd] = between(SCRIPT, `echo "== The worker's service"`, `echo "== The box's control helper"`);
+    const script = [SCRIPT.slice(0, ttyStart), SCRIPT.slice(putStart, putEnd), SCRIPT.slice(packageStart, packageEnd), "env_changed= proxy_changed= egress_changed=\n", SCRIPT.slice(serviceStart, serviceEnd), 'exit "${status:-0}"\n']
+      .join("")
+      .replaceAll("/etc/systemd/system/", `${root}/systemd/`);
+    return run(root, script);
+  };
+  const tree = (dir: string): string[] =>
+    (fs.readdirSync(dir, { recursive: true, withFileTypes: true }) as fs.Dirent[]).map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name))).sort();
+  const restarts = (root: string): string[] => {
+    const file = path.join(root, "state", "current-at-restart");
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : [];
+  };
+
+  it("moves a single-prefix box to a folder per version, the unit through current, keeping the install it had and restarting once", () => {
+    const root = legacyBox("1.2.3");
+    const { status, output, calls } = migrate(root);
+
+    expect(status).toBe(0);
+    expect(output).toContain(`copied     @jeffwlawson/agent-workflows 1.2.3 from ${root}/opt, the single-prefix install, into ${root}/opt/versions/1.2.3`);
+    expect(calls.filter((call) => call.startsWith("npm ") || call.startsWith("curl "))).toEqual([]);
+    expect(fs.readlinkSync(path.join(root, "opt", "current"))).toBe("versions/1.2.3");
+    expect(fs.readFileSync(path.join(root, "opt", "versions", "1.2.3", PACKAGE, "package.json"), "utf8")).toBe(pkgJson("1.2.3"));
+    const unit = fs.readFileSync(path.join(root, "systemd", "agent-worker.service"), "utf8");
+    expect(unit).toContain(`ExecStart=/usr/local/bin/node ${root}/opt/current/${PACKAGE}/dist/cli.js worker\n`);
+    expect(unit).not.toContain(LEGACY_EXEC);
+    expect(restarts(root)).toEqual(["versions/1.2.3"]);
+    // The single-prefix install is removed only once the worker listens from current.
+    expect(output.indexOf("removed    the single-prefix install")).toBeGreaterThan(output.indexOf("listening  worker 1.2.3"));
+    expect(fs.readdirSync(path.join(root, "opt")).sort()).toEqual(["current", "versions"]);
+  });
+
+  it("changes nothing more when it is run again", () => {
+    const root = legacyBox("1.2.3");
+    expect(migrate(root).status).toBe(0);
+    const before = tree(path.join(root, "opt"));
+    const unit = fs.readFileSync(path.join(root, "systemd", "agent-worker.service"), "utf8");
+    fs.rmSync(path.join(root, "state", "calls"));
+
+    const { status, output, calls } = migrate(root);
+
+    expect(status).toBe(0);
+    expect(output).toContain(`unchanged  @jeffwlawson/agent-workflows 1.2.3 in ${root}/opt/versions/1.2.3`);
+    expect(output).toContain(`unchanged  ${root}/systemd/agent-worker.service`);
+    expect(output).toContain("unchanged  agent-worker, already running 1.2.3");
+    expect(calls.filter((call) => call.startsWith("systemctl restart") || call.startsWith("npm ") || call.startsWith("curl "))).toEqual([]);
+    expect(restarts(root)).toEqual(["versions/1.2.3"]);
+    expect(tree(path.join(root, "opt"))).toEqual(before);
+    expect(fs.readFileSync(path.join(root, "systemd", "agent-worker.service"), "utf8")).toBe(unit);
+  });
+
+  it("keeps the single-prefix install where the worker does not say it listens from current", () => {
+    const root = legacyBox("1.2.3");
+    fs.writeFileSync(path.join(root, "bin", "journalctl"), "#!/usr/bin/env bash\necho 'worker starting'\n", { mode: 0o755 });
+    const { status, output } = migrate(root);
+
+    expect(status).toBe(1);
+    expect(output).toContain("The worker did not say it was listening at 1.2.3");
+    expect(output).not.toContain("removed    the single-prefix install");
+    expect(fs.existsSync(path.join(root, "opt", PACKAGE, "package.json"))).toBe(true);
+  });
+});

@@ -26,7 +26,9 @@ WORK_DIR=${WORK_DIR:-/var/lib/agent-worker}
 # Derived from the same settings install-box.sh reads, so one changed in
 # agent-service.conf moves the check with the install.
 PREFIX=${PREFIX:-/opt/agent-workflows}
-PKG_JSON=${PKG_JSON:-$PREFIX/node_modules/@jeffwlawson/agent-workflows/package.json}
+# current names the version folder the worker's unit starts (#901).
+CURRENT=$PREFIX/current
+PKG_JSON=$CURRENT/node_modules/@jeffwlawson/agent-workflows/package.json
 UNIT=${UNIT:-agent-worker}
 NODE=${NODE:-/usr/local/bin/node}
 PROXY_PORT=${PROXY_PORT:-3128}
@@ -196,12 +198,15 @@ installed=$(grep -m1 '"version"' "$PKG_JSON" 2>/dev/null | sed 's/.*"version": *
 # This run of the worker's log alone: what it said since systemd last started it.
 run_log() { journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value "$UNIT")" 2>/dev/null; }
 running_version=$(run_log | sed -n 's/.*worker \([0-9][0-9.]*\) listening.*/\1/p' | tail -n1)
-if [ -z "$installed" ]; then
-  fail "no package installed at $PKG_JSON"
+# What current points at: the version the worker runs after its next restart.
+if [ ! -L "$CURRENT" ]; then
+  fail "there is no $CURRENT: the box still has the single-prefix layout, which an upgrade's restart refuses; re-run install-box.sh (or agent-box-ctl sync-box <version>) to move it to a folder per version"
+elif [ -z "$installed" ]; then
+  fail "no package installed where $CURRENT points ($(readlink "$CURRENT"))"
 elif [ "$installed" != "$running_version" ]; then
-  fail "installed $installed, but the worker last started ${running_version:-no} worker: restart it"
+  fail "current points at $installed, but the worker last started ${running_version:-no} worker: restart it"
 else
-  pass "installed and running: $installed"
+  pass "current points at, and the worker runs: $installed"
 fi
 echo "  INFO  worker version: ${running_version:-unknown} (check-unraid.sh prints the dispatcher's: they must match)"
 if systemctl is-enabled --quiet "$UNIT" && systemctl is-active --quiet "$UNIT"; then

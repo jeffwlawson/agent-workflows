@@ -41,8 +41,18 @@ export const routeThroughProxy = (host: HostEnvironment): (() => void) =>
     no_proxy: "",
   });
 
-/** The worker's own package's CLI, so every subcommand it starts is its own release (spec §5). */
-const CLI = fileURLToPath(new URL("../cli.js", import.meta.url));
+/**
+ * The `cli.js` beside the package whose module is at `moduleUrl`, by its real
+ * path: every symlink on the way resolved, the box's `current` pointer
+ * included (#901). It is read once, at the worker's start, so a worker started
+ * as one version keeps starting that version's subcommands after an upgrade
+ * installs another beside it and moves `current` to it. Resolved here rather
+ * than left to Node, which resolves the main module's symlinks only by default.
+ */
+export const ownCli = (moduleUrl: string): string => path.join(fs.realpathSync(fileURLToPath(new URL("..", moduleUrl))), "cli.js");
+
+/** The worker's own package's CLI, so every subcommand it starts is its own release (spec §5), fixed at start. */
+const CLI = ownCli(import.meta.url);
 
 /** A token for one phase of `jobId`, asked of the dispatcher's token door and signed with the shared secret. */
 export const liveTokens =
@@ -164,13 +174,18 @@ const spawnGroup = (
   });
 
 /**
- * Each subcommand as `node <the package's cli.js> <subcommand>`, in its
- * working directory, with the environment it is handed and nothing else, its
- * output appended to its log, ended with the agent and every process it
- * started where its time limit aborts `signal`.
+ * Each subcommand as `node <cli> <subcommand>`, in its working directory, with
+ * the environment it is handed and nothing else, its output appended to its
+ * log, ended with the agent and every process it started where its time limit
+ * aborts `signal`.
  */
-export const liveLauncher: Launcher = ({ subcommand, env, cwd, log, signal }) =>
-  spawnGroup(process.execPath, [CLI, subcommand], { cwd, env, log, signal });
+export const stepLauncher =
+  (cli: string): Launcher =>
+  ({ subcommand, env, cwd, log, signal }) =>
+    spawnGroup(process.execPath, [cli, subcommand], { cwd, env, log, signal });
+
+/** Each subcommand from the worker's own package's `cli.js`, the version it started as. */
+export const liveLauncher: Launcher = stepLauncher(CLI);
 
 /**
  * The shell command the sandbox runs a script with: Actions' own for a `run:`

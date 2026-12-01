@@ -28,7 +28,11 @@
 #      tarball and the box's scripts are copied to the box, as before, and its
 #      sudo password is asked for. No service is touched; a failure leaves
 #      both machines as they were.
-#   2. install on the box, then on Unraid. Services are still untouched.
+#   2. install on the box, then on Unraid. Services are still untouched. On
+#      the box the version goes in a folder of its own, beside the one the
+#      worker runs, and current, the pointer its unit starts through, is not
+#      moved (#901): the worker starts every step from the folder of the
+#      version it started as, so a job it holds runs wholly on that version.
 #   3. wait for the worker to hold nothing: no job running, none queued. Its
 #      queue is in memory, so a restart drops what it holds, and a running job
 #      starts again from the beginning. The worker's held door is asked from
@@ -43,6 +47,9 @@
 #      restart queues a job the restart drops; the dispatcher's scan dispatches
 #      it again.
 #   4. restart the worker, then straight after it the dispatcher, each waited for.
+#      The box's restart points current at the version first. Rolling back is
+#      the same run at the earlier version: on the box that moves current back
+#      to its folder, installing it only where it has been pruned.
 #      With --sync-box, the worker's restart is the box's whole install
 #      instead, install-box.sh at <version> (agent-box-ctl sync-box), which
 #      brings its packages, mise, proxy and helper to the release, a Per box:
@@ -411,7 +418,8 @@ way_back() {
 
 # --auto, before either service is restarted: the version the dispatcher had,
 # installed again on both machines, and neither restarted, so nothing waits for
-# the worker. Both still run that version, so with it installed again neither
+# the worker. On the box that installs nothing over anything: the version is in
+# its folder still, and current, which the install never moved, names it. Both still run that version, so with it installed again neither
 # machine is changed. The box's helper downloads and checks it itself (--auto
 # runs only where the box has it); Unraid's is downloaded and checked here.
 put_back() {
@@ -458,7 +466,8 @@ auto_held() {
 # --auto's rollback, once a package is installed and a step fails. Before a
 # restart (<restarted> unset), it is put_back, which restarts nothing and so
 # waits for nothing. After one, it is this script at the version the
-# dispatcher had, which installs it on both and restarts both, with --now,
+# dispatcher had, which installs it on both (on the box, only where its folder
+# has been pruned) and restarts both, the box's moving current back, with --now,
 # since a worker that fails its checks may not answer its held door. That run
 # is given --reexec, so this tree's scripts, the release's now, are kept rather
 # than brought back to that version's, which may know no --auto, and
@@ -764,7 +773,7 @@ if ! box_do install "$version"; then
 fi
 if ! bash "$here/upgrade-unraid.sh" --install "$version" "$stage/$tarball"; then
   echo "The install on Unraid stopped: read its output above. Neither service was restarted, so both still run what they ran." >&2
-  echo "The box has $version installed, which its worker would start on its next restart. Fix the cause and run upgrade.sh $version again." >&2
+  echo "The box has $version installed in a folder of its own; its worker still starts what current names, which only the box's restart step moves. Fix the cause and run upgrade.sh $version again." >&2
   way_back
   stopped "the install on Unraid stopped, before either service was restarted."
 fi

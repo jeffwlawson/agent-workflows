@@ -9,9 +9,11 @@
 #   install <version>    download the release's package tarball and deploy
 #                        bundle, check both against their .sha256, update this
 #                        helper and the box's scripts from the bundle, and
-#                        install the package; the running worker is not touched
-#   restart <version>    restart the worker onto the installed <version>, and
-#                        wait for it to listen
+#                        install the package in a folder of its own; current
+#                        and the running worker are not touched
+#   restart <version>    point current at the installed <version>, restart the
+#                        worker onto it, and wait for it to listen; also the
+#                        way back to an earlier version still installed
 #   check                the box's read-only checks (check-box.sh)
 #   sync-box <version>   bring the whole box to the release: its bundle's
 #                        install-box.sh, run as root with the settings above

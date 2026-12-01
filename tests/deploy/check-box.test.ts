@@ -183,3 +183,43 @@ describe("check-box.sh's mise (#822)", () => {
     expect(output).not.toMatch(/FAIL .*mise/);
   });
 });
+
+describe("check-box.sh, the version current points at (#901)", () => {
+  const PACKAGE = path.join("node_modules", "@jeffwlawson", "agent-workflows");
+  /** A box whose current names `pointed`'s folder, where it is given, and whose worker last said it listens at `running`. */
+  const withWorker = (pointed: string | undefined, running: string): string => {
+    const root = setUp();
+    if (pointed !== undefined) {
+      fs.mkdirSync(path.join(root, "opt", "versions", pointed, PACKAGE), { recursive: true });
+      fs.writeFileSync(path.join(root, "opt", "versions", pointed, PACKAGE, "package.json"), `{\n  "version": "${pointed}"\n}\n`);
+      fs.symlinkSync(path.join("versions", pointed), path.join(root, "opt", "current"));
+    } else {
+      fs.mkdirSync(path.join(root, "opt", PACKAGE), { recursive: true });
+      fs.writeFileSync(path.join(root, "opt", PACKAGE, "package.json"), `{\n  "version": "${running}"\n}\n`);
+    }
+    fs.writeFileSync(path.join(root, "bin", "journalctl"), `#!/usr/bin/env bash\necho "worker ${running} listening: jobs at http://box:8787/jobs"\n`, { mode: 0o755 });
+    return root;
+  };
+
+  it("passes where the worker runs the version current points at, and prints it for the host to compare", () => {
+    const { output } = checkBox(withWorker("1.2.3", "1.2.3"));
+
+    expect(output).toContain("  PASS  current points at, and the worker runs: 1.2.3\n");
+    expect(output).toContain("  INFO  worker version: 1.2.3 (check-unraid.sh prints the dispatcher's: they must match)\n");
+  });
+
+  it("fails where the worker runs another version than current points at, saying to restart it", () => {
+    const { status, output } = checkBox(withWorker("1.2.3", "1.2.2"));
+
+    expect(status).toBe(1);
+    expect(output).toContain("  FAIL  current points at 1.2.3, but the worker last started 1.2.2 worker: restart it\n");
+    expect(output).toContain("  INFO  worker version: 1.2.2 ");
+  });
+
+  it("fails on a box still on the single-prefix layout, naming what moves it", () => {
+    const { status, output } = checkBox(withWorker(undefined, "1.2.3"));
+
+    expect(status).toBe(1);
+    expect(output).toMatch(/ {2}FAIL {2}there is no \S+\/opt\/current: the box still has the single-prefix layout, which an upgrade's restart refuses; re-run install-box\.sh \(or agent-box-ctl sync-box <version>\)/);
+  });
+});

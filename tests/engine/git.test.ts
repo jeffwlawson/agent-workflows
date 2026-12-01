@@ -546,6 +546,25 @@ describe("newCommits", { timeout: 20 * SUBPROCESS_TIMEOUT }, () => {
     ]);
   });
 
+  it("names the old path of a file a merge renames from one a parent held, which its combined diff prints no header for", async () => {
+    write("src/helper.ts", "a\nb\nc\nd\ne\n");
+    commitAll("start");
+    git(repo, "checkout", "--quiet", "-b", "side");
+    write("side.txt", "side\n");
+    const side = commitAll("side");
+    git(repo, "checkout", "--quiet", "main");
+    write("main.txt", "main\n");
+    const head = commitAll("main");
+    git(repo, "merge", "--quiet", "--no-commit", "--no-ff", "side");
+    fs.mkdirSync(path.join(repo, "tests"));
+    git(repo, "mv", "src/helper.ts", "tests/helper.test.ts");
+    const merge = commitAll("Merge side");
+
+    expect(await gitReader({ dir: repo, env }).newCommits(merge, [head, side])).toEqual([
+      { sha: merge, message: "Merge side\n", added: [{ path: "tests/helper.test.ts", from: "src/helper.ts", lines: [] }] },
+    ]);
+  });
+
   it("reads a path git quotes, non-ASCII or holding a quote, or ends with a tab, holding a space, as the path it is", async () => {
     const start = commitAll("start");
     write("tests/a b.test.ts", "spaced\n");

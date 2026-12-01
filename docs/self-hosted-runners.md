@@ -90,11 +90,14 @@ Per job name, with medians, is in §5.1.
 The whole of §3 follows from one paragraph, and it is already written down; this restates it so the
 table can cite it.
 
-The agent runs **unsandboxed with the runner's passwordless `sudo`**
-(`implement/implement.ts:52-56`: *"The ephemeral Actions runner IS the isolation"*). So it can read
-the memory of the runner process, which holds **every secret its job names from the job's first
-step**, whether or not a step using it runs (probed 2026-10-02), and it can **leave something
-behind** — a hook, a git config entry, a replaced binary, a process watching `/proc` — for a later
+The agent runs **unsandboxed on its runner** (`implement/implement.ts:52-56`: *"The ephemeral
+Actions runner IS the isolation"*). Its job needs the runner's passwordless `sudo` until the *Drop
+sudo* step (#891), just before the agent starts, takes it and the docker socket away; the agent
+runs without it. It still runs as the user every step of its job runs as, so it can read what that
+user can: the environment of its job's processes, and what the runner process leaves readable.
+With `sudo` it could read the memory of the runner process, which holds **every secret its job
+names from the job's first step**, whether or not a step using it runs (probed 2026-10-02); dropping
+`sudo` closes that read, not every one. And it can **leave something behind** — a hook, a git config entry, a replaced binary, a process watching `/proc` — for a later
 step on the same runner (`.github/workflows/implement.yml:91-111`, `CONTEXT.md` *The agent's own
 runner*). Two consequences:
 
@@ -504,11 +507,12 @@ Platform-neutral. Each is a rule because breaking it reopens a path §2 closed.
    removed"* ([Secure use][secure-use]). `--ephemeral` alone is not enough: GitHub de-registers the
    runner, and *"You can then create your own automation that wipes the runner"*
    ([self-hosted reference][sh-ref]) — the wipe is yours. Boot every job from a pristine disk (a
-   copy-on-write overlay over a golden image, discarded after the job) — not a cleaned one: an agent
-   with `sudo` writes outside `_work`, and `RUNNER_TEMP`'s own cleanup *"will not remove"* files its
+   copy-on-write overlay over a golden image, discarded after the job) — not a cleaned one: the job's
+   steps before *Drop sudo* (#891) write outside `_work` with `sudo`, the agent can write wherever
+   its user can, and `RUNNER_TEMP`'s own cleanup *"will not remove"* files its
    user cannot delete ([variables][vars]).
-2. **A VM, not a container.** The agent expects passwordless `sudo`, which a container cannot offer
-   honestly, and a container shares the host kernel. Claude Code's own guidance: *"A dedicated
+2. **A VM, not a container.** The job needs passwordless `sudo` until *Drop sudo* (#891), and the agent
+   runs without it; a container cannot offer that `sudo` honestly, and a container shares the host kernel. Claude Code's own guidance: *"A dedicated
    virtual machine provides the strongest separation, with its own kernel"*
    ([sandbox environments][cc-envs]). This rules out Actions Runner Controller's default pods for
    the agent jobs ([ARC][arc]) and Docker-in-Docker, which *"requires privileged mode"*.

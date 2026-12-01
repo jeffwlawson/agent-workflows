@@ -195,7 +195,9 @@ export interface AddedLines {
  * One commit a range brings in: its message, byte for byte, and the lines it
  * adds, by file. A merge's are the lines in none of its parents, as git's
  * combined diff reads them, so what a merge takes from one side is that
- * side's, not the merge's.
+ * side's, not the merge's. A file a merge holds under a name no parent
+ * held it under, which a parent held under another, is here with that
+ * name as `from`, though the combined diff names no rename.
  */
 export interface NewCommit {
   readonly sha: string;
@@ -336,7 +338,32 @@ const addedLines = (patch: string): AddedLines[] => {
     if (file !== undefined && /^\++$/.test(prefix)) file.lines.push({ line, text: row.slice(columns) });
     line += 1;
   }
-  return files.filter((f) => f.lines.length > 0 || f.from !== undefined);
+  return files;
+};
+
+/**
+ * What `diff --name-status -z --find-renames` of a parent against a commit
+ * says the parent lacks: each path the commit holds that the parent does not,
+ * and, of those, each the parent held under another name, by that name.
+ */
+const newPathsIn = (status: string): { readonly paths: Set<string>; readonly renamedFrom: Map<string, string> } => {
+  const fields = status.split("\0");
+  const paths = new Set<string>();
+  const renamedFrom = new Map<string, string>();
+  for (let i = 0; i < fields.length; ) {
+    const kind = fields[i] ?? "";
+    if (kind === "") break;
+    if (kind.startsWith("R") || kind.startsWith("C")) {
+      const [from, to] = [fields[i + 1] ?? "", fields[i + 2] ?? ""];
+      paths.add(to);
+      if (kind.startsWith("R")) renamedFrom.set(to, from);
+      i += 3;
+    } else {
+      if (kind === "A") paths.add(fields[i + 1] ?? "");
+      i += 2;
+    }
+  }
+  return { paths, renamedFrom };
 };
 
 /** The reader over `repository`. */
@@ -409,7 +436,42 @@ export const gitReader = (repository: GitRepository): GitReader => {
           sha,
           "--",
         ]);
-        read.push({ sha, message: split === -1 ? "" : raw.slice(split + 2), added: addedLines(patch) });
+        const header = split === -1 ? raw : raw.slice(0, split);
+        const parents = header
+          .split("\n")
+          .filter((row) => row.startsWith("parent "))
+          .map((row) => row.slice("parent ".length));
+        let added = addedLines(patch);
+        if (parents.length > 1) {
+          // A merge's combined diff prints no rename header, and leaves out
+          // a file the merge holds as one of its parents does under another
+          // name: a file one parent held elsewhere shows only its new path,
+          // with no hunk where the merge changed nothing in it, or is not
+          // there at all where every parent held it so. So a path no parent
+          // holds, which a parent held under another name, is the merge's
+          // rename, as each parent's own diff with renames names it. A path
+          // some parent holds came in under that name, and its lines in no
+          // parent are the combined diff's.
+          const lacking = await Promise.all(
+            parents.map(async (parent) =>
+              newPathsIn(await git(["diff", "--name-status", "-z", "--find-renames", "--no-ext-diff", "--no-textconv", parent, sha, "--"])),
+            ),
+          );
+          const [first, ...rest] = lacking;
+          for (const path of first?.paths ?? []) {
+            if (!rest.every(({ paths }) => paths.has(path))) continue;
+            const from = lacking.map(({ renamedFrom }) => renamedFrom.get(path)).find((named) => named !== undefined);
+            if (from === undefined) continue;
+            const shown = added.find((file) => file.path === path);
+            if (shown === undefined) added.push({ path, from, lines: [] });
+            else if (shown.from === undefined) added = added.map((file) => (file === shown ? { ...file, from } : file));
+          }
+        }
+        read.push({
+          sha,
+          message: split === -1 ? "" : raw.slice(split + 2),
+          added: added.filter((file) => file.lines.length > 0 || file.from !== undefined),
+        });
       }
       return read;
     },

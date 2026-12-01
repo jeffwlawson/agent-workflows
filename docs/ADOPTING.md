@@ -867,11 +867,13 @@ gh label create "agent:allow-protected" --color B60205 --description "A maintain
   they change, since nothing runs from there.
 
 **A test skipped unconditionally is refused the same way, with no label to allow it.** A line an
-agent's commits add to a test file that turns a test off on every run (`it.skip(`, `test.skip(`,
-`describe.skip(`, `xit(`, `xtest(`, `xdescribe(`, `test.fixme(`, `skipIf(true)`,
-`@pytest.mark.skip`, `@unittest.skip`, a Go `t.Skip` outside a condition, Rust's `#[ignore]`) stops
-the push, naming the file, the line and the pattern. A skip that names its condition
-(`it.skipIf(cond)`, `@pytest.mark.skipif(...)`) is the review's to judge, and no comment beside a
+agent's commits add to a test file that turns a test off on every run (`describe.skip(`, `xit(`,
+`xtest(`, `xdescribe(`, `skipIf(true)`, `@pytest.mark.skip`, `@unittest.skip`, a Go `t.Skip`
+outside a condition, Rust's `#[ignore]`, and `it.skip(`, `test.skip(` or `test.fixme(` where the
+call declares a test, a string first or a function second, or has no condition, no arguments or
+`true` first) stops the push, naming the file, the line and the pattern. A skip that names its
+condition (`it.skipIf(cond)`, `@pytest.mark.skipif(...)`, Playwright's `test.skip(cond, "why")`
+and `test.fixme(cond)`) is the review's to judge, and no comment beside a
 skip lets it through, since the agent would write that too. A skip you want, you push yourself.
 
 ---

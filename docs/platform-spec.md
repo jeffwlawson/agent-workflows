@@ -1023,12 +1023,14 @@ with no diff driver or text conversion.
   `.github` above two of them, changed, unless `ALLOW_PROTECTED` is `true`: ``The agent's
   commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
   `agent:allow-protected` and the issue.
-- **An unconditional test skip**: a line added to a test file that opens with `it.skip(`,
-  `test.skip(`, `describe.skip(`, `xit(`, `xtest(`, `xdescribe(` or `test.fixme(`, holds
-  `skipIf(true)`, is `@pytest.mark.skip` or `@unittest.skip`, a Go `t.Skip` whose block opens no
-  condition, or Rust's `#[ignore]`: ``The agent's commits skip tests unconditionally, <pattern> at
-  <file> line <n> (commit <sha>), so nothing was pushed.`` Nothing allows one, and no comment on
-  the line does: a skip that names its condition is the review's to judge.
+- **An unconditional test skip**: a line added to a test file that opens with `describe.skip(`,
+  `xit(`, `xtest(` or `xdescribe(`; that opens with `it.skip(`, `test.skip(` or `test.fixme(`
+  where the call declares a test (a string first, or a function second) or has no condition (no
+  arguments, or `true` first); holds `skipIf(true)`; is `@pytest.mark.skip` or `@unittest.skip`;
+  a Go `t.Skip` whose block opens no condition; or Rust's `#[ignore]`: ``The agent's commits skip
+  tests unconditionally, <pattern> at <file> line <n> (commit <sha>), so nothing was pushed.``
+  Nothing allows one, and no comment on the line does: a skip that names its condition, such as
+  Playwright's `test.skip(cond, "why")` or `test.fixme(cond)`, is the review's to judge.
 
 A check that fails fails the command, and nothing is written.
 
@@ -1736,12 +1738,14 @@ with no diff driver or text conversion.
   `.github` above two of them, changed, unless `ALLOW_PROTECTED` is `true`: ``The agent's
   commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
   `agent:allow-protected` and the sub-issue and the PRD.
-- **An unconditional test skip**: a line added to a test file that opens with `it.skip(`,
-  `test.skip(`, `describe.skip(`, `xit(`, `xtest(`, `xdescribe(` or `test.fixme(`, holds
-  `skipIf(true)`, is `@pytest.mark.skip` or `@unittest.skip`, a Go `t.Skip` whose block opens no
-  condition, or Rust's `#[ignore]`: ``The agent's commits skip tests unconditionally, <pattern> at
-  <file> line <n> (commit <sha>), so nothing was pushed.`` Nothing allows one, and no comment on
-  the line does: a skip that names its condition is the review's to judge.
+- **An unconditional test skip**: a line added to a test file that opens with `describe.skip(`,
+  `xit(`, `xtest(` or `xdescribe(`; that opens with `it.skip(`, `test.skip(` or `test.fixme(`
+  where the call declares a test (a string first, or a function second) or has no condition (no
+  arguments, or `true` first); holds `skipIf(true)`; is `@pytest.mark.skip` or `@unittest.skip`;
+  a Go `t.Skip` whose block opens no condition; or Rust's `#[ignore]`: ``The agent's commits skip
+  tests unconditionally, <pattern> at <file> line <n> (commit <sha>), so nothing was pushed.``
+  Nothing allows one, and no comment on the line does: a skip that names its condition, such as
+  Playwright's `test.skip(cond, "why")` or `test.fixme(cond)`, is the review's to judge.
 
 No label is put on the PRD PR: a sub-issue's permission is that slice's.
 
@@ -3110,12 +3114,14 @@ with no diff driver or text conversion.
   `.github` above two of them, changed, unless `ALLOW_PROTECTED` is `true`: ``The agent's
   commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
   `agent:allow-protected` and the pull request.
-- **An unconditional test skip**: a line added to a test file that opens with `it.skip(`,
-  `test.skip(`, `describe.skip(`, `xit(`, `xtest(`, `xdescribe(` or `test.fixme(`, holds
-  `skipIf(true)`, is `@pytest.mark.skip` or `@unittest.skip`, a Go `t.Skip` whose block opens no
-  condition, or Rust's `#[ignore]`: ``The agent's commits skip tests unconditionally, <pattern> at
-  <file> line <n> (commit <sha>), so nothing was pushed.`` Nothing allows one, and no comment on
-  the line does: a skip that names its condition is the review's to judge.
+- **An unconditional test skip**: a line added to a test file that opens with `describe.skip(`,
+  `xit(`, `xtest(` or `xdescribe(`; that opens with `it.skip(`, `test.skip(` or `test.fixme(`
+  where the call declares a test (a string first, or a function second) or has no condition (no
+  arguments, or `true` first); holds `skipIf(true)`; is `@pytest.mark.skip` or `@unittest.skip`;
+  a Go `t.Skip` whose block opens no condition; or Rust's `#[ignore]`: ``The agent's commits skip
+  tests unconditionally, <pattern> at <file> line <n> (commit <sha>), so nothing was pushed.``
+  Nothing allows one, and no comment on the line does: a skip that names its condition, such as
+  Playwright's `test.skip(cond, "why")` or `test.fixme(cond)`, is the review's to judge.
 
 A check that fails fails the command, naming it, and nothing is written.
 
@@ -3678,12 +3684,14 @@ with no diff driver or text conversion.
   `.github` above two of them, changed from `HEAD_SHA` and from `BASE_SHA` both, so a path the base branch changed is the base's and comes in with the merge, unless `ALLOW_PROTECTED` is `true`: ``The agent's
   commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
   `agent:allow-protected` and the pull request.
-- **An unconditional test skip**: a line added to a test file that opens with `it.skip(`,
-  `test.skip(`, `describe.skip(`, `xit(`, `xtest(`, `xdescribe(` or `test.fixme(`, holds
-  `skipIf(true)`, is `@pytest.mark.skip` or `@unittest.skip`, a Go `t.Skip` whose block opens no
-  condition, or Rust's `#[ignore]`: ``The agent's commits skip tests unconditionally, <pattern> at
-  <file> line <n> (commit <sha>), so nothing was pushed.`` Nothing allows one, and no comment on
-  the line does: a skip that names its condition is the review's to judge.
+- **An unconditional test skip**: a line added to a test file that opens with `describe.skip(`,
+  `xit(`, `xtest(` or `xdescribe(`; that opens with `it.skip(`, `test.skip(` or `test.fixme(`
+  where the call declares a test (a string first, or a function second) or has no condition (no
+  arguments, or `true` first); holds `skipIf(true)`; is `@pytest.mark.skip` or `@unittest.skip`;
+  a Go `t.Skip` whose block opens no condition; or Rust's `#[ignore]`: ``The agent's commits skip
+  tests unconditionally, <pattern> at <file> line <n> (commit <sha>), so nothing was pushed.``
+  Nothing allows one, and no comment on the line does: a skip that names its condition, such as
+  Playwright's `test.skip(cond, "why")` or `test.fixme(cond)`, is the review's to judge.
 
 A check that fails fails the command, naming it, and nothing is written. A fetch that fails fails it
 too, with git's reason.

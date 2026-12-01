@@ -430,9 +430,11 @@ const EXTRA_JOBS: Readonly<Record<string, readonly string[]>> = {
  * before it, which a check below asserts, so a step's position in this list
  * is when it runs.
  *
- * The split is a security boundary, not a refactor. The agent runs with
- * `sudo` and can read every secret its own job names, from memory, and leave
- * something behind for a later step on the same runner; so the job that runs
+ * The split is a security boundary, not a refactor. The agent's job ran with
+ * `sudo` until *Drop sudo* (#891), when the agent could read every secret its
+ * own job names, from memory. It still runs as its job's user, so it can read
+ * what that user can and leave something behind for a later step on the same
+ * runner; so the job that runs
  * it is read-only and names no PAT, and everything that writes runs on a
  * runner it never touched.
  */

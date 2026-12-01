@@ -38,8 +38,8 @@ file that is missing or malformed fails the command through `fail()`. The review
 sit in the readers beside cleanup, so no write is reachable from an unchecked file.
 
 **Deterministic checks run inside publish and conclude, before the first write** (amended for
-#890). Cleaning (`shared/clean.ts`: HTML comments, invisible and bidi Unicode, images outside
-code), the secret scan (`shared/secrets.ts`) over every free-text file the readers give out and
+#890). Cleaning (`shared/clean.ts`: HTML comments, invisible and bidi Unicode, images, in
+code too, #895), the secret scan (`shared/secrets.ts`) over every free-text file the readers give out and
 over every commit a bundle brings, and the bundle's tamper checks (`shared/bundle.ts`: intact, one
 branch, builds on the right commit) run in the command that holds the write token, in the readers and in
 `checkBundle`, so no write and no push is reachable from text or commits that failed one. They may

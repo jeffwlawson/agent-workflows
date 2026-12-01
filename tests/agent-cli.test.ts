@@ -2236,6 +2236,10 @@ describe("init installs the reference callers into an adopting repo", () => {
     for (const label of labelSpecsFor(referenceWorkflows)) {
       expect(setup).toContain(labelCommand(label));
     }
+    // And so is the reason they are named: `agent:allow-protected` (#891) is
+    // there for the push it refuses, never for the filing caller's.
+    expect(setup).toContain("is refused, which is the safe default.");
+    expect(setup).not.toContain("a filed issue arrives unlabelled");
   });
 });
 

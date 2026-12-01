@@ -9788,10 +9788,12 @@ describe("the red check runs a PR's tests against the merge-base, holding nothin
 
 /**
  * **The job that runs the agent can write nothing, and the jobs that write run
- * no agent.** The agent runs with the runner's passwordless `sudo`, so it can
- * read the runner process's memory, which holds every secret its job names
- * from the job's start — in a step that never runs, too (probed 2026-10-02) —
- * and it can leave something behind for a later step on the same runner. So
+ * no agent.** The agent ran with the runner's passwordless `sudo` until a
+ * *Drop sudo* step (#891) took it away, and with it could read the runner
+ * process's memory, which holds every secret its job names from the job's
+ * start — in a step that never runs, too (probed 2026-10-02). It still runs
+ * as the user every step of its job runs as, so it can read what that user
+ * can and leave something behind for a later step on the same runner. So
  * the split, not the scrubbing, is the boundary: the agent's job names no PAT
  * and holds a read-only token, and everything that writes runs on a runner the
  * agent never touched, taking from it only an artifact it checks.

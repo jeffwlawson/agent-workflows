@@ -106,30 +106,43 @@ const unconditionalInGo = (text: string, line: number): boolean => {
 };
 
 /**
+ * Whether a file moved from `from` to `to` was read by the same rules before
+ * as after: a test file both times, in the one language.
+ */
+const readAlike = (from: string, to: string): boolean => isTestFile(from) && languageOf(from) === languageOf(to);
+
+/**
  * The unconditional skips among `lines`, the lines a commit adds to `path`,
  * each numbered in the file as that commit leaves it. `read` gives that whole
- * file, and is called only where a Go skip needs the block around it, since
- * the lines a commit adds may not include the `if` it sits in. Nothing where
+ * file, and is called where a Go skip needs the block around it, since the
+ * lines a commit adds may not include the `if` it sits in. Nothing where
  * `path` is not a test file.
+ *
+ * `from` is the path a commit renamed `path` from. A rename adds none of the
+ * lines it moves, so where `from` was not read as `path` is (no test file, or
+ * another language), every line of the file is read as added: otherwise a
+ * skip written outside a test file, and moved into one, is never read.
  */
 export const findSkips = async (
   path: string,
   lines: readonly { readonly line: number; readonly text: string }[],
   read: () => Promise<string>,
+  from?: string,
 ): Promise<readonly Skip[]> => {
   if (!isTestFile(path)) return [];
   const language = languageOf(path);
   const rules = RULES.filter((rule) => rule.language === language);
   const found: Skip[] = [];
   let file: string | undefined;
-  for (const { line, text } of lines) {
+  const whole = async (): Promise<string> => (file ??= visible(await read()));
+  const added = from === undefined || readAlike(from, path) ? lines : (await whole()).split("\n").map((text, i) => ({ line: i + 1, text }));
+  for (const { line, text } of added) {
     const seen = visible(text);
     for (const rule of rules) {
       const match = rule.pattern.exec(seen);
       if (match === null) continue;
       if (language === "go") {
-        file ??= visible(await read());
-        if (!unconditionalInGo(file, line)) continue;
+        if (!unconditionalInGo(await whole(), line)) continue;
       }
       found.push({ path, line, pattern: rule.name ?? `${match[0].trim()}${language === "go" || language === "js" ? "(" : ""}` });
       break;

@@ -25,6 +25,7 @@ import {
 } from "./policies.js";
 import type { LabelSurface } from "./labels.js";
 import { DISPATCHER } from "../service/settings.js";
+import { ALLOW_PROTECTED_LABEL } from "../shared/record.js";
 import {
   ADVISORY_LABELS,
   labelWrites,
@@ -272,6 +273,23 @@ const put = (full: string, text: string): "created" | "updated" | "unchanged" =>
   return "updated";
 };
 
+/**
+ * Why `SETUP.md` names each caller's advisory labels (`ADVISORY_LABELS`), by
+ * that caller, as Markdown lines: what goes wrong where they are missing.
+ */
+const ADVISORY_WHY: Readonly<Record<string, readonly string[]>> = {
+  implement: [
+    `\`${ALLOW_PROTECTED_LABEL}\` is a maintainer's permission, added by hand to an issue or a pull`,
+    "request: without it, a push that changes `.github/workflows/`, `.github/actions/` or `.claude/`",
+    "is refused, which is the safe default. Create it so it is there to add when you mean it.",
+  ],
+  "follow-ups": [
+    "Without the follow-up labels, a review marks nothing and a filed issue arrives unlabelled",
+    "(invisible to the triage queue it was filed for, and to the duplicate check the next merge",
+    "runs).",
+  ],
+};
+
 const renderSetup = (workflows: readonly string[], callers: readonly string[]): string => {
   const labels = labelSpecsFor(workflows).map(labelCommand);
   const advisory = advisoryLabelSpecsFor(workflows).map(labelCommand);
@@ -284,15 +302,20 @@ const renderSetup = (workflows: readonly string[], callers: readonly string[]): 
   // per caller, so a repository that took some of them gets some of these, and
   // a number written here would be right for the installation this file was
   // authored against and wrong for the next one.
+  //
+  // Each caller's labels are wanted for a reason of their own, so each reason
+  // is said only where its caller was taken: `agent:allow-protected` (#891)
+  // matters by the push it refuses, not by anything left unlabelled.
+  const why = workflows.filter((workflow) => (ADVISORY_LABELS[workflow] ?? []).length > 0).flatMap((workflow) => ADVISORY_WHY[workflow] ?? []);
   const advisoryBlock =
     advisory.length === 0
       ? ""
       : [
           "",
           "**More labels, for the callers listed at the top of this file.** None of them is a",
-          "transition and the check at the bottom demands none of them — but a review then marks",
-          "nothing, a filed issue arrives unlabelled (invisible to the triage queue it was filed for,",
-          "and to the duplicate check the next merge runs).",
+          "transition and the check at the bottom demands none of them.",
+          ...why.length === 0 ? [] : [""],
+          ...why,
           "",
           "```bash",
           ...advisory,
@@ -807,8 +830,9 @@ export const labelChange = (name: string): string => `label "${name}"`;
 /**
  * Every label the loop owns, as `docs/ADOPTING.md` §3 defines it (#236): the
  * `agent:*` labels the installed callers reach for, and `agent:follow-ups`
- * whichever callers were taken, since the review adds it whether or not the
- * filing caller is installed. The triage labels beside them are a vocabulary of
+ * and `agent:allow-protected` whichever callers were taken: the review adds
+ * the first whether or not the filing caller is installed, and `fix` and
+ * `update-branch` read the second (#891) whether or not `implement` is. The triage labels beside them are a vocabulary of
  * their own and an adopter's, so they are named in `SETUP.md` and never
  * written here.
  */

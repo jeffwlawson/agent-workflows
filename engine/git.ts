@@ -178,9 +178,16 @@ export interface LoggedCommit {
   readonly trailers: Readonly<Record<string, readonly string[]>>;
 }
 
-/** The lines a commit adds to one file: where each is in the file as the commit leaves it, from 1, and what it says. */
+/**
+ * The lines a commit adds to one file: where each is in the file as the
+ * commit leaves it, from 1, and what it says. A file the commit renames is
+ * here with `from`, the path it had, whether or not it adds a line: a rename
+ * adds none of the lines it moves, so what reads a line by the file it is in
+ * has to know the file was another one before.
+ */
 export interface AddedLines {
   readonly path: string;
+  readonly from?: string;
   readonly lines: readonly { readonly line: number; readonly text: string }[];
 }
 
@@ -242,6 +249,38 @@ export interface GitReader {
   newCommits(head: string, exclude: readonly string[]): Promise<readonly NewCommit[]>;
 }
 
+/** The escapes git writes in a quoted path, but for octal, which is a byte. */
+const ESCAPES: Readonly<Record<string, number>> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+
+/**
+ * A path as a patch header names it, unquoted where git quoted it: a path
+ * holding a `"`, a `\\`, a control character or, under the default
+ * `core.quotePath`, any byte above ASCII is written C-style in double
+ * quotes, each such byte an octal escape.
+ */
+const unquoted = (named: string): string => {
+  if (!named.startsWith('"') || !named.endsWith('"') || named.length < 2) return named;
+  const chars = Array.from(named.slice(1, -1));
+  const bytes: number[] = [];
+  for (let i = 0; i < chars.length; i++) {
+    const char = chars[i] ?? "";
+    if (char !== "\\") {
+      bytes.push(...Buffer.from(char, "utf8"));
+      continue;
+    }
+    const octal = /^[0-7]{3}/.exec(chars.slice(i + 1, i + 4).join(""));
+    if (octal !== null) {
+      bytes.push(Number.parseInt(octal[0], 8));
+      i += 3;
+      continue;
+    }
+    const next = chars[i + 1] ?? "";
+    bytes.push(...(ESCAPES[next] === undefined ? Buffer.from(next, "utf8") : [ESCAPES[next]]));
+    i += 1;
+  }
+  return Buffer.from(bytes).toString("utf8");
+};
+
 /**
  * The lines `patch`, one commit's `git show` with no header, adds, by file.
  * A hunk header has one `@` more than the commit has parents, and each line
@@ -250,14 +289,17 @@ export interface GitReader {
  * is in none of the parents.
  */
 const addedLines = (patch: string): AddedLines[] => {
-  const files: { path: string; lines: { line: number; text: string }[] }[] = [];
-  let file: { path: string; lines: { line: number; text: string }[] } | undefined;
+  type File = { path: string; from?: string; lines: { line: number; text: string }[] };
+  const files: File[] = [];
+  let file: File | undefined;
+  let renamedFrom: string | undefined;
   let columns = 0;
   let line = 0;
   let inHunk = false;
   for (const row of patch.split("\n")) {
     if (row.startsWith("diff ")) {
       file = undefined;
+      renamedFrom = undefined;
       inHunk = false;
       continue;
     }
@@ -269,9 +311,17 @@ const addedLines = (patch: string): AddedLines[] => {
       continue;
     }
     if (!inHunk) {
-      if (row.startsWith("+++ ")) {
-        const named = row.slice(4);
-        file = named === "/dev/null" ? undefined : { path: named.replace(/^"?b\//, "").replace(/"$/, ""), lines: [] };
+      // A rename's header names both paths before any `+++`, which a rename
+      // that changes nothing in the file never prints.
+      if (row.startsWith("rename from ")) renamedFrom = unquoted(row.slice("rename from ".length));
+      else if (row.startsWith("rename to ") && renamedFrom !== undefined) {
+        file = { path: unquoted(row.slice("rename to ".length)), from: renamedFrom, lines: [] };
+        files.push(file);
+      } else if (row.startsWith("+++ ") && file === undefined) {
+        // git ends the line with a tab where the path holds a space, as GNU
+        // patch reads it; the tab is not the path's.
+        const named = unquoted(row.slice(4).replace(/\t$/, ""));
+        file = named === "/dev/null" ? undefined : { path: named.replace(/^b\//, ""), lines: [] };
         if (file !== undefined) files.push(file);
       }
       continue;
@@ -286,7 +336,7 @@ const addedLines = (patch: string): AddedLines[] => {
     if (file !== undefined && /^\++$/.test(prefix)) file.lines.push({ line, text: row.slice(columns) });
     line += 1;
   }
-  return files.filter((f) => f.lines.length > 0);
+  return files.filter((f) => f.lines.length > 0 || f.from !== undefined);
 };
 
 /** The reader over `repository`. */

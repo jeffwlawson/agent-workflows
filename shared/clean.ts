@@ -77,6 +77,13 @@ const FENCE_LIKE = /^[\s>*+\-\d.)]*(?:`{3,}|~{3,})/;
 /** What could start an HTML tag, an HTML block or an autolink. */
 const ANGLE = /<\S/g;
 
+/**
+ * What could start an HTML block: a `<` that starts a line, indented up to
+ * three spaces. A `<` within a line can open only inline HTML, and a fence
+ * at the margin interrupts a paragraph whatever inline HTML is open in it.
+ */
+const BLOCK_ANGLE = /^ {0,3}<\S/gm;
+
 /** A run of backticks, maximal. */
 const BACKTICKS = /`+/g;
 
@@ -93,8 +100,10 @@ const BACKTICKS = /`+/g;
  * - A code span only where every line's backticks pair within that line, so
  *   no pairing across lines differs from GitHub's, and on no line holding a
  *   `|`, which a table splits before it reads a span.
- * - Nothing after the first `<` outside code, which could open an HTML block
- *   or a tag whose attribute holds a backtick.
+ * - No fence after the first `<` that starts a line outside code, which
+ *   could open an HTML block, and no code span after the first `<` anywhere
+ *   outside code, which could also open a tag whose attribute holds a
+ *   backtick.
  */
 const codeIn = (text: string): Array<readonly [number, number]> => {
   const fences: Array<readonly [number, number]> = [];
@@ -128,12 +137,18 @@ const codeIn = (text: string): Array<readonly [number, number]> => {
   const spans: Array<readonly [number, number]> = [];
   for (const [at, line] of prose) {
     const found = spansIn(line);
-    if (found === undefined) return fences.filter(before(firstAngle(text, fences)));
+    if (found === undefined) return fencesBefore(text, fences);
     if (!line.includes("|")) spans.push(...found.map(([start, end]) => [at + start, at + end] as const));
   }
-  const code = [...fences, ...spans].sort(([a], [b]) => a - b);
-  return code.filter(before(firstAngle(text, code)));
+  const kept = fencesBefore(text, fences);
+  const code = [...kept, ...spans].sort(([a], [b]) => a - b);
+  const limit = firstAngle(text, code, ANGLE);
+  return [...kept, ...spans.filter(before(limit))].sort(([a], [b]) => a - b);
 };
+
+/** `fences` up to the first `<` outside them that could open an HTML block. */
+const fencesBefore = (text: string, fences: Array<readonly [number, number]>): Array<readonly [number, number]> =>
+  fences.filter(before(firstAngle(text, fences, BLOCK_ANGLE)));
 
 /** The code spans in `line`, or `undefined` where a run of backticks in it is left unpaired. */
 const spansIn = (line: string): Array<readonly [number, number]> | undefined => {
@@ -159,9 +174,9 @@ const spansIn = (line: string): Array<readonly [number, number]> | undefined => 
   return spans;
 };
 
-/** Where the first `<` outside `code` is, or the text's end. */
-const firstAngle = (text: string, code: ReadonlyArray<readonly [number, number]>): number => {
-  for (const { index } of text.matchAll(ANGLE)) {
+/** Where the first match of `angle` outside `code` is, or the text's end. */
+const firstAngle = (text: string, code: ReadonlyArray<readonly [number, number]>, angle: RegExp): number => {
+  for (const { index } of text.matchAll(angle)) {
     if (!code.some(([start, end]) => index >= start && index < end)) return index;
   }
   return text.length;

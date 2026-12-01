@@ -530,6 +530,46 @@ describe("newCommits", { timeout: 20 * SUBPROCESS_TIMEOUT }, () => {
     ]);
   });
 
+  it("names a rename's old path, a rename that changes nothing included, beside the lines it adds", async () => {
+    write("src/helper.ts", "a\nb\nc\nd\ne\n");
+    write("src/other.ts", "one\ntwo\nthree\nfour\nfive\n");
+    const start = commitAll("start");
+    fs.mkdirSync(path.join(repo, "tests"));
+    git(repo, "mv", "src/helper.ts", "tests/helper.test.ts");
+    git(repo, "mv", "src/other.ts", "tests/other.test.ts");
+    write("tests/other.test.ts", "one\ntwo\nthree\nfour\nFIVE\n");
+    const tip = commitAll("move");
+
+    expect((await gitReader({ dir: repo, env }).newCommits(tip, [start])).flatMap((c) => c.added)).toEqual([
+      { path: "tests/helper.test.ts", from: "src/helper.ts", lines: [] },
+      { path: "tests/other.test.ts", from: "src/other.ts", lines: [{ line: 5, text: "FIVE" }] },
+    ]);
+  });
+
+  it("reads a path git quotes, non-ASCII or holding a quote, or ends with a tab, holding a space, as the path it is", async () => {
+    const start = commitAll("start");
+    write("tests/a b.test.ts", "spaced\n");
+    write('tests/\u00e9"q.test.ts', "added\n");
+    write("sp ace/\u00e9.ts", "moved\n");
+    const first = commitAll("add");
+    git(repo, "mv", "sp ace/\u00e9.ts", "tests/\u00e9 \\.test.ts");
+    const tip = commitAll("move");
+
+    const commits = await gitReader({ dir: repo, env }).newCommits(tip, [start]);
+
+    expect(commits.map((c) => [c.sha, c.added])).toEqual([
+      [
+        first,
+        [
+          { path: "sp ace/\u00e9.ts", lines: [{ line: 1, text: "moved" }] },
+          { path: "tests/a b.test.ts", lines: [{ line: 1, text: "spaced" }] },
+          { path: 'tests/\u00e9"q.test.ts', lines: [{ line: 1, text: "added" }] },
+        ],
+      ],
+      [tip, [{ path: "tests/\u00e9 \\.test.ts", from: "sp ace/\u00e9.ts", lines: [] }]],
+    ]);
+  });
+
   it("is empty where head is excluded, and throws where the repository does not hold a commit", async () => {
     const start = commitAll("start");
     const reader = gitReader({ dir: repo, env });

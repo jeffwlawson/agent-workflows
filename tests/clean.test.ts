@@ -99,6 +99,22 @@ describe("clean", () => {
       expect(clean(text)).toBe(text);
     });
 
+    // Only a `<` that starts a line can open an HTML block, and a fence at
+    // the margin interrupts a paragraph whatever inline HTML it holds.
+    it("leaves a suggestion fence alone after a `<` within a line of prose", () => {
+      for (const text of [
+        "It returns Promise<void> early.\n\n```suggestion\nreturn <img src={src} />;\n```",
+        "Where x<=0 it throws:\n```suggestion\nconst id = match![1];\n```\n",
+        'Read <a title="x\n```suggestion\nreturn <img />;\n```',
+      ]) {
+        expect(clean(text)).toBe(text);
+      }
+    });
+
+    it("still takes no fence for code after a `<` that starts a line, indented up to three spaces", () => {
+      expect(clean("   <pre>\n\n```\n</pre>\n\n![x](e)\n```")).toBe("   <pre>\n\n```\n</pre>\n\n!\\[x](e)\n```");
+    });
+
     it("still cleans comments and invisible characters inside code", () => {
       expect(clean("```\na<!-- x -->b\u200bc\n```")).toBe("```\nabc\n```");
     });

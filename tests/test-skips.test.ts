@@ -155,3 +155,24 @@ describe("findSkips on a Go skip", () => {
     expect(read).toBe(0);
   });
 });
+
+describe("findSkips on a file a commit renamed", () => {
+  const FILE = 'import { it } from "vitest";\n\nit.skip("works", () => {});\n';
+  const renamed = async (from: string, path = "tests/helper.test.ts") =>
+    (await findSkips(path, [], async () => FILE, from)).map(({ line, pattern }) => [line, pattern]);
+
+  it("reads every line as added where the old path was no test file, or one in another language", async () => {
+    expect(await renamed("src/helper.ts")).toEqual([[3, "it.skip("]]);
+    expect(await renamed("src/helper.txt")).toEqual([[3, "it.skip("]]);
+    expect(await renamed("tests/test_helper.py")).toEqual([[3, "it.skip("]]);
+  });
+
+  it("reads only the lines the commit adds where the old path was a test file in the same language", async () => {
+    expect(await renamed("tests/old.test.ts")).toEqual([]);
+    expect(await renamed("src/__tests__/old.ts")).toEqual([]);
+  });
+
+  it("reads nothing where the new path is no test file", async () => {
+    expect(await renamed("tests/old.test.ts", "src/helper.ts")).toEqual([]);
+  });
+});

@@ -199,12 +199,16 @@ const refuseProtected = async (git: GitReader, started: string, tip: string, che
   );
 };
 
-/** The test-skip guard: every line the commits add to a test file, read for an unconditional skip. */
+/**
+ * The test-skip guard: every line the commits add to a test file, read for an
+ * unconditional skip, and every line of a file a commit renames into a test
+ * file from one the rules read otherwise, since a rename adds none.
+ */
 const refuseSkips = async (git: GitReader, commits: readonly NewCommit[]): Promise<void> => {
   const found: (Skip & { readonly commit: string })[] = [];
   for (const { sha, added } of commits) {
-    for (const { path, lines } of added) {
-      const skips = await read("pushed", "test skips", () => findSkips(path, lines, () => git.fileAt(sha, path)));
+    for (const { path, from, lines } of added) {
+      const skips = await read("pushed", "test skips", () => findSkips(path, lines, () => git.fileAt(sha, path), from));
       found.push(...skips.map((skip) => ({ ...skip, commit: sha.slice(0, 7) })));
     }
   }

@@ -987,7 +987,7 @@ const RESCUE = "agent/rescue/fix-7";
 
 /** The files each fix subcommand writes on a round that goes ahead and pushes. */
 const FIX_ORDINARY: Readonly<Partial<Record<Subcommand, Canned>>> = {
-  "fix:gate": { files: { "gate.json": { proceed: "true" } } },
+  "fix:gate": { files: { "gate.json": { proceed: "true", allowProtected: "true" } } },
   fix: { files: { "thread_outcomes.json": [] } },
   "fix:bundle": { files: { "branch.bundle": "the agent's commits" } },
   "fix:publish": { files: { "published.json": { pushed: true, head: "b".repeat(40), notesPosted: false, nothingToDo: false, rescueNoted: false } } },
@@ -1088,6 +1088,8 @@ describe("the worker's fix job, on a round that goes ahead", () => {
     });
     expect(s.env("fix:bundle")).toMatchObject({ BRANCH: "agent/issue-7-a-thing", HEAD_SHA: HEAD });
     expect(s.env("fix:publish")).toMatchObject({ PR_NUMBER: "7", BRANCH: "agent/issue-7-a-thing", HEAD_SHA: HEAD, RESCUE_BRANCH: RESCUE, AGENT_RESULT: "success" });
+    // The gate's permission for protected paths (#891), handed on as the reusable's glue does.
+    expect(s.env("fix:publish")["ALLOW_PROTECTED"]).toBe("true");
     // No Actions run to link to.
     for (const name of ["GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"]) expect(s.env("fix:conclude")).not.toHaveProperty(name);
   });
@@ -1350,7 +1352,7 @@ const BASE = "c".repeat(40);
 
 /** The files each update-branch subcommand writes where the merge goes cleanly. */
 const UB_CLEAN: Readonly<Partial<Record<Subcommand, Canned>>> = {
-  "update-branch:gate": { files: { "gate.json": { proceed: "true" } } },
+  "update-branch:gate": { files: { "gate.json": { proceed: "true", allowProtected: "false" } } },
   "update-branch:merge": { files: { "merge.json": { status: "clean", base: BASE, conflicts: [] } } },
   "update-branch:publish": { files: { "published.json": { pushed: true, head: "d".repeat(40), requested: false } } },
 };
@@ -1425,6 +1427,7 @@ describe("the worker's update-branch job, on a clean merge", () => {
     await runJob(UPDATE_BRANCH_JOB, s.edges);
 
     expect(s.env("update-branch:publish")["LOOP_LOGIN"]).toBe("loop-app[bot]");
+    expect(s.env("update-branch:publish")["ALLOW_PROTECTED"]).toBe("false");
     expect(s.env("update-branch:publish")["LOOP_LOGIN"]).toBe(s.env("update-branch:publish")["AGENT_LOOP_LOGINS"]);
   });
 
@@ -1875,7 +1878,7 @@ const RUN_URL = "https://github.com/apps/loop-app#job-job-1";
 
 /** The files each implement subcommand writes on a run that goes ahead and opens its pull request. */
 const IMPLEMENT_ORDINARY: Readonly<Partial<Record<Subcommand, Canned>>> = {
-  "implement:gate": { files: { "gate.json": { proceed: "true", branch: BRANCH, base: BASE, tip: TIP } } },
+  "implement:gate": { files: { "gate.json": { proceed: "true", allowProtected: "true", branch: BRANCH, base: BASE, tip: TIP } } },
   "implement:bundle": { files: { "branch.bundle": "the agent's commits" } },
   "implement:publish": { files: { "published.json": { pushed: true, head: "f".repeat(40), pr: 40, reviewRequested: true } } },
 };
@@ -1979,6 +1982,7 @@ describe("the worker's implement job, on a run that goes ahead", () => {
       BRANCH,
       BASE_SHA: BASE,
       BRANCH_TIP: TIP,
+      ALLOW_PROTECTED: "true",
       RUN_URL,
       BUNDLE_DIR: s.env("implement:bundle")["OUTPUT_DIR"],
       ...rescue,
@@ -2251,6 +2255,7 @@ const prdGate = (decision: "build" | "open-only" | "finishing"): Canned => ({
   files: {
     "gate.json": {
       proceed: "true",
+      allowProtected: "false",
       decision,
       prdBranch: PRD_BRANCH,
       prdBranchExists: true,
@@ -2386,6 +2391,7 @@ describe("the worker's implement-prd job, on a build", () => {
       BASE_SHA: CAUGHT_UP,
       SUB: "21",
       RESCUE_BRANCH: PRD_RESCUE,
+      ALLOW_PROTECTED: "false",
       GATE_DIR: gateDir,
       BUNDLE_DIR: s.env("implement-prd:bundle")["OUTPUT_DIR"],
     });

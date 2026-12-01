@@ -110,6 +110,7 @@ const status = (over: Partial<CommitStatus> = {}): CommitStatus => ({
 type Inputs = Parameters<typeof publish>[0];
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  ALLOW_PROTECTED: "false",
   OUTPUT_DIR: path.join(root, "out"),
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",
@@ -444,7 +445,7 @@ describe("update-branch:publish on a resolution", () => {
     await run(CONFLICTS());
 
     expect(fetches).toEqual(["refs/heads/main refs/remotes/origin/main"]);
-    expect(git.calls).toEqual([`isAncestor ${BASE} ${BASE_TIP}`, `verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${MERGE}`, `newCommits ${MERGE} ${HEAD} ${BASE}`, `isAncestor ${BASE} ${MERGE}`]);
+    expect(git.calls).toEqual([`isAncestor ${BASE} ${BASE_TIP}`, `verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${MERGE}`, `newCommits ${MERGE} ${HEAD} ${BASE}`, `changedPaths ${HEAD} ${MERGE} .`, `isAncestor ${BASE} ${MERGE}`]);
     expect(merges).toEqual([]);
     expect(writes()).toEqual(["loop pushRef", "workflow comment", "loop removeLabel", "loop removeLabel", "loop addLabel"]);
     expect(made?.writes[0]?.args).toEqual([{ ref: `refs/heads/${BRANCH}`, commit: MERGE, lease: { tip: HEAD } }]);
@@ -567,6 +568,62 @@ describe("update-branch:publish refuses a resolution it cannot trust, before its
 
   it("refuses where the agent's job handed nothing over", async () => {
     await refused("The agent's job finished without handing over its resolution, so the branch was left untouched.");
+  });
+
+  /**
+   * #891: a protected path is the resolution's change only where it differs
+   * from the PR's head and from the base commit merged in both, so a
+   * workflow the base branch changed is the base's, and comes in without
+   * `agent:allow-protected`.
+   */
+  const resolving = (changed: Readonly<Record<string, readonly string[]>>, commits: Parameters<typeof fakeGit>[0]["commits"] = {}) =>
+    fakeGit({
+      bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: MERGE }] },
+      history: { [BASE_TIP]: [BASE, BASE_TIP], [MERGE]: [HEAD, BASE, MERGE] },
+      changed,
+      commits,
+    });
+
+  it("pushes a merge whose protected paths are the base branch's, without agent:allow-protected", async () => {
+    bundle();
+    comment("Resolved.");
+    git = resolving({ [`${HEAD} ${MERGE}`]: [".github/workflows/ci.yml", ".claude/settings.json", "src/a.ts"], [`${BASE} ${MERGE}`]: ["src/a.ts"] });
+
+    await run(CONFLICTS());
+
+    expect(github.branches.get(BRANCH)).toBe(MERGE);
+    expect(git.calls).toContain(`changedPaths ${BASE} ${MERGE} .`);
+  });
+
+  it("refuses a resolution that changes a protected path from both the PR's head and the base, naming the PR", async () => {
+    bundle();
+    git = resolving({ [`${HEAD} ${MERGE}`]: [".github/workflows/ci.yml", ".github/actions/a/action.yml"], [`${BASE} ${MERGE}`]: [".github/actions/a/action.yml"] });
+
+    await refused(
+      `The agent's commits change protected paths, \`.github/actions/a/action.yml\`, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`agent:allow-protected\` to PR #${PR}.`,
+    );
+  });
+
+  it("pushes that resolution where the PR carries agent:allow-protected", async () => {
+    bundle();
+    comment("Resolved.");
+    git = resolving({ [`${HEAD} ${MERGE}`]: [".claude/settings.json"], [`${BASE} ${MERGE}`]: [".claude/settings.json"] });
+
+    await run(CONFLICTS({ ALLOW_PROTECTED: "true" }));
+
+    expect(github.branches.get(BRANCH)).toBe(MERGE);
+  });
+
+  /** The base branch's own commits are not the agent's: only what the resolution brings is read for a skip. */
+  it("refuses a resolution adding an unconditional skip, reading none of the base's commits", async () => {
+    bundle();
+    git = resolving(
+      {},
+      { [MERGE]: [{ sha: MERGE, message: "Merge main\n", added: [{ path: "tests/a.test.ts", lines: [{ line: 2, text: "describe.skip(\"all\", () => {" }] }] }] },
+    );
+
+    await refused(`The agent's commits skip tests unconditionally, \`describe.skip(\` at \`tests/a.test.ts\` line 2 (commit ${MERGE.slice(0, 7)}), so nothing was pushed.`);
+    expect(git.calls).toContain(`newCommits ${MERGE} ${HEAD} ${BASE}`);
   });
 
   it("refuses a damaged bundle", async () => {

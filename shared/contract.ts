@@ -576,6 +576,7 @@ const FIX_PUBLISH = {
     RESCUE_BRANCH: REQUIRED,
     AGENT_RESULT: { required: true, accepts: RESULTS },
     CHECKOUT: REQUIRED,
+    ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
     FIX_DIR: readsFrom("fix", {
@@ -644,6 +645,7 @@ const UPDATE_BRANCH_PUBLISH = {
     BASE_SHA: REQUIRED,
     AGENT_RESULT: { required: true, accepts: RESULTS },
     CHECKOUT: REQUIRED,
+    ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
     LOOP_LOGIN: EMPTY,
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
@@ -786,6 +788,7 @@ const IMPLEMENT_PRD_PUBLISH = {
     SUB: EMPTY,
     RESCUE_BRANCH: REQUIRED,
     CHECKOUT: REQUIRED,
+    ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
     GATE_DIR: readsFromCommand("implement-prd:gate", IMPLEMENT_PRD_GATE, {
@@ -816,6 +819,7 @@ const IMPLEMENT_PUBLISH = {
     RESCUE_BRANCH: REQUIRED,
     RUN_URL: REQUIRED,
     CHECKOUT: REQUIRED,
+    ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
     BUNDLE_DIR: readsFromCommand("implement:bundle", IMPLEMENT_BUNDLE, {

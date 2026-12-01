@@ -82,7 +82,11 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   // agent's to write and the review's to judge, and what it is is ours.
   const tip =
     finished && !nothing && bundled["branch.bundle"] !== undefined
-      ? await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, started, "pushed")
+      ? await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, started, {
+          unless: "pushed",
+          allowProtected: inputs.ALLOW_PROTECTED === "true",
+          labelOn: `PR #${pr}`,
+        })
       : undefined;
 
   const { loop, workflow } = io.writers(limits(threads.size));

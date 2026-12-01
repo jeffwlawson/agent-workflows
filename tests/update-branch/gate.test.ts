@@ -4,7 +4,7 @@ import type { GitHubReader } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
 import type { CommandIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { BLOCKED_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL } from "../../shared/record.js";
 import { gate } from "../../update-branch/gate.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
@@ -153,8 +153,8 @@ describe("update-branch:gate refuses a closed pull request", () => {
   it("reads no branch tip on an open pull request", async () => {
     await run();
 
-    expect(reads.map((r) => r.method)).toEqual(["pullRequest"]);
-    expect(decided).toEqual({ proceed: "true" });
+    expect(reads.map((r) => r.method)).toEqual(["pullRequest", "pullRequest"]);
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 });
 
@@ -172,7 +172,7 @@ describe("update-branch:gate claims an open pull request", () => {
     expect(labels()).toEqual([UPDATE_BRANCH_LABEL]);
     expect(comments()).toEqual([]);
     expect(logged).toContain(`No review is posting on PR #${PR}.`);
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
     expect(made?.entries.map((e) => e.token)).toEqual(["workflow", "workflow"]);
   });
 
@@ -199,7 +199,7 @@ describe("update-branch:gate claims an open pull request", () => {
 
     await run();
 
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 
   it("waits while agent:review is on, and goes on once it is off", async () => {
@@ -217,9 +217,9 @@ describe("update-branch:gate claims an open pull request", () => {
 
     await run(INPUTS(), waiting);
 
-    expect(looked).toBe(2);
+    expect(looked).toBe(3);
     expect(logged.filter((l) => l.includes("waiting for the review's posting job"))).toHaveLength(1);
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 
   /** A label nobody will take off costs the bound, then a warning, never the run. */
@@ -229,7 +229,7 @@ describe("update-branch:gate claims an open pull request", () => {
     await run(INPUTS({ POST_WAIT_SECONDS: "0" }));
 
     expect(logged.some((l) => l.startsWith(`::warning::\`${REVIEW_LABEL}\` is still on PR #${PR}`))).toBe(true);
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 
   /** The bound is a review's posting job's own `timeout-minutes`, ten, as `fix:gate`'s is. */
@@ -246,6 +246,33 @@ describe("update-branch:gate claims an open pull request", () => {
 });
 
 describe("update-branch:gate's decision", () => {
+  /**
+   * #891: the maintainer's permission for protected paths is the pull
+   * request's own, read as the run is claimed, and handed to publish.
+   */
+  it("hands on that the pull request carries agent:allow-protected", async () => {
+    github.pullRequests.get(PR)?.labels.push(ALLOW_PROTECTED_LABEL);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true" });
+  });
+
+  it("fails, naming the pull request, where its labels cannot be read, rather than reading the permission as absent", async () => {
+    let looked = 0;
+    const failing: GitHubReader = {
+      ...reader,
+      pullRequest: async (number) => {
+        looked += 1;
+        if (looked > 1) throw new GitHubError("GET pulls: 502", 502);
+        return reader.pullRequest(number);
+      },
+    };
+
+    await expect(run(INPUTS(), failing)).rejects.toThrow(`Couldn't read PR #${PR}'s labels, so nothing was started.`);
+    expect(decided).toEqual({ proceed: "true" });
+  });
+
   /** A cancel during the probe or the wait still finds the run claimed on disk. */
   it("writes that it went ahead before the probe and before the wait", async () => {
     const seen: unknown[] = [];
@@ -263,7 +290,7 @@ describe("update-branch:gate's decision", () => {
 
     await run(INPUTS(), watching);
 
-    expect(seen).toEqual([{ proceed: "true" }, { proceed: "true" }]);
+    expect(seen).toEqual([{ proceed: "true" }, { proceed: "true" }, { proceed: "true" }]);
   });
 
   /** No decision at all is the third value of `refused`, empty: a gate that died before deciding. */
@@ -288,7 +315,7 @@ describe("update-branch:gate's decision", () => {
 
     await run(INPUTS(), flaky);
 
-    expect(looked).toBe(2);
-    expect(decided).toEqual({ proceed: "true" });
+    expect(looked).toBe(3);
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 });

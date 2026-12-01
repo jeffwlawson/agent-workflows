@@ -5,7 +5,7 @@ import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../implement/gate.js";
 import type { CommandIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { BLOCKED_LABEL, IMPLEMENT_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, IMPLEMENT_LABEL } from "../../shared/record.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
 /**
@@ -290,7 +290,7 @@ describe("implement:gate claims an issue it goes ahead on", () => {
       `workflow comment **\`agent:implement\` started:** [Workflow run](${RUN_URL})`,
     ]);
     expect(labels()).toEqual([IMPLEMENT_LABEL]);
-    expect(decided).toEqual({ proceed: "true", branch: BRANCH, base: BASE, tip: "" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false", branch: BRANCH, base: BASE, tip: "" });
     expect(reads.map((r) => [r.method, ...r.args])).toEqual([
       ["issueShape", ISSUE],
       ["openBlockers", ISSUE],
@@ -311,7 +311,17 @@ describe("implement:gate claims an issue it goes ahead on", () => {
       `workflow comment **\`agent:implement\` started:** [Workflow run](${RUN_URL})`,
     ]);
     expect(labels()).toEqual([IMPLEMENT_LABEL]);
-    expect(decided).toEqual({ proceed: "true", branch: BRANCH, base: BASE, tip: "" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false", branch: BRANCH, base: BASE, tip: "" });
+  });
+
+  /** #891: the issue's permission for protected paths, read off the shape the pre-flight already holds. */
+  it("hands on that the issue carries agent:allow-protected, with no read more", async () => {
+    github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true", branch: BRANCH, base: BASE, tip: "" });
+    expect(reads.filter((r) => r.method === "issueShape")).toHaveLength(1);
   });
 
   it("hands on the tip an earlier run left on the branch", async () => {
@@ -319,7 +329,7 @@ describe("implement:gate claims an issue it goes ahead on", () => {
 
     await run();
 
-    expect(decided).toEqual({ proceed: "true", branch: BRANCH, base: BASE, tip: TIP });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false", branch: BRANCH, base: BASE, tip: TIP });
   });
 
   it("asks for no more writes than it may make", async () => {
@@ -336,7 +346,7 @@ describe("implement:gate claims an issue it goes ahead on", () => {
       `Couldn't add \`${IMPLEMENT_LABEL}\` to #${ISSUE}, which it already carries, so this job's token cannot write labels here and nothing was started. Check that the caller grants \`issues: write\`.`,
     );
 
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
     expect(comments()).toEqual([]);
   });
 
@@ -346,7 +356,7 @@ describe("implement:gate claims an issue it goes ahead on", () => {
     await run();
 
     expect(logged).toContain(`::warning::Could not post the start comment on #${ISSUE}. The run goes on; it is ${RUN_URL}.`);
-    expect(decided).toEqual({ proceed: "true", branch: BRANCH, base: BASE, tip: "" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false", branch: BRANCH, base: BASE, tip: "" });
   });
 
   it("fails, naming the base, where the base cannot be read", async () => {
@@ -354,7 +364,7 @@ describe("implement:gate claims an issue it goes ahead on", () => {
 
     await expect(run()).rejects.toThrow("Couldn't read the commit `main` is at, so nothing was started.");
 
-    expect(decided).toEqual({ proceed: "true", branch: BRANCH });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false", branch: BRANCH });
   });
 
   /** Absent is a fact the lease is taken on; unreadable is no fact at all. */
@@ -373,7 +383,7 @@ describe("implement:gate claims an issue it goes ahead on", () => {
 
     await expect(run(INPUTS(), unreadable)).rejects.toThrow(`Couldn't read whether \`${BRANCH}\` already exists, so nothing was started.`);
 
-    expect(decided).toEqual({ proceed: "true", branch: BRANCH, base: BASE });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false", branch: BRANCH, base: BASE });
   });
 });
 

@@ -372,8 +372,39 @@ describe("changedPaths", () => {
     expect(await reader.changedPaths(base, base, ".github/workflows")).toEqual([]);
   });
 
+  /** #891: a file moved out of a protected directory is a change there, named by the path it left. */
+  it("names both paths of a rename, so a file moved out of the directory is named there", async () => {
+    git(work, "checkout", "--quiet", "--detach", base);
+    fs.mkdirSync(path.join(work, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(work, ".github", "workflows", "ci.yml"), "on: push\njobs: {}\n");
+    git(work, "add", ".");
+    git(work, "commit", "--quiet", "-m", "a workflow");
+    const added = git(work, "rev-parse", "HEAD");
+    git(work, "mv", ".github/workflows/ci.yml", "ci.yml");
+    git(work, "commit", "--quiet", "-m", "moved");
+    const moved = git(work, "rev-parse", "HEAD");
+
+    expect(await gitReader({ dir: work, env }).changedPaths(added, moved, ".")).toEqual([".github/workflows/ci.yml", "ci.yml"]);
+  });
+
   it("throws where the repository does not hold a commit, rather than reading it as no change", async () => {
     await expect(gitReader({ dir: work, env }).changedPaths("f".repeat(40), next, ".github/workflows")).rejects.toBeInstanceOf(GitError);
+  });
+});
+
+describe("fileAt", () => {
+  it("reads a file as a commit holds it, with no text conversion, and throws for one it does not hold", async () => {
+    git(work, "checkout", "--quiet", "--detach", base);
+    fs.writeFileSync(path.join(work, ".gitattributes"), "*.go diff=evil\n");
+    fs.writeFileSync(path.join(work, "a_test.go"), "package a\n\tt.Skip()\n");
+    git(work, "config", "diff.evil.textconv", "false");
+    git(work, "add", ".");
+    git(work, "commit", "--quiet", "-m", "a test");
+    const head = git(work, "rev-parse", "HEAD");
+    const reader = gitReader({ dir: work, env });
+
+    expect(await reader.fileAt(head, "a_test.go")).toBe("package a\n\tt.Skip()\n");
+    await expect(reader.fileAt(base, "a_test.go")).rejects.toBeInstanceOf(GitError);
   });
 });
 

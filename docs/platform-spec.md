@@ -279,7 +279,11 @@ holds the reusables to several of the mechanisms below (`tests/workflows.test.ts
 > Outcome 2: the provider is `none`, so the agent inherits the runner step's environment, which is
 > what the step and its job write out in `env:` and what Actions gives every step, less the
 > scrubbed tokens. Outcome 3 is met by the runner VM, which is fresh for every job and holds only
-> the secrets that job names. Outcome 4 is met by the publish jobs, which push, post and label from
+> the secrets that job names, and by a *Drop sudo* step (#891) last before the agent's step in each
+> agent's job, and before the tests in review's `red-check` job: on Linux it deletes every
+> `NOPASSWD` sudoers entry, makes `/var/run/docker.sock` root's alone (`root:root`, `0600`) where it
+> exists, runs `sudo -k`, and fails the job unless `sudo -n true` then fails, so neither the agent
+> nor the pull request's code can read the runner process or leave something root-owned behind. Outcome 4 is met by the publish jobs, which push, post and label from
 > the runner's files after the agent job has ended. The controls themselves are listed in
 > [parity §6](./parity.md#6-security-controls).
 
@@ -439,6 +443,14 @@ What each `agent:*` label means, which object it goes on, and its lifecycle (on 
 works; for `agent:merge`, the maintainer's merge decision, armed until merged or disarmed) is
 [ADOPTING §3](./ADOPTING.md#3-labels)'s, and the build reads that table. A label is
 record: an orchestrator that answers one ***must*** give it that meaning.
+
+`agent:allow-protected` is a maintainer's permission rather than a run's label (#891): no run
+answers it, and none takes it off or adds it, but for one copy. An orchestrator ***must*** read it at the
+gate, out of the agent's reach, and hand it to publish as `ALLOW_PROTECTED`: on the issue for
+`implement`, on the sub-issue a build builds or on the PRD for `implement-prd`, and on the pull
+request for `fix` and `update-branch`. Without it, `publish` refuses a push that changes a
+protected path. `implement:publish` copies it from the issue onto the pull request it opened, and
+onto no other; `implement-prd:publish` never puts a sub-issue's on the PRD PR.
 
 A repository ***must*** be served by one orchestrator, for every label. Two listening for the same
 label on the same repository would run the same step twice, on the same branch, and post twice.
@@ -840,8 +852,9 @@ runs no model and needs no checkout. In order:
   `agent:implement` is the retry after a block, and a removal with nothing to remove costs a call
   and a 404.
 - **The start comment**, `` **`agent:implement` started:** `` and a link to `RUN_URL`, tolerated.
-- **The facts the run builds on**: the branch's name (§4.3), the commit `BASE_REF` is at, and the
-  branch's current tip. A branch that does not exist is a tip of `""`; one that cannot be read
+- **The facts the run builds on**: whether the issue carries `agent:allow-protected` (§4.2), off the
+  labels the partition read, with the decision; the branch's name (§4.3), the commit `BASE_REF` is
+  at, and the branch's current tip. A branch that does not exist is a tip of `""`; one that cannot be read
   fails the command, as does a base that cannot be read.
 
 Every write is made with `GH_TOKEN`: none of them has to start a run. A refusal or a deferral is a
@@ -865,7 +878,7 @@ reads either as undecided, an empty `refused`.
 
 | Output | When it is written |
 |---|---|
-| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, then on a run it claims `branch`, `base` and `tip` as each is read, every value a string. |
+| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, with `allowProtected`, `true` or `false`, on a run it claims, then `branch`, `base` and `tip` as each is read, every value a string. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended, as `review:conclude`'s. Not written where it wrote nothing. |
 
 **`doctor` cannot check this.** These tables are the command's, for the reason §6 gives.
@@ -1002,13 +1015,30 @@ checks `branch.bundle`:
 - and that its tip builds on `BASE_SHA`, or `` The agent's commits don't build on `<BASE_REF>` as
   this run found it, so nothing was pushed. ``
 
+**Two more checks on a push, and never on a rescue** (#891), over what the bundle brings that
+`BASE_SHA` does not: the paths the tip changes, and the lines its commits add, read
+with no diff driver or text conversion.
+
+- **A protected path**, under `.github/workflows/`, `.github/actions/` or `.claude/`, or the
+  `.github` above two of them, changed, unless `ALLOW_PROTECTED` is `true`: ``The agent's
+  commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
+  `agent:allow-protected` and the issue.
+- **An unconditional test skip**: a line added to a test file that opens with `it.skip(`,
+  `test.skip(`, `describe.skip(`, `xit(`, `xtest(`, `xdescribe(` or `test.fixme(`, holds
+  `skipIf(true)`, is `@pytest.mark.skip` or `@unittest.skip`, a Go `t.Skip` whose block opens no
+  condition, or Rust's `#[ignore]`: ``The agent's commits skip tests unconditionally, <pattern> at
+  <file> line <n> (commit <sha>), so nothing was pushed.`` Nothing allows one, and no comment on
+  the line does: a skip that names its condition is the review's to judge.
+
 A check that fails fails the command, and nothing is written.
 
 The order: the push of the bundle's tip to `refs/heads/<BRANCH>` with the loop's token, leased on
 `BRANCH_TIP`, or on the branch not existing where it is empty, so a retry replaces a branch an
 earlier run left and a branch someone pushed to during the run is refused; the draft pull request
-from `BRANCH` into `BASE_REF`, with the loop's token; `RESCUE_BRANCH` deleted, with the loop's
-token, leased on its tip as read, where it exists (#270): what the run resumed from is in what it
+from `BRANCH` into `BASE_REF`, with the loop's token; where `ALLOW_PROTECTED` is `true`,
+`agent:allow-protected` on that pull request, with `GH_TOKEN`, tolerated, so its review and fix
+rounds may change what the issue allowed, and never on a pull request this run did not open;
+`RESCUE_BRANCH` deleted, with the loop's token, leased on its tip as read, where it exists (#270): what the run resumed from is in what it
 pushed, and the pull request now holds it, whereas an open that failed sends the retry back to the
 base, whose push replaces `BRANCH`, leaving the rescue the one copy; a deletion that fails, or a tip
 that cannot be read, is a warning; `` **`agent:implement` opened PR #<pr>:** ``
@@ -1041,6 +1071,7 @@ add fails the command, naming it.
 | `RESCUE_BRANCH` | required | | The rescue branch, deleted once the push lands. |
 | `RUN_URL` | required | | The run's page, which the frame and the link on the issue name. |
 | `CHECKOUT` | required | | A checkout of the repository holding `BASE_SHA`, the bundle is checked in and pushed from. |
+| `ALLOW_PROTECTED` | required | | `implement:gate`'s `allowProtected`: `true` where the issue carries `agent:allow-protected`, and then a push may change a protected path and the label goes on the pull request; `false` otherwise. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
 | `BUNDLE_DIR` | directory | | `implement:bundle`'s `OUTPUT_DIR`. Reads `branch.bundle` (where written). |
@@ -1440,6 +1471,9 @@ out and before the agent's job. It runs no model and needs no checkout. In order
 - **A refusal** is said in the loop's one order: the comment,
   `` **`agent:implement` didn't run:** `` and the sentence; then `agent:implement` off; then
   `agent:blocked` where it is blocked. Each is tolerated.
+- **The protected-path permission** on a run it claims (§4.2): whether the parent carries
+  `agent:allow-protected`, off the labels the partition read, or, on a build, the sub-issue it
+  builds, whose labels are read; a read that fails fails the command, before it decides.
 - **The permission probe** on a run it claims: `agent:implement` added to the parent, which already
   carries it, not tolerated. Then `agent:blocked` off, tolerated.
 - **The start comments**, on a build, each tolerated: on the chain's first run, the parent's
@@ -1479,7 +1513,7 @@ them has to start a run. A refusal or a deferral is a decision, and the command 
 
 | Output | When it is written |
 |---|---|
-| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, as a string. On a run it claims, beside it: `decision`, `build`, `open-only` or `finishing`; `prdBranch`, `prdBranchExists` and `prdTip`, empty where the branch does not exist; `prdPr`, where one is open; `landed`, every slice landed, those before the upgrade included; `total`, the sub-issues; on a build, `slice`, its `number`, `position` from 1 and `title`; and past an approval, `approved`, the approved slice's `number`, the head's `sha` and the approving `review`'s link. Written the moment it decides, and again however it ends: one that died before deciding writes none where an input could not be read, and `{}` where it failed after that. |
+| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, as a string. On a run it claims, beside it: `allowProtected`, `true` or `false`; `decision`, `build`, `open-only` or `finishing`; `prdBranch`, `prdBranchExists` and `prdTip`, empty where the branch does not exist; `prdPr`, where one is open; `landed`, every slice landed, those before the upgrade included; `total`, the sub-issues; on a build, `slice`, its `number`, `position` from 1 and `title`; and past an approval, `approved`, the approved slice's `number`, the head's `sha` and the approving `review`'s link. Written the moment it decides, and again however it ends: one that died before deciding writes none where an input could not be read, and `{}` where it failed after that. |
 | `prd-issue.json` | Once the sub-issues are read: the parent's labels and its sub-issues, each with its number, title and state, as the shell query this replaced gave them. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended, as `review:conclude`'s. Not written where it wrote nothing. |
 
@@ -1694,6 +1728,23 @@ and on a build it checks `branch.bundle`:
 - and that its tip builds on `BASE_SHA`, or `` The agent's commits don't build on `<PRD_BRANCH>` as
   this run found it, so nothing was pushed. ``
 
+**Two more checks on a push, and never on a rescue** (#891), over what the bundle brings that
+`BASE_SHA` does not: the paths the tip changes, and the lines its commits add, read
+with no diff driver or text conversion.
+
+- **A protected path**, under `.github/workflows/`, `.github/actions/` or `.claude/`, or the
+  `.github` above two of them, changed, unless `ALLOW_PROTECTED` is `true`: ``The agent's
+  commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
+  `agent:allow-protected` and the sub-issue and the PRD.
+- **An unconditional test skip**: a line added to a test file that opens with `it.skip(`,
+  `test.skip(`, `describe.skip(`, `xit(`, `xtest(`, `xdescribe(` or `test.fixme(`, holds
+  `skipIf(true)`, is `@pytest.mark.skip` or `@unittest.skip`, a Go `t.Skip` whose block opens no
+  condition, or Rust's `#[ignore]`: ``The agent's commits skip tests unconditionally, <pattern> at
+  <file> line <n> (commit <sha>), so nothing was pushed.`` Nothing allows one, and no comment on
+  the line does: a skip that names its condition is the review's to judge.
+
+No label is put on the PRD PR: a sub-issue's permission is that slice's.
+
 Then **the mark** (#410): `BASE_REF` is fetched with `GH_TOKEN`, and every commit in the bundle's
 tip's history and in neither `BASE_SHA`'s nor `BASE_REF`'s as fetched is made again with its
 message rewritten, so the PRD branch's earlier slices and a default-branch commit the agent merged
@@ -1787,6 +1838,7 @@ nothing. ``
 | `SUB` | optional | `""` | Required on a build: the sub-issue this run built, which the trailer names. |
 | `RESCUE_BRANCH` | required | | Where an earlier run of this PRD that stopped left its commits, deleted once the slice is pushed. |
 | `CHECKOUT` | required | | A checkout of the repository holding `BASE_SHA`, the bundle is checked, marked and pushed in. |
+| `ALLOW_PROTECTED` | required | | `implement-prd:gate`'s `allowProtected`: `true` where the sub-issue built or the PRD carries `agent:allow-protected`, and then a push may change a protected path; `false` otherwise. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the PRD PR to show the pushed commit before asking for the review anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
 | `GATE_DIR` | directory | | `implement-prd:gate`'s `OUTPUT_DIR`. Reads `prd-issue.json`. |
@@ -2895,6 +2947,9 @@ runs no model and needs no checkout. In order:
   review's posting takes off only once every result is posted, it waits, up to
   `POST_WAIT_SECONDS`, asking every `POST_POLL_SECONDS`. Labels it cannot read keep it waiting. At
   the bound it goes on, with a warning.
+- **The protected-path permission** (§4.2): whether the pull request carries
+  `agent:allow-protected`, read once the wait is over, into `gate.json`. A read that fails fails
+  the command, since read as absent it would refuse a push the maintainer allowed.
 
 Every write is made with `GH_TOKEN`: none of them has to start a run. A refusal is a decision, and
 the command succeeds. `gate.json` is written the moment the run is refused or claimed, ahead of the
@@ -2919,7 +2974,7 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 
 | Output | When it is written |
 |---|---|
-| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused, as a string. |
+| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused, as a string; then, on a run it claims, `allowProtected`, `true` or `false`, once it is read. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended, as `review:conclude`'s. Not written where it wrote nothing. |
 
 **`doctor` cannot check this.** These tables are the command's, for the reason §6 gives.
@@ -2927,7 +2982,8 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 #### What it reads from the record
 
 - `BRANCH`'s tip, against `HEAD_SHA`.
-- The labels on the pull request `PR_NUMBER` names, for `agent:review`, while it waits.
+- The labels on the pull request `PR_NUMBER` names, for `agent:review`, while it waits, and then
+  for `agent:allow-protected`.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -3046,6 +3102,21 @@ none of which carries a marker. It reads and checks the whole hand-over before i
 - and, where the agent's job finished, `thread_outcomes.json` or `nothing_to_do.txt` is there, or
   the hand-over did not arrive.
 
+**Two more checks on a push, and never on a rescue** (#891), over what the bundle brings that
+`HEAD_SHA` does not: the paths the tip changes, and the lines its commits add, read
+with no diff driver or text conversion.
+
+- **A protected path**, under `.github/workflows/`, `.github/actions/` or `.claude/`, or the
+  `.github` above two of them, changed, unless `ALLOW_PROTECTED` is `true`: ``The agent's
+  commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
+  `agent:allow-protected` and the pull request.
+- **An unconditional test skip**: a line added to a test file that opens with `it.skip(`,
+  `test.skip(`, `describe.skip(`, `xit(`, `xtest(`, `xdescribe(` or `test.fixme(`, holds
+  `skipIf(true)`, is `@pytest.mark.skip` or `@unittest.skip`, a Go `t.Skip` whose block opens no
+  condition, or Rust's `#[ignore]`: ``The agent's commits skip tests unconditionally, <pattern> at
+  <file> line <n> (commit <sha>), so nothing was pushed.`` Nothing allows one, and no comment on
+  the line does: a skip that names its condition is the review's to judge.
+
 A check that fails fails the command, naming it, and nothing is written.
 
 The order: the rescue-set-aside note, where the runner set one aside; then, on any ending of the
@@ -3072,6 +3143,7 @@ the command; every other write is tolerated, a warning where GitHub refuses it.
 | `RESCUE_BRANCH` | required | | Where an earlier stopped run left its commits, which a run that succeeds deletes. |
 | `AGENT_RESULT` | required | | How the agent's job ended: `success`, `failure`, `cancelled` or `skipped`. Only `success` posts the round. |
 | `CHECKOUT` | required | | A checkout of the repository, at `HEAD_SHA`, the bundle is checked in and pushed from. |
+| `ALLOW_PROTECTED` | required | | `fix:gate`'s `allowProtected`: `true` where the pull request carries `agent:allow-protected`, and then a push may change a protected path; `false` otherwise. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the re-review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
 | `FIX_DIR` | directory | | The `fix` runner's `OUTPUT_DIR`. Reads `nothing_to_do.txt` (where written), `rescue_ignored.json` (where written), `round_header.txt` (where written), `thread_outcomes.json` (where written), `conversation_outcomes.json` (where written), `top_level_comments.json` (where written) and `out_of_scope_notes.json` (where written). |
@@ -3386,6 +3458,8 @@ checkout. In order:
   request, up to `POST_WAIT_SECONDS`, asking every `POST_POLL_SECONDS`, and on at the bound with a
   warning. This run carries the review's verdict on to the merge commit, so it waits rather than
   read it half posted.
+- **The protected-path permission**, as `fix:gate`'s: whether the pull request carries
+  `agent:allow-protected` (§4.2), read once the wait is over, into `gate.json`.
 
 Every write is made with `GH_TOKEN`: none of them has to start a run. A refusal is a decision, and
 the command succeeds. `gate.json` is written as `fix:gate`'s is: the moment the run is refused or
@@ -3406,14 +3480,15 @@ claimed, and again however the command ends, and not at all where it died before
 
 | Output | When it is written |
 |---|---|
-| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused, as a string. |
+| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused, as a string; then, on a run it claims, `allowProtected`, `true` or `false`, once it is read. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended, as `review:conclude`'s. Not written where it wrote nothing. |
 
 **`doctor` cannot check this.** These tables are the command's, for the reason §6 gives.
 
 #### What it reads from the record
 
-- The labels on the pull request `PR_NUMBER` names, for `agent:review`, while it waits.
+- The labels on the pull request `PR_NUMBER` names, for `agent:review`, while it waits, and then
+  for `agent:allow-protected`.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -3595,6 +3670,21 @@ write:
   the bundle's tip has to hold too: a resolution is a merge of the two. On any ending of the agent's
   job but `success` it does nothing.
 
+**Two more checks on a push, and never on a rescue** (#891), over what the bundle brings that
+`HEAD_SHA` or `BASE_SHA` does not: the paths the tip changes, and the lines its commits add, read
+with no diff driver or text conversion.
+
+- **A protected path**, under `.github/workflows/`, `.github/actions/` or `.claude/`, or the
+  `.github` above two of them, changed from `HEAD_SHA` and from `BASE_SHA` both, so a path the base branch changed is the base's and comes in with the merge, unless `ALLOW_PROTECTED` is `true`: ``The agent's
+  commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
+  `agent:allow-protected` and the pull request.
+- **An unconditional test skip**: a line added to a test file that opens with `it.skip(`,
+  `test.skip(`, `describe.skip(`, `xit(`, `xtest(`, `xdescribe(` or `test.fixme(`, holds
+  `skipIf(true)`, is `@pytest.mark.skip` or `@unittest.skip`, a Go `t.Skip` whose block opens no
+  condition, or Rust's `#[ignore]`: ``The agent's commits skip tests unconditionally, <pattern> at
+  <file> line <n> (commit <sha>), so nothing was pushed.`` Nothing allows one, and no comment on
+  the line does: a skip that names its condition is the review's to judge.
+
 A check that fails fails the command, naming it, and nothing is written. A fetch that fails fails it
 too, with git's reason.
 
@@ -3645,6 +3735,7 @@ warns, as the verdict's does.
 | `BASE_SHA` | required | | The base commit `update-branch:merge` merged, its `merge.json`'s `base`: a gate fact. |
 | `AGENT_RESULT` | required | | How the agent's job ended: `success`, `failure`, `cancelled` or `skipped`. On `conflicts`, only `success` publishes. |
 | `CHECKOUT` | required | | A checkout of the repository, at `HEAD_SHA`, the merge is made in, the bundle checked in, and both pushed from. |
+| `ALLOW_PROTECTED` | required | | `update-branch:gate`'s `allowProtected`: `true` where the pull request carries `agent:allow-protected`, and then a resolution may change a protected path; `false` otherwise. |
 | `LOOP_LOGIN` | optional | `""` | The account `LOOP_TOKEN` writes as, in REST's spelling, as `merge:gate` takes it: the arm is carried only where this account posted it. Empty carries none. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |

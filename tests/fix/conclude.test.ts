@@ -629,6 +629,26 @@ describe("fix:conclude rescues a stopped run's commits", () => {
     expect(warnings().some((line) => line.startsWith(`::warning::${warning}`))).toBe(true);
   });
 
+  /**
+   * #891: the protected-path and test-skip guards are the push's, never the
+   * rescue's: a rescue branch runs nothing, and a stopped run's commits are
+   * worth keeping for a human to judge.
+   */
+  it("rescues commits that change a protected path and skip a test, checking neither", async () => {
+    bundled();
+    git = fakeGit({
+      bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+      history: { [TIP]: [HEAD, TIP] },
+      changed: { [`${HEAD} ${TIP}`]: [".github/workflows/ci.yml"] },
+      commits: { [TIP]: [{ sha: TIP, message: "wip\n", added: [{ path: "tests/a.test.ts", lines: [{ line: 1, text: "it.skip(\"x\", () => {" }] }] }] },
+    });
+
+    await run(INPUTS(AGENT_FAILED()));
+
+    expect(github.branches.get(RESCUE)).toBe(TIP);
+    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${TIP}`, `newCommits ${TIP} ${HEAD}`]);
+  });
+
   /** #890: a secret is its own reason, said in the comment, and its value is in no comment and no log. */
   it("rescues nothing whose commits hold what reads as a secret, and says so without the value", async () => {
     const secret = REAL[11]?.[1] ?? "";

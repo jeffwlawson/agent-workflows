@@ -93,12 +93,15 @@ concurrency:
 
 # **Three jobs, and the agent's holds nothing it could use to write.**
 #
-# The agent runs unsandboxed with the runner's passwordless `sudo`, so it can
-# read anything on its runner: the environment of every process, and the
+# The agent runs unsandboxed on its runner. The *Drop sudo* step before it
+# takes the runner's passwordless `sudo` and the docker socket away (#891),
+# but the agent still runs as the user every step of its job runs as, so it
+# can read what that user can: the environment of its job's processes, and
+# what the runner process leaves readable. With `sudo` it could read the
 # memory of the runner process itself, which holds every secret its job names
 # from the moment the job starts, whether or not a step using it ever runs
 # (probed 2026-10-02). Scrubbing a variable, persisting no credential and
-# passing the PAT to one command (#306) close the easy reads, not that one.
+# passing the PAT to one command (#306) close the easy reads, not every one.
 # And whatever ran there can leave something behind — a hook, a git config
 # entry, a replaced binary, a process waiting on `/proc` — for a later step on
 # the same runner to hand a token to.
@@ -163,6 +166,10 @@ jobs:
       # The agent's branch's tip as the gate found it, empty where the branch
       # does not exist yet.
       tip: ${{ steps.state.outputs.tip }}
+      # Whether `agent:allow-protected` is on the issue (#891), `true` or
+      # `false`: the permission publish holds a push that changes a
+      # protected path to, read by the gate, where the agent cannot reach.
+      allow-protected: ${{ steps.state.outputs.allowProtected }}
       started: ${{ steps.clock.outputs.started }}
       # The sentence `implement:gate` failed with, where it failed after
       # claiming the run (the probe, or a read after it), for the failure
@@ -468,6 +475,32 @@ jobs:
           registry-url: https://npm.pkg.github.com
           scope: "@jeffwlawson"
           package-manager-cache: false
+
+      # **Drop sudo** (#891), last before the agent starts, once the toolchain,
+      # the adopter's setup and Claude Code are installed, which may need root:
+      # the runner's passwordless `sudo` would let the agent read every process
+      # on this runner and leave something behind for a later step, and the
+      # docker socket is root by another door. So every `NOPASSWD` entry in the
+      # sudoers files goes, the socket becomes root's alone where there is one,
+      # the cached credential is dropped, and the step fails unless `sudo -n
+      # true` now does. Linux only, where the hosted runner's `sudo` is
+      # passwordless; nothing after it in this job needs root.
+      - name: Drop sudo
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -S /var/run/docker.sock ]; then
+            sudo chown root:root /var/run/docker.sock
+            sudo chmod 0600 /var/run/docker.sock
+          fi
+          sudo sh -c 'find /etc/sudoers.d -type f -exec grep -l NOPASSWD {} + | xargs -r rm -f --; sed -i "/NOPASSWD/d" /etc/sudoers'
+          sudo -k
+          if sudo -n true 2>/dev/null; then
+            echo "::error::sudo still runs without a password after dropping it, so nothing after this step runs."
+            exit 1
+          fi
+          echo "sudo -n true fails: passwordless sudo is gone."
 
       - name: Run implementation agent
         env:
@@ -812,6 +845,7 @@ jobs:
           BRANCH: ${{ needs.gate.outputs.branch }}
           BASE_SHA: ${{ needs.gate.outputs.base }}
           BRANCH_TIP: ${{ needs.gate.outputs.tip }}
+          ALLOW_PROTECTED: ${{ needs.gate.outputs.allow-protected }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.20 -- agent-workflows implement:publish
 
       # Every ending, success included, and the label however the run ended

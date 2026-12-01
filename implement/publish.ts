@@ -10,7 +10,7 @@ import type { InputValues } from "../shared/env.js";
 import { readDirectory, type Parser } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
 import { renderPullRequestFrame } from "../shared/pr-frame.js";
-import { IMPLEMENT_LABEL, REVIEW_LABEL } from "../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL } from "../shared/record.js";
 
 type Declared = (typeof COMMANDS)["implement:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -39,7 +39,13 @@ interface Published {
  * holds exactly `BRANCH` and nothing else, and builds on `BASE_SHA`, the
  * commit the gate read the base at. Its content is the agent's to write and
  * the review's to judge; what this rules out is a bundle that is not the
- * branch this run was for.
+ * branch this run was for, and three things no review should have to catch
+ * after the push: a secret (#890), a protected path the issue did not allow
+ * through `agent:allow-protected`, and an unconditional test skip (#891).
+ *
+ * **The issue's `agent:allow-protected` goes onto the pull request it opens**
+ * (#891), `ALLOW_PROTECTED` being the gate's reading of it, so that pull
+ * request's fix rounds may change what the issue allowed.
  *
  * **The push is leased on the gate's tip**, `BRANCH_TIP`, or on the branch
  * not existing where the gate found none: a retry still replaces what an
@@ -71,14 +77,20 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const base = commit(inputs.BASE_SHA, "BASE_SHA");
   const lease: Lease = inputs.BRANCH_TIP === "" ? { absent: true } : { tip: commit(inputs.BRANCH_TIP, "BRANCH_TIP") };
   const branch = inputs.BRANCH;
+  const allowProtected = inputs.ALLOW_PROTECTED === "true";
 
   const bundled = readDirectory(COMMANDS["implement:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present });
   if (bundled["branch.bundle"] === undefined) {
     throw new Error("The agent's job finished without handing over its commits, so nothing was pushed.");
   }
-  const tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, base, "pushed", `\`${inputs.BASE_REF}\``);
+  const tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, base, {
+    unless: "pushed",
+    on: `\`${inputs.BASE_REF}\``,
+    allowProtected,
+    labelOn: `#${issue}`,
+  });
 
-  const { loop, workflow } = io.writers(LIMITS);
+  const { loop, workflow } = io.writers(allowProtected ? { ...LIMITS, addLabel: LIMITS.addLabel + 1 } : LIMITS);
   const state: Published = { pushed: false, requested: false };
   const record = (): void => io.outputs.writeJson("published.json", state);
   record();
@@ -109,6 +121,20 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const pr = await openPullRequest(inputs, issue, loop);
   state.pr = pr;
   record();
+
+  // The maintainer's permission for protected paths, carried from the issue
+  // onto its pull request (#891), so the review and fix rounds there may
+  // change what the issue allowed. Carried only onto the pull request this run
+  // opened: one that merely says `Closes #N` could be anyone's. Before the
+  // review is asked for, so the rounds it starts read it; tolerated, since a
+  // pull request without it only refuses a later push of a protected path,
+  // naming the label.
+  if (allowProtected) {
+    await tolerated(
+      inWriteLog(`Could not add \`${ALLOW_PROTECTED_LABEL}\` to PR #${pr}; add it by hand for its fix rounds to change protected paths.`),
+      () => workflow.addLabel(pr, ALLOW_PROTECTED_LABEL),
+    );
+  }
 
   // The rescue, only once the pull request holds what it resumed from: a
   // failed open leaves `published.json` with no `pr`, the retry cuts `BRANCH`
@@ -237,8 +263,10 @@ const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void>
  * `agent:review`, with the loop's token; the link on the issue; and two
  * label removals, `agent:implement` off the issue and `agent:review` off the
  * pull request before it goes on. Anything else is refused and stops it.
+ * Where the issue carried `agent:allow-protected`, one label more: that one,
+ * on the pull request it opened.
  */
-const LIMITS: Limits = { pushRef: 1, deleteRef: 1, openPullRequest: 1, addLabel: 1, comment: 1, removeLabel: 2 };
+const LIMITS = { pushRef: 1, deleteRef: 1, openPullRequest: 1, addLabel: 1, comment: 1, removeLabel: 2 } as const satisfies Limits;
 
 /** A file read for being there, and nothing more: the bundle's bytes are git's to check. */
 const present: Parser<true> = () => true;

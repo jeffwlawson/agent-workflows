@@ -1680,6 +1680,8 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
         RESCUE_BRANCH: rescueBranch,
         AGENT_RESULT: agent.result,
         CHECKOUT: publishCheckout,
+        // The gate job's `allow-protected` (#891), as its glue copies it.
+        ALLOW_PROTECTED: gate["allowProtected"],
         FIX_DIR: fixDir,
         BUNDLE_DIR: bundleDir,
       },
@@ -1979,6 +1981,8 @@ const runUpdateBranch = async (job: UpdateBranchJob, edges: JobEdges): Promise<r
           BASE_SHA: base,
           AGENT_RESULT: agent.result,
           CHECKOUT: publishCheckout,
+          // The gate job's `allow-protected` (#891), as its glue copies it.
+          ALLOW_PROTECTED: gate["allowProtected"],
           UPDATE_BRANCH_DIR: runnerDir,
           BUNDLE_DIR: bundleDir,
         },
@@ -2267,6 +2271,8 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
           BRANCH: branch,
           BASE_SHA: base,
           BRANCH_TIP: gate["tip"],
+          // The gate job's `allow-protected` (#891), as its glue copies it.
+          ALLOW_PROTECTED: gate["allowProtected"],
           RESCUE_BRANCH: rescueBranch,
           CHECKOUT: publishCheckout,
           BUNDLE_DIR: bundleDir,
@@ -2663,6 +2669,8 @@ const runImplementPrd = async (job: ImplementPrdJob, edges: JobEdges): Promise<r
         BASE_SHA: head,
         SUB: sub,
         RESCUE_BRANCH: rescueBranch,
+        // The gate job's `allow-protected` (#891), as its glue copies it.
+        ALLOW_PROTECTED: gate["allowProtected"],
       },
       edges.runDir,
       publishLimit.signal,

@@ -657,6 +657,7 @@ has is a **column**:
 | `agent:implement` on a PRD parent | **cursor** | each run, as it ends, and put back by review's advance when a slice round on the PRD PR ends on an approval, which never happens after the final review |
 | `agent:follow-ups` on a pull request | **marker, removed on success** | the filing run, on any run that reached a verdict — or you, to opt out |
 | `agent:merge` on a pull request | **armed until merged or disarmed** | the merge; a disarm, where the head gained anything but a clean merge of its base; a refusal or a stopped run; or you, to take the decision back |
+| `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission, which no run takes off** | you; the loop only copies it from an issue onto the pull request `implement` opens for it (*Letting the agent change workflows*, below) |
 
 **Fill the column in when you add a label.** Written as prose this said "consumed on entry, except
 on a PRD parent, and also except for the marker" — which is read as "consumed on entry", and the
@@ -835,6 +836,43 @@ gh label create "needs-triage"     --color D93F0B --description "Maintainer need
   differently gets a stub labelled `needs-triage` beside its own vocabulary rather than inside it;
   relabelling on arrival is a triage rule, not a configuration. This is the one place the two
   vocabularies above touch automatically.
+
+### Letting the agent change workflows: `agent:allow-protected`
+
+An agent's push that changes `.github/workflows/`, `.github/actions/` or `.claude/` is refused
+before anything is written, unless this label is on where the run reads it. Those paths run outside
+the agent's sandbox: a workflow with your secrets on its next event, an action inside one, and the
+hooks in `.claude/settings.json` that Claude Code runs in the next `review` or `fix`. The refusal
+names each path and the label, and `agent:blocked` goes on as for any failed run.
+
+```bash
+gh label create "agent:allow-protected" --color B60205 --description "A maintainer lets the agent change .github/workflows, .github/actions or .claude here."
+```
+
+- **Where it is read.** By the gate, as the run is claimed, out of the agent's reach: on the
+  **issue** for `implement`; on the **sub-issue** being built, or on the **PRD** for every slice, for
+  `implement-prd`; on the **pull request** for `fix` and `update-branch`. Add it where you want the
+  permission, before the run's label.
+- **What carries it on.** Where the issue carried it, `implement` adds it to the pull request it
+  opens, so that pull request's automatic `review` → `fix` rounds may change the same paths. It is
+  never copied onto a pull request the run did not open, and `implement-prd` never copies a
+  sub-issue's onto the PRD PR: a slice's permission is that slice's.
+- **A merge of the base is not the agent's change.** `update-branch` counts a protected path only
+  where its resolution differs from both the pull request's head and the base it merged, so a
+  workflow your base branch changed comes in without the label.
+- **No run adds it otherwise or takes it off**, and `doctor` demands none of it: without it the
+  loop refuses the push, which is the safe default. `init` creates and recolours it, and the
+  service's dispatcher converges it on every repository it serves.
+- **A rescue is not a push.** A stopped run's commits are saved on its rescue branch whatever
+  they change, since nothing runs from there.
+
+**A test skipped unconditionally is refused the same way, with no label to allow it.** A line an
+agent's commits add to a test file that turns a test off on every run (`it.skip(`, `test.skip(`,
+`describe.skip(`, `xit(`, `xtest(`, `xdescribe(`, `test.fixme(`, `skipIf(true)`,
+`@pytest.mark.skip`, `@unittest.skip`, a Go `t.Skip` outside a condition, Rust's `#[ignore]`) stops
+the push, naming the file, the line and the pattern. A skip that names its condition
+(`it.skipIf(cond)`, `@pytest.mark.skipif(...)`) is the review's to judge, and no comment beside a
+skip lets it through, since the agent would write that too. A skip you want, you push yourself.
 
 ---
 

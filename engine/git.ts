@@ -212,9 +212,17 @@ export interface GitReader {
   isAncestor(ancestor: string, commit: string): Promise<boolean>;
   /**
    * Every path under `under` that `to` changes from `from`, in git's order:
-   * which files a commit touches there. Both have to be in the repository.
+   * which files a commit touches there. A rename is both of its paths, so a
+   * file moved out of `under` is named as surely as one deleted there. Both
+   * have to be in the repository.
    */
   changedPaths(from: string, to: string, under: string): Promise<readonly string[]>;
+  /**
+   * The file at `path` as `commit` holds it, byte for byte as text, read from
+   * the object store with no text conversion. Both have to be in the
+   * repository.
+   */
+  fileAt(commit: string, path: string): Promise<string>;
   /**
    * The commits of `head`'s first-parent history that `base`'s lacks, newest
    * first, as `git log --first-parent` lists them, each with the values of
@@ -303,7 +311,10 @@ export const gitReader = (repository: GitRepository): GitReader => {
       }
     },
     changedPaths: async (from, to, under) =>
-      (await git(["diff", "--name-only", "-z", from, to, "--", under])).split("\0").filter((p) => p !== ""),
+      (await git(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to, "--", under]))
+        .split("\0")
+        .filter((p) => p !== ""),
+    fileAt: async (commit, path) => await git(["cat-file", "blob", `${commit}:${path}`]),
     firstParentLog: async (base, head, keys) => {
       // A unit separator between fields, a group separator between a key's
       // values and a record separator between commits: none can be in a sha,

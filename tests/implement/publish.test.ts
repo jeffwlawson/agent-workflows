@@ -8,7 +8,7 @@ import { publish } from "../../implement/publish.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { renderPullRequestFrame } from "../../shared/pr-frame.js";
-import { IMPLEMENT_LABEL, REVIEW_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL } from "../../shared/record.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
 /**
@@ -79,6 +79,7 @@ afterEach(() => {
 type Inputs = Parameters<typeof publish>[0];
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  ALLOW_PROTECTED: "false",
   OUTPUT_DIR: path.join(root, "out"),
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",
@@ -227,6 +228,41 @@ describe("implement:publish on a bundle that checks out", () => {
 });
 
 /**
+ * #891: the issue's permission for protected paths, carried onto the pull
+ * request this run opened, so the review and fix rounds there may change what
+ * the issue allowed, and onto no other.
+ */
+describe("implement:publish carries agent:allow-protected onto the PR it opened", () => {
+  it("pushes the protected change, and adds the label to the new PR before the review is asked for", async () => {
+    git = fakeGit({ bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] }, history: { [TIP]: [BASE, TIP] }, changed: { [`${BASE} ${TIP}`]: [".claude/settings.json"] } });
+
+    await run(INPUTS({ ALLOW_PROTECTED: "true" }));
+
+    expect(github.branches.get(BRANCH)).toBe(TIP);
+    expect(writes()).toEqual(["loop pushRef", "loop openPullRequest", "workflow addLabel", "workflow comment", "loop removeLabel", "loop removeLabel", "loop addLabel"]);
+    expect(made?.writes[2]?.args).toEqual([1, ALLOW_PROTECTED_LABEL]);
+    expect(opened()?.labels).toEqual([ALLOW_PROTECTED_LABEL, REVIEW_LABEL]);
+    expect(asked).toEqual({ pushRef: 1, deleteRef: 1, openPullRequest: 1, addLabel: 2, comment: 1, removeLabel: 2 });
+  });
+
+  it("adds no label where the issue carried none", async () => {
+    await run();
+
+    expect(opened()?.labels).toEqual([REVIEW_LABEL]);
+  });
+
+  it("warns, and still asks for the review, where the label cannot be added", async () => {
+    github.fails = (write) => write.type === "addLabel" && write.token === "workflow";
+
+    await run(INPUTS({ ALLOW_PROTECTED: "true" }));
+
+    expect(opened()?.labels).toEqual([REVIEW_LABEL]);
+    expect(warnings()[0]).toMatch(/^::warning::Could not add `agent:allow-protected` to PR #1; add it by hand/);
+    expect(files.get("published.json")).toMatchObject({ requested: true });
+  });
+});
+
+/**
  * A run that pushed leaves no rescue branch behind (#270): what it resumed
  * from is in what it pushed. Deleted once the pull request is open, under a
  * lease on its tip as read, and never a reason to stop.
@@ -368,10 +404,32 @@ describe("implement:publish's bundle check", () => {
     await refuses("The agent's commits don't build on `main` as this run found it, so nothing was pushed.");
   });
 
+  /** #891: without the issue's permission, a change to a protected path is pushed nowhere, and the refusal names where to add it. */
+  it("refuses a bundle changing a protected path where the issue carries no agent:allow-protected", async () => {
+    git = fakeGit({ bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] }, history: { [TIP]: [BASE, TIP] }, changed: { [`${BASE} ${TIP}`]: [".github/workflows/release.yml"] } });
+
+    await refuses(
+      `The agent's commits change protected paths, \`.github/workflows/release.yml\`, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`${ALLOW_PROTECTED_LABEL}\` to #${ISSUE}.`,
+    );
+  });
+
+  it("refuses a bundle adding an unconditional skip, whatever the issue allows", async () => {
+    git = fakeGit({
+      bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+      history: { [TIP]: [BASE, TIP] },
+      commits: { [TIP]: [{ sha: TIP, message: "test\n", added: [{ path: "tests/test_widget.py", lines: [{ line: 4, text: "@pytest.mark.skip" }] }] }] },
+    });
+
+    await expect(run(INPUTS({ ALLOW_PROTECTED: "true" }))).rejects.toThrow(
+      `The agent's commits skip tests unconditionally, \`@pytest.mark.skip\` at \`tests/test_widget.py\` line 4 (commit ${TIP.slice(0, 7)}), so nothing was pushed.`,
+    );
+    expect(made).toBeUndefined();
+  });
+
   it("checks the bundle against the gate's base commit, never the base branch's tip now", async () => {
     await run();
 
-    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${BASE} ${TIP}`, `newCommits ${TIP} ${BASE}`]);
+    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${BASE} ${TIP}`, `newCommits ${TIP} ${BASE}`, `changedPaths ${BASE} ${TIP} .`]);
   });
 });
 

@@ -427,9 +427,15 @@ export const SERVICE_LABEL_SPECS: readonly LabelSpec[] = [
  * (`agent:follow-ups`, `pr-follow-up` and `needs-triage`), since the service
  * answers follow-ups everywhere, and without them `follow-ups:file` files
  * its stubs unlabelled, where the next merge's duplicate check cannot see
- * them. `doctor` still only advises the second half.
+ * them; and `agent:allow-protected` (#891), which every agent that pushes
+ * reads, so a maintainer finds it in the label list to add. `doctor` still
+ * only advises the second half.
  */
-export const CONVERGED_LABEL_SPECS: readonly LabelSpec[] = [...SERVICE_LABEL_SPECS, ...(ADVISORY_LABELS["follow-ups"] ?? [])];
+export const CONVERGED_LABEL_SPECS: readonly LabelSpec[] = [
+  ...SERVICE_LABEL_SPECS,
+  ...(ADVISORY_LABELS["implement"] ?? []),
+  ...(ADVISORY_LABELS["follow-ups"] ?? []),
+];
 
 /**
  * The trigger labels a scan lists on open items (#581): every one but

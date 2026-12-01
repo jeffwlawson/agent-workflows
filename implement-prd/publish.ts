@@ -127,7 +127,12 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     if (bundled["branch.bundle"] === undefined) {
       throw new Error("The agent's job finished without handing over its commits, so nothing was pushed.");
     }
-    const tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, started, "pushed", `\`${branch}\``);
+    const tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, started, {
+      unless: "pushed",
+      on: `\`${branch}\``,
+      allowProtected: inputs.ALLOW_PROTECTED === "true",
+      labelOn: `sub-issue #${sub} or the PRD #${parent}`,
+    });
     fetched = await fetchBase(io, base, "to tell the agent's commits from its, so nothing was pushed");
     let marked;
     try {

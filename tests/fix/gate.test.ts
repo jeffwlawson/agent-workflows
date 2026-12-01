@@ -5,7 +5,7 @@ import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../fix/gate.js";
 import type { CommandIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL } from "../../shared/record.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
 /**
@@ -233,7 +233,7 @@ describe("fix:gate claims a pull request it works on", () => {
     expect(writes()).toEqual([`workflow addLabel ${FIX_LABEL}`, `workflow removeLabel ${BLOCKED_LABEL}`]);
     expect(labels()).toEqual([FIX_LABEL]);
     expect(comments()).toEqual([]);
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
     expect(made?.entries.map((e) => e.token)).toEqual(["workflow", "workflow"]);
   });
 
@@ -258,7 +258,7 @@ describe("fix:gate claims a pull request it works on", () => {
 
     await run();
 
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 
   it("limits itself to the writes a gate makes", async () => {
@@ -278,7 +278,7 @@ describe("fix:gate waits for a review's posting to finish", () => {
   it("goes straight on where no review is posting", async () => {
     await run();
 
-    expect(reads.filter((r) => r.method === "pullRequest")).toHaveLength(1);
+    expect(reads.filter((r) => r.method === "pullRequest")).toHaveLength(2);
     expect(logged).toContain(`No review is posting on PR #${PR}.`);
   });
 
@@ -297,10 +297,10 @@ describe("fix:gate waits for a review's posting to finish", () => {
 
     await run(INPUTS(), waiting);
 
-    expect(looked).toBe(3);
+    expect(looked).toBe(4);
     expect(logged.filter((l) => l.includes("waiting for the review's posting job"))).toHaveLength(2);
     expect(logged.some((l) => l.startsWith("::warning::"))).toBe(false);
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 
   /** "Could not tell" is not "nothing is posting". */
@@ -317,7 +317,7 @@ describe("fix:gate waits for a review's posting to finish", () => {
 
     await run(INPUTS(), flaky);
 
-    expect(looked).toBe(2);
+    expect(looked).toBe(3);
     expect(logged).toContain(`No review is posting on PR #${PR}.`);
   });
 
@@ -330,7 +330,7 @@ describe("fix:gate waits for a review's posting to finish", () => {
     expect(logged.find((l) => l.startsWith("::warning::"))).toBe(
       `::warning::\`${REVIEW_LABEL}\` is still on PR #${PR} (or its labels could not be read) after 0 seconds, so this run goes on without waiting for a review to finish posting. If a review was posting, this run may not see its findings or its verdict.`,
     );
-    expect(decided).toEqual({ proceed: "true" });
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 
   /** A label that is not `agent:review` but contains it is not a review posting. */
@@ -339,11 +339,38 @@ describe("fix:gate waits for a review's posting to finish", () => {
 
     await run();
 
-    expect(reads.filter((r) => r.method === "pullRequest")).toHaveLength(1);
+    expect(reads.filter((r) => r.method === "pullRequest")).toHaveLength(2);
   });
 });
 
 describe("fix:gate's decision", () => {
+  /**
+   * #891: the maintainer's permission for protected paths is the pull
+   * request's own, read as the run is claimed, and handed to publish.
+   */
+  it("hands on that the pull request carries agent:allow-protected", async () => {
+    github.pullRequests.get(PR)?.labels.push(ALLOW_PROTECTED_LABEL);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true" });
+  });
+
+  it("fails, naming the pull request, where its labels cannot be read, rather than reading the permission as absent", async () => {
+    let looked = 0;
+    const failing: GitHubReader = {
+      ...reader,
+      pullRequest: async (number) => {
+        looked += 1;
+        if (looked > 1) throw new GitHubError("GET pulls: 502", 502);
+        return reader.pullRequest(number);
+      },
+    };
+
+    await expect(run(INPUTS(), failing)).rejects.toThrow(`Couldn't read PR #${PR}'s labels, so nothing was started.`);
+    expect(decided).toEqual({ proceed: "true" });
+  });
+
   /**
    * A cancel reaches Node as a signal, which ends it without running a
    * `finally`: so the decision is on disk before the probe and the wait, and
@@ -369,7 +396,7 @@ describe("fix:gate's decision", () => {
 
     await run(INPUTS(), watching);
 
-    expect(seen).toEqual([{ proceed: "true" }, { proceed: "true" }]);
+    expect(seen).toEqual([{ proceed: "true" }, { proceed: "true" }, { proceed: "true" }]);
   });
 
   /** No decision at all is the third value of `refused`, empty: a gate that died before deciding. */

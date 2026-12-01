@@ -5,15 +5,19 @@ import { describe, issueNumber, tolerated } from "../shared/command-helpers.js";
 import type { CommandIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { BLOCKED_LABEL, closingReference, IMPLEMENT_LABEL, issueBranch } from "../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, closingReference, IMPLEMENT_LABEL, issueBranch } from "../shared/record.js";
 
 type Declared = (typeof COMMANDS)["implement:gate"];
 type Inputs = InputValues<Declared["inputs"]>;
 type Io = CommandIo<Declared["outputs"]>;
 
-/** What `gate.json` holds: the decision, and once read, the branch, the base and the branch's tip. */
+/**
+ * What `gate.json` holds: the decision, and once read, whether the issue
+ * carries `agent:allow-protected`, the branch, the base and the branch's tip.
+ */
 interface Decided {
   proceed?: "true" | "false";
+  allowProtected?: "true" | "false";
   branch?: string;
   base?: string;
   tip?: string;
@@ -24,8 +28,9 @@ interface Decided {
  * job, in the order it settles it, before anything is checked out, so a
  * refusal costs no checkout and no install. Whether this run goes ahead,
  * said on the issue where it does not; the permission probe; `agent:blocked`
- * off; the start comment; and the facts the later jobs build on: the branch's
- * name, the commit `BASE_REF` is at, and the branch's current tip.
+ * off; the start comment; and the facts the later jobs build on: whether the
+ * issue carries `agent:allow-protected` (#891), the branch's name, the commit
+ * `BASE_REF` is at, and the branch's current tip.
  *
  * `gate.json` is its decision, `proceed`, which the adapter copies into the
  * job's `refused`, written as soon as it is decided and again however this
@@ -66,7 +71,10 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
       record({ proceed: "false" });
       return;
     }
-    record({ proceed: "true" });
+    // Read with the decision, from the issue as the pre-flight read it, so the
+    // permission publish holds the push to (#891) is the issue's when the run
+    // was claimed, never one the agent's job could add.
+    record({ proceed: "true", allowProtected: outcome.allowProtected ? "true" : "false" });
 
     // **The permission probe**: the label write a short token feels first,
     // ahead of the agent pass it would otherwise spend. It adds the label
@@ -108,7 +116,7 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
 
 /** What the pre-flight came to: go ahead, defer to `implement-prd` silently, or refuse on the issue. */
 type Preflight =
-  | { readonly kind: "proceed"; readonly blocked: boolean }
+  | { readonly kind: "proceed"; readonly blocked: boolean; readonly allowProtected: boolean }
   | { readonly kind: "defer"; readonly line: string }
   | ({ readonly kind: "refuse" } & Refusal);
 
@@ -204,7 +212,7 @@ const preflight = async (issue: number, state: string, github: GitHubReader): Pr
       blocked: false,
     };
   }
-  return { kind: "proceed", blocked: shape.labels.includes(BLOCKED_LABEL) };
+  return { kind: "proceed", blocked: shape.labels.includes(BLOCKED_LABEL), allowProtected: shape.labels.includes(ALLOW_PROTECTED_LABEL) };
 };
 
 /**

@@ -6,6 +6,7 @@ import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { showBuilding } from "../shared/progress-list.js";
 import {
+  ALLOW_PROTECTED_LABEL,
   BLOCKED_LABEL,
   IMPLEMENT_LABEL,
   PRD_STARTED_MARK,
@@ -39,6 +40,8 @@ type Io = CommandIo<Declared["outputs"]>;
  */
 interface Decided {
   proceed?: "true" | "false";
+  /** Whether `agent:allow-protected` is on the PRD, or on the slice a build run builds (#891). */
+  allowProtected?: "true" | "false";
   decision?: "build" | "open-only" | "finishing";
   prdBranch?: string;
   prdBranchExists?: boolean;
@@ -96,8 +99,18 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
     const { chain, branch, outcome, pr } = ruling;
     const next = outcome.kind === "build" ? chain.next : undefined;
     const approved = outcome.kind === "open-only" ? undefined : outcome.approved;
+    // The permission publish holds the push to (#891): the PRD's, which
+    // covers every slice, or the slice's own, which covers that slice alone,
+    // read as the run is claimed, where the agent's job cannot reach.
+    const allowed =
+      ruling.labels.includes(ALLOW_PROTECTED_LABEL) ||
+      (next !== undefined &&
+        (await read(`the labels of sub-issue #${next.subIssue.number}`, () => io.github.issueShape(next.subIssue.number))).labels.includes(
+          ALLOW_PROTECTED_LABEL,
+        ));
     record({
       proceed: "true",
+      allowProtected: allowed ? "true" : "false",
       decision: outcome.kind,
       prdBranch: branch.name,
       prdBranchExists: branch.tip !== "",
@@ -136,6 +149,8 @@ type Ruling =
   | { readonly kind: "refuse"; readonly sentence: string; readonly blocked: boolean }
   | {
       readonly kind: "proceed";
+      /** The PRD's labels, as the pre-flight read them. */
+      readonly labels: readonly string[];
       readonly chain: Chain;
       readonly branch: Branch;
       readonly pr: PrdPullRequest | undefined;
@@ -281,7 +296,7 @@ const preflight = async (parent: number, inputs: Inputs, io: Io): Promise<Ruling
     const sentence = blockerRefusal(blockers);
     if (sentence !== undefined) return { kind: "refuse", sentence, blocked: true };
   }
-  return { kind: "proceed", chain, branch, pr, outcome };
+  return { kind: "proceed", labels: shape.labels, chain, branch, pr, outcome };
 };
 
 /**

@@ -5,7 +5,7 @@ import { describe, pullRequestNumber, seconds, tolerated } from "../shared/comma
 import type { CommandIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { BLOCKED_LABEL, FIX_LABEL } from "../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL } from "../shared/record.js";
 import { waitForReviewPosting } from "../shared/review-posting.js";
 
 type Declared = (typeof COMMANDS)["fix:gate"];
@@ -15,8 +15,9 @@ type Io = CommandIo<Declared["outputs"]>;
 /**
  * `fix:gate` (#470): everything the gate job settles before the agent's job,
  * in the order it settles it. Whether this run goes ahead, said on the pull
- * request where it does not; the permission probe; `agent:blocked` off; and
- * the wait for a review's posting to finish.
+ * request where it does not; the permission probe; `agent:blocked` off; the
+ * wait for a review's posting to finish; and whether the pull request carries
+ * `agent:allow-protected` (#891).
  *
  * `gate.json` is its decision, `proceed`, `true` or `false`, which the
  * adapter copies into the job's `refused`. It is written as soon as it is
@@ -34,7 +35,7 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
   const pr = pullRequestNumber(inputs.PR_NUMBER);
   const waitSeconds = seconds(inputs.POST_WAIT_SECONDS, "POST_WAIT_SECONDS");
   const pollSeconds = seconds(inputs.POST_POLL_SECONDS, "POST_POLL_SECONDS");
-  const decided: { proceed?: "true" | "false" } = {};
+  const decided: { proceed?: "true" | "false"; allowProtected?: "true" | "false" } = {};
   // Written the moment it is decided, and again however this ends: a cancel
   // reaches Node as a signal, which ends the process without running a
   // `finally`, so a decision written only there is lost to one landing in the
@@ -72,6 +73,19 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
     await tolerated(undefined, () => workflow.removeLabel(pr, BLOCKED_LABEL));
 
     await waitForReviewPosting(io.github, pr, { waitSeconds, pollSeconds });
+
+    // Whether the pull request carries `agent:allow-protected` (#891), the
+    // permission publish holds the push to, read here, as the run is
+    // claimed, where the agent's job cannot reach. A failed read fails the
+    // run: read as "not on", it would refuse a push the maintainer allowed.
+    let labels: readonly string[];
+    try {
+      labels = (await io.github.pullRequest(pr)).labels;
+    } catch (error) {
+      throw new Error(`Couldn't read PR #${pr}'s labels, so nothing was started. ${describe(error)}`, { cause: error });
+    }
+    decided.allowProtected = labels.includes(ALLOW_PROTECTED_LABEL) ? "true" : "false";
+    io.outputs.writeJson("gate.json", decided);
   } finally {
     io.outputs.writeJson("gate.json", decided);
   }

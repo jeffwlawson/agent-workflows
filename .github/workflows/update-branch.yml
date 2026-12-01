@@ -162,6 +162,10 @@ jobs:
       status: ${{ steps.merged.outputs.status }}
       base: ${{ steps.merged.outputs.base }}
       conflicts: ${{ steps.merged.outputs.conflicts }}
+      # Whether `agent:allow-protected` is on the pull request (#891), `true` or
+      # `false`: the permission publish holds a push that changes a
+      # protected path to, read by the gate, where the agent cannot reach.
+      allow-protected: ${{ steps.state.outputs.allowProtected }}
       started: ${{ steps.clock.outputs.started }}
       # The sentence a command in this job failed with, where it failed after
       # claiming the run (the probe, or the merge's fetch), for the failure
@@ -525,6 +529,32 @@ jobs:
           scope: "@jeffwlawson"
           package-manager-cache: false
 
+      # **Drop sudo** (#891), last before the agent starts, once the toolchain,
+      # the adopter's setup and Claude Code are installed, which may need root:
+      # the runner's passwordless `sudo` would let the agent read every process
+      # on this runner and leave something behind for a later step, and the
+      # docker socket is root by another door. So every `NOPASSWD` entry in the
+      # sudoers files goes, the socket becomes root's alone where there is one,
+      # the cached credential is dropped, and the step fails unless `sudo -n
+      # true` now does. Linux only, where the hosted runner's `sudo` is
+      # passwordless; nothing after it in this job needs root.
+      - name: Drop sudo
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -S /var/run/docker.sock ]; then
+            sudo chown root:root /var/run/docker.sock
+            sudo chmod 0600 /var/run/docker.sock
+          fi
+          sudo sh -c 'find /etc/sudoers.d -type f -exec grep -l NOPASSWD {} + | xargs -r rm -f --; sed -i "/NOPASSWD/d" /etc/sudoers'
+          sudo -k
+          if sudo -n true 2>/dev/null; then
+            echo "::error::sudo still runs without a password after dropping it, so nothing after this step runs."
+            exit 1
+          fi
+          echo "sudo -n true fails: passwordless sudo is gone."
+
       - name: Resolve conflicts
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -874,6 +904,7 @@ jobs:
           STATUS: ${{ needs.gate.outputs.status }}
           BASE_SHA: ${{ needs.gate.outputs.base }}
           AGENT_RESULT: ${{ needs.update-branch.result }}
+          ALLOW_PROTECTED: ${{ needs.gate.outputs.allow-protected }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.20 -- agent-workflows update-branch:publish
 
       # Every other ending, and the label however the run ended (#485): the

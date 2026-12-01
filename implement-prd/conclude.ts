@@ -300,7 +300,7 @@ const rescueCommits = async (inputs: Inputs, io: Io, loop: Writer, bundled: bool
   }
   let tip: string;
   try {
-    tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.PRD_BRANCH, inputs.BASE_SHA, "rescued", `\`${inputs.PRD_BRANCH}\``);
+    tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.PRD_BRANCH, inputs.BASE_SHA, { unless: "rescued", on: `\`${inputs.PRD_BRANCH}\`` });
   } catch (error) {
     console.log(`::warning::${describe(error)}`);
     // A secret is said in the comment, so its commits are not taken for none (#890).

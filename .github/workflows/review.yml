@@ -372,6 +372,32 @@ jobs:
         run: |
           ${{ inputs.setup }}
 
+      # **Drop sudo** (#891), last before the pull request's tests run, once the
+      # toolchain and the adopter's setup are installed, which may need root:
+      # the runner's passwordless `sudo` would let the pull request's code read
+      # every process on this runner and leave something behind for a later
+      # step, and the docker socket is root by another door. So every `NOPASSWD`
+      # entry in the sudoers files goes, the socket becomes root's alone where
+      # there is one, the cached credential is dropped, and the step fails
+      # unless `sudo -n true` now does. Linux only, where the hosted runner's
+      # `sudo` is passwordless; nothing after it in this job needs root.
+      - name: Drop sudo
+        if: steps.placed.outputs.status == 'ready' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -S /var/run/docker.sock ]; then
+            sudo chown root:root /var/run/docker.sock
+            sudo chmod 0600 /var/run/docker.sock
+          fi
+          sudo sh -c 'find /etc/sudoers.d -type f -exec grep -l NOPASSWD {} + | xargs -r rm -f --; sed -i "/NOPASSWD/d" /etc/sudoers'
+          sudo -k
+          if sudo -n true 2>/dev/null; then
+            echo "::error::sudo still runs without a password after dropping it, so nothing after this step runs."
+            exit 1
+          fi
+          echo "sudo -n true fails: passwordless sudo is gone."
+
       # The command reaches the shell through `env:`, so its exit code can be
       # kept: a failing test is the result this job is looking for, not a
       # failure of the job. A report left in the merge-base's tree is removed
@@ -926,6 +952,32 @@ jobs:
           registry-url: https://npm.pkg.github.com
           scope: "@jeffwlawson"
           package-manager-cache: false
+
+      # **Drop sudo** (#891), last before the agent starts, once the toolchain,
+      # the adopter's setup and Claude Code are installed, which may need root:
+      # the runner's passwordless `sudo` would let the agent read every process
+      # on this runner and leave something behind for a later step, and the
+      # docker socket is root by another door. So every `NOPASSWD` entry in the
+      # sudoers files goes, the socket becomes root's alone where there is one,
+      # the cached credential is dropped, and the step fails unless `sudo -n
+      # true` now does. Linux only, where the hosted runner's `sudo` is
+      # passwordless; nothing after it in this job needs root.
+      - name: Drop sudo
+        if: steps.state.outputs.proceed == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -S /var/run/docker.sock ]; then
+            sudo chown root:root /var/run/docker.sock
+            sudo chmod 0600 /var/run/docker.sock
+          fi
+          sudo sh -c 'find /etc/sudoers.d -type f -exec grep -l NOPASSWD {} + | xargs -r rm -f --; sed -i "/NOPASSWD/d" /etc/sudoers'
+          sudo -k
+          if sudo -n true 2>/dev/null; then
+            echo "::error::sudo still runs without a password after dropping it, so nothing after this step runs."
+            exit 1
+          fi
+          echo "sudo -n true fails: passwordless sudo is gone."
 
       - name: Run review agent
         if: steps.state.outputs.proceed == 'true'

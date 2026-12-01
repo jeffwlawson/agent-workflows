@@ -117,6 +117,7 @@ const handOver = (over: Partial<Record<string, unknown>> = {}): void => {
 type Inputs = Parameters<typeof publish>[0];
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  ALLOW_PROTECTED: "false",
   OUTPUT_DIR: path.join(fixDir, "out"),
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",
@@ -216,7 +217,7 @@ describe("fix:publish writes in today's order", () => {
     expect(writes().find((w) => w.type === "pushRef")?.args).toEqual([
       { ref: `refs/heads/${BRANCH}`, commit: TIP, lease: { tip: HEAD } },
     ]);
-    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${TIP}`, `newCommits ${TIP} ${HEAD}`]);
+    expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${TIP}`, `newCommits ${TIP} ${HEAD}`, `changedPaths ${HEAD} ${TIP} .`]);
   });
 
   it("replies into every thread it reported on and resolves none", async () => {
@@ -438,6 +439,73 @@ describe("fix:publish refuses a hand-over it cannot trust, before its first writ
 
       await expect(run()).rejects.toThrow(`GitHub token (the message of commit ${TIP.slice(0, 7)})`);
       expect(made).toBeUndefined();
+    });
+
+    /** #891: a change that runs outside the agent's sandbox is pushed only where a maintainer allowed it on the PR. */
+    it("refuses one changing a protected path where the PR carries no agent:allow-protected, naming the paths and the label", async () => {
+      bundle();
+      handOver();
+      git = fakeGit({
+        bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+        history: { [TIP]: [HEAD, TIP] },
+        changed: { [`${HEAD} ${TIP}`]: ["src/a.ts", ".github/workflows/ci.yml", ".claude/settings.json"] },
+      });
+
+      await expect(run()).rejects.toThrow(
+        `The agent's commits change protected paths, \`.github/workflows/ci.yml\` and \`.claude/settings.json\`, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`agent:allow-protected\` to PR #${PR}.`,
+      );
+      expect(made).toBeUndefined();
+      expect(github.branches.get(BRANCH)).toBe(HEAD);
+    });
+
+    it("pushes one changing a protected path where the PR carries agent:allow-protected", async () => {
+      bundle();
+      handOver();
+      git = fakeGit({
+        bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+        history: { [TIP]: [HEAD, TIP] },
+        changed: { [`${HEAD} ${TIP}`]: [".github/actions/setup/action.yml"] },
+      });
+
+      await run(INPUTS({ ALLOW_PROTECTED: "true" }));
+
+      expect(github.branches.get(BRANCH)).toBe(TIP);
+      expect(git.calls).not.toContain(`changedPaths ${HEAD} ${TIP} .`);
+    });
+
+    /** #891: no label and no comment lets an unconditional skip through. */
+    it.each(["false", "true"] as const)("refuses one adding an unconditional test skip, with ALLOW_PROTECTED %s, naming the file, line and pattern", async (allowed) => {
+      bundle();
+      handOver();
+      git = fakeGit({
+        bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+        history: { [TIP]: [HEAD, TIP] },
+        commits: {
+          [TIP]: [{ sha: TIP, message: "test: later\n", added: [{ path: "tests/a.test.ts", lines: [{ line: 9, text: '  it.skip("works", () => { // allow-skip' }] }] }],
+        },
+      });
+
+      await expect(run(INPUTS({ ALLOW_PROTECTED: allowed }))).rejects.toThrow(
+        `The agent's commits skip tests unconditionally, \`it.skip(\` at \`tests/a.test.ts\` line 9 (commit ${TIP.slice(0, 7)}), so nothing was pushed.`,
+      );
+      expect(made).toBeUndefined();
+      expect(github.branches.get(BRANCH)).toBe(HEAD);
+    });
+
+    it("pushes one adding a conditional skip", async () => {
+      bundle();
+      handOver();
+      git = fakeGit({
+        bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+        history: { [TIP]: [HEAD, TIP] },
+        commits: {
+          [TIP]: [{ sha: TIP, message: "test\n", added: [{ path: "tests/a.test.ts", lines: [{ line: 9, text: 'it.skipIf(process.platform === "win32")("works", () => {' }] }] }],
+        },
+      });
+
+      await run();
+
+      expect(github.branches.get(BRANCH)).toBe(TIP);
     });
 
     it("refuses one that does not build on the head the run started from", async () => {

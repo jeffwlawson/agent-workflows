@@ -12,7 +12,7 @@ import type { COMMANDS } from "../../shared/contract.js";
 import type { InputValues } from "../../shared/env.js";
 import { renderPullRequestFrame } from "../../shared/pr-frame.js";
 import { renderPrdStatus, renderProgressList, statusBlock, type ProgressInputs } from "../../shared/progress-list.js";
-import { CATCH_UP_TRAILER, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, REVIEW_LABEL, SLICE_TRAILER } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, CATCH_UP_TRAILER, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, REVIEW_LABEL, SLICE_TRAILER } from "../../shared/record.js";
 import { sliceRanges, type BranchCommit } from "../../shared/slice-ranges.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
@@ -196,6 +196,7 @@ afterEach(() => {
 });
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  ALLOW_PROTECTED: "false",
   OUTPUT_DIR: "/out",
   GH_REPO: REPO,
   GH_TOKEN: TOKEN,
@@ -497,6 +498,50 @@ describe("implement-prd:publish refuses before it writes", { timeout: CEILING },
     await expect(run()).rejects.toThrow(`The agent's commits don't build on \`${PRD_BRANCH}\` as this run found it, so nothing was pushed.`);
     expect(remoteTip(PRD_BRANCH)).toBe(tip);
     expect(made).toBeUndefined();
+  });
+
+  /**
+   * #891: in a real checkout, a slice changing a workflow is pushed only on
+   * the slice's or the PRD's permission, and the label is never copied onto
+   * the PRD PR, so it covers the next slice only where the PRD carries it.
+   */
+  it("refuses a slice changing a protected path without agent:allow-protected, naming the sub-issue and the PRD", async () => {
+    fs.mkdirSync(path.join(agent, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(agent, ".github", "workflows", "ci.yml"), "on: push\n");
+    git(agent, "add", ".github");
+    git(agent, "commit", "--quiet", "-m", "ci: a workflow");
+    bundle();
+
+    await expect(run()).rejects.toThrow(
+      `The agent's commits change protected paths, \`.github/workflows/ci.yml\`, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`${ALLOW_PROTECTED_LABEL}\` to sub-issue #${SUB} or the PRD #${PARENT}.`,
+    );
+    expect(remoteTip(PRD_BRANCH)).toBe(tip);
+    expect(made).toBeUndefined();
+  });
+
+  it("pushes a slice changing a protected path where the gate found agent:allow-protected, and puts the label on no PR", async () => {
+    fs.mkdirSync(path.join(agent, ".claude"), { recursive: true });
+    fs.writeFileSync(path.join(agent, ".claude", "settings.json"), "{}\n");
+    git(agent, "add", ".claude");
+    git(agent, "commit", "--quiet", "-m", "chore: settings");
+    bundle();
+
+    await run(INPUTS({ ALLOW_PROTECTED: "true" }));
+
+    expect(remoteTip(PRD_BRANCH)).not.toBe(tip);
+    expect(prdPr()?.labels).toEqual([REVIEW_LABEL]);
+    expect((made?.writes ?? []).filter((w) => w.type === "addLabel").map((w) => w.args[1])).toEqual([REVIEW_LABEL]);
+  });
+
+  it("refuses a slice adding an unconditional skip in a real checkout, whatever it is allowed", async () => {
+    fs.mkdirSync(path.join(agent, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(agent, "tests", "a.test.ts"), 'import { it } from "vitest";\n\nxit("works", () => {});\n');
+    git(agent, "add", "tests");
+    git(agent, "commit", "--quiet", "-m", "test: later");
+    bundle();
+
+    await expect(run(INPUTS({ ALLOW_PROTECTED: "true" }))).rejects.toThrow(/^The agent's commits skip tests unconditionally, `xit\(` at `tests\/a\.test\.ts` line 3 \(commit [0-9a-f]{7}\), so nothing was pushed\./);
+    expect(remoteTip(PRD_BRANCH)).toBe(tip);
   });
 
   it("pushes a PRD branch the catch-up made and did not push, leased on its not existing", async () => {

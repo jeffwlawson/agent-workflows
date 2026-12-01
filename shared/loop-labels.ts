@@ -1,4 +1,4 @@
-import { MERGE_LABEL, SETUP_CHECK_LABEL } from "./record.js";
+import { ALLOW_PROTECTED_LABEL, MERGE_LABEL, SETUP_CHECK_LABEL } from "./record.js";
 
 /**
  * The loop's own labels, and the one definition of them (#823): `init`
@@ -103,6 +103,18 @@ export const RETIRED_LABELS: readonly string[] = ["agent:in-progress", "agent:au
  * will ever read.
  */
 export const ADVISORY_LABELS: Readonly<Record<string, readonly LabelSpec[]>> = {
+  // A maintainer's permission rather than a run's label (#891): without it a
+  // push that changes a protected path is refused, which is the safe default,
+  // so a repository that never adds it is not broken. Keyed on `implement`,
+  // the caller every install that builds code takes, though `fix` and
+  // `update-branch` read it too.
+  implement: [
+    {
+      name: ALLOW_PROTECTED_LABEL,
+      color: "B60205",
+      description: "A maintainer lets the agent change .github/workflows, .github/actions or .claude here.",
+    },
+  ],
   "follow-ups": [
     {
       name: "agent:follow-ups",

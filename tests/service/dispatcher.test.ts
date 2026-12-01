@@ -43,6 +43,7 @@ import { admit, heldDoor, jobDoor, lanes } from "../../service/worker.js";
 import { STUB_LABELS } from "../../shared/follow-up-plan.js";
 import type { LabelSpec } from "../../shared/loop-labels.js";
 import {
+  ALLOW_PROTECTED_LABEL,
   FIX_LABEL,
   FOLLOW_UPS_LABEL,
   IMPLEMENT_LABEL,
@@ -3291,7 +3292,7 @@ describe("the scan's labels (#823)", () => {
     return found;
   };
 
-  it("converges every trigger label the service answers, the state labels and the follow-ups labels, from the one list", () => {
+  it("converges every trigger label the service answers, the state labels, agent:allow-protected and the follow-ups labels, from the one list", () => {
     expect(CONVERGED_LABEL_SPECS.map((label) => label.name)).toEqual([
       IMPLEMENT_LABEL,
       REVIEW_LABEL,
@@ -3300,6 +3301,8 @@ describe("the scan's labels (#823)", () => {
       MERGE_LABEL,
       SETUP_CHECK_LABEL,
       "agent:blocked",
+      // #891: a maintainer's permission, converged so it is there to add.
+      ALLOW_PROTECTED_LABEL,
       FOLLOW_UPS_LABEL,
       "pr-follow-up",
       "needs-triage",

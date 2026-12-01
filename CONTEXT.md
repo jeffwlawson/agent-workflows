@@ -66,6 +66,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Status door, item | The dispatcher's read-only third HTTP listener and item-grouped live status view (linking an issue and its loop PR by `branchIssue`, or a standalone PR on its own). | worker session (say job) | [The status door](#the-status-door) |
 | Fork guard, author gate | The job-level `if:` keeping a fork's head out of `pull_request_target`; and `isTrustedAuthor`, which decides whose text reaches an agent. | write access (the gate is org-adjacent or better) | [The trust boundary](#the-trust-boundary) |
 | Split | A workflow that runs an agent: a gate, the agent's job with a read-only token, and a publish job on a fresh runner that writes. | | [The agent's own runner](#the-agents-own-runner) |
+| Protected path, `agent:allow-protected` | `.github/workflows/`, `.github/actions/` and `.claude/`, which `publish` pushes no change to unless a maintainer's `agent:allow-protected` is on where the gate reads it; an unconditional test skip is refused at the same seam, with no label to allow it. | a trigger label (no run answers it) | [What publish refuses to push](#what-publish-refuses-to-push) |
 | Catch-up | `implement-prd`'s job that merges the default branch into the PRD branch before any agent runs. | | [The agent's own runner](#the-agents-own-runner) |
 | Loop's identity | Who the loop's writes are made as: its App, then `AGENT_PAT`, then the workflow token, chosen by the token resolver. | | [The loop's identity](#the-loops-identity) |
 | Base-controlled | `pull_request_target` reads workflow YAML from the default branch while checking out the PR head. | `@main` in a `uses:` | [Base-controlled](#base-controlled-and-what-that-now-depends-on) |
@@ -828,9 +829,8 @@ The dispatcher also writes the record in one place beside its stopped comment: e
 and an `installation` or `installation_repositories` event that adds repositories, **converges the
 loop's labels** (#823) on each repository it serves, before that repository's labelled items are
 read: every trigger label the service answers and the state labels (`SERVICE_LABEL_SPECS`, the ones
-`doctor` demands there), and the follow-ups labels `agent:follow-ups`, `pr-follow-up` and
-`needs-triage` (`ADVISORY_LABELS["follow-ups"]`, which `doctor` only advises), together
-`CONVERGED_LABEL_SPECS`, from `shared/loop-labels.ts`, the one list `init` and `doctor` read too. A
+`doctor` demands there), and `agent:allow-protected` (#891) and the follow-ups labels, which `doctor`
+only advises (`ADVISORY_LABELS`), together `CONVERGED_LABEL_SPECS`, from `shared/loop-labels.ts`, the one list `init` and `doctor` read too. A
 present label is matched by name without regard to case, as GitHub matches it. A missing one is created and one
 whose colour or description differs edited, with a token minted for the writes alone; none is ever
 deleted or renamed, retired ones included, which stays `init`'s and `doctor`'s. A refused list or
@@ -942,10 +942,13 @@ repo: it runs with repo secrets and write access. Three things close it, and non
 ### The agent's own runner
 
 The gate above keeps an injection out of what the agent reads, and none of it bounds what an agent
-that *was* steered can do where it runs: unsandboxed, with the runner's passwordless `sudo`. From
-there it can read the memory of the runner process, which holds every secret its job names from the
+that *was* steered can do where it runs: unsandboxed, and until a *Drop sudo* step last before the
+agent (#891) took it away, with the runner's passwordless `sudo` and its docker socket. With them
+it could read the memory of the runner process, which holds every secret its job names from the
 job's first step — including one named only in a step that never runs, and none its job does not
-name (probed 2026-10-02). It can also leave something behind, such as a hook, a git config entry, a
+name (probed 2026-10-02). On Linux that step deletes every `NOPASSWD` sudoers entry, makes the
+docker socket root's alone and fails unless `sudo -n true` then does; review's `red-check` job runs
+it before the pull request's tests too. It can also leave something behind, such as a hook, a git config entry, a
 replaced binary or a process watching `/proc`, for a later step on that runner to hand a token to.
 Scrubbing the environment and persisting no checkout credential (#306) close the easy reads, not
 these.
@@ -967,6 +970,32 @@ again itself rather than taking one from any other runner. `implement-prd` has a
 pushes it before any agent runs, on a runner of its own, since the gate names no PAT and the agent's
 job must not. The PRD PR's progress list shows the slice *building* from the gate, which already
 holds the write scope and runs no agent (#312), rather than from the runner, whose token reads only.
+
+### What publish refuses to push
+
+The bundle check (`shared/bundle.ts`) is what stands between the agent's commits and the branch,
+and three of its refusals are about what the commits say rather than whether they are the branch:
+a secret (#890), a **protected path** and an **unconditional test skip** (#891). The last two are a
+push's alone; a stopped run's rescue is never refused for them, since nothing runs from a rescue
+branch and its commits are worth a human's look.
+
+A protected path is one whose change runs outside the agent's sandbox: `.github/workflows/` and
+`.github/actions/` run with the repository's secrets on the next event, and `.claude/` holds the
+hooks Claude Code runs in the next `review` or `fix`. **`agent:allow-protected`** is a maintainer's
+permission for them, not a trigger label: no run answers it or takes it off, and `doctor` does not
+demand it, since without it the push is refused, which is the safe way to fail. The gate reads it,
+out of the agent's reach, and hands it to publish as the gate fact `ALLOW_PROTECTED` (ADR 0006): on
+the issue for `implement`, which carries it onto the one pull request it opens, so that pull
+request's fix rounds may change the same paths; on the sub-issue a slice builds, or the PRD for
+every slice, for `implement-prd`, which never copies it onto the PRD PR; and on the pull request for
+`fix` and `update-branch`. `update-branch` counts a path only where its resolution differs from the
+pull request's head and from the base it merged both, so a workflow the base branch changed comes in
+with the merge.
+
+An unconditional test skip (`it.skip(`, `xit(`, `@pytest.mark.skip`, `#[ignore]`, a Go `t.Skip`
+outside any condition, `skipIf(true)`) on a line the commits add to a test file is refused whatever
+the labels; a skip that names its condition is the review's to judge. Neither guard reads an inline
+ignore comment: the agent would write that too.
 
 ### The loop's identity
 

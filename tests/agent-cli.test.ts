@@ -3165,8 +3165,8 @@ describe("init converges the labels the loop owns", () => {
   /**
    * What `init` owns on a first run: the labels the reference callers reach
    * for, which is every trigger label whose caller ships there (`agent:merge`
-   * only with the `merge` job, #588), and `agent:follow-ups` whichever callers
-   * were taken.
+   * only with the `merge` job, #588), and `agent:allow-protected` (#891) and
+   * `agent:follow-ups` whichever callers were taken.
    */
   const OWNED = [
     ...labelSpecsFor(
@@ -3179,6 +3179,7 @@ describe("init converges the labels the loop owns", () => {
           ),
         ),
     ),
+    ...(ADVISORY_LABELS["implement"] ?? []),
     ...(ADVISORY_LABELS["follow-ups"] ?? []),
   ].filter((label) => label.name.startsWith("agent:"));
 
@@ -4994,7 +4995,7 @@ describe("doctor names the failures that otherwise look like something else", ()
       const absent = rule(empty(), service({ labels: [] })).find((finding) => finding.check === "labels");
       expect(absent?.fix).toBe(demanded.join("\n       "));
 
-      expect(CONVERGED_LABEL_SPECS).toEqual([...SERVICE_LABEL_SPECS, ...(ADVISORY_LABELS["follow-ups"] ?? [])]);
+      expect(CONVERGED_LABEL_SPECS).toEqual([...SERVICE_LABEL_SPECS, ...(ADVISORY_LABELS["implement"] ?? []), ...(ADVISORY_LABELS["follow-ups"] ?? [])]);
     });
 
     /**

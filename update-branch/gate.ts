@@ -1,9 +1,9 @@
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
-import { pullRequestNumber, seconds, tolerated } from "../shared/command-helpers.js";
+import { describe, pullRequestNumber, seconds, tolerated } from "../shared/command-helpers.js";
 import type { CommandIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { BLOCKED_LABEL, UPDATE_BRANCH_LABEL } from "../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, UPDATE_BRANCH_LABEL } from "../shared/record.js";
 import { waitForReviewPosting } from "../shared/review-posting.js";
 
 type Declared = (typeof COMMANDS)["update-branch:gate"];
@@ -14,8 +14,9 @@ type Io = CommandIo<Declared["outputs"]>;
  * `update-branch:gate` (#481): everything the gate job settles before its
  * checkout, in the order it settles it. Whether this run goes ahead, said on
  * the pull request where it does not; the permission probe; `agent:blocked`
- * off; and the wait for a review's posting to finish, since this run reads
- * the verdict a review posts and carries it on to the merge commit.
+ * off; the wait for a review's posting to finish, since this run reads
+ * the verdict a review posts and carries it on to the merge commit; and
+ * whether the pull request carries `agent:allow-protected` (#891).
  *
  * The same shape as `fix:gate`, with one refusal fewer: a closed or merged
  * pull request is the only one, as it was in the shell pre-flight this
@@ -33,7 +34,7 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
   const pr = pullRequestNumber(inputs.PR_NUMBER);
   const waitSeconds = seconds(inputs.POST_WAIT_SECONDS, "POST_WAIT_SECONDS");
   const pollSeconds = seconds(inputs.POST_POLL_SECONDS, "POST_POLL_SECONDS");
-  const decided: { proceed?: "true" | "false" } = {};
+  const decided: { proceed?: "true" | "false"; allowProtected?: "true" | "false" } = {};
   const decide = (proceed: "true" | "false"): void => {
     decided.proceed = proceed;
     io.outputs.writeJson("gate.json", decided);
@@ -66,6 +67,19 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
     await tolerated(undefined, () => workflow.removeLabel(pr, BLOCKED_LABEL));
 
     await waitForReviewPosting(io.github, pr, { waitSeconds, pollSeconds });
+
+    // Whether the pull request carries `agent:allow-protected` (#891), the
+    // permission publish holds the push to, read here, as the run is
+    // claimed, where the agent's job cannot reach. A failed read fails the
+    // run: read as "not on", it would refuse a push the maintainer allowed.
+    let labels: readonly string[];
+    try {
+      labels = (await io.github.pullRequest(pr)).labels;
+    } catch (error) {
+      throw new Error(`Couldn't read PR #${pr}'s labels, so nothing was started. ${describe(error)}`, { cause: error });
+    }
+    decided.allowProtected = labels.includes(ALLOW_PROTECTED_LABEL) ? "true" : "false";
+    io.outputs.writeJson("gate.json", decided);
     console.log(`Claimed PR #${pr} to refresh ${inputs.BRANCH}.`);
   } finally {
     io.outputs.writeJson("gate.json", decided);

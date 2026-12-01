@@ -248,6 +248,11 @@ jobs:
       subs: ${{ steps.state.outputs.subs }}
       build: ${{ steps.state.outputs.build }}
       finishing: ${{ steps.state.outputs.finishing }}
+      # Whether `agent:allow-protected` is on the slice the run builds or on
+      # the PRD (#891), `true` or `false`: the permission publish holds a push
+      # that changes a protected path to, read by the gate, where the agent
+      # cannot reach.
+      allow-protected: ${{ steps.state.outputs.allow_protected }}
       started: ${{ steps.clock.outputs.started }}
       # The sentence `implement-prd:gate` failed with, where it failed, for
       # `implement-prd:conclude`'s failure comment: written on this runner, so
@@ -345,6 +350,7 @@ jobs:
           jq -r '
             def out($name; $value): if $value == null then empty else "\($name)=\($value)" end;
             out("proceed"; .proceed),
+            out("allow_protected"; .allowProtected),
             out("build"; if .decision == null then null else .decision == "build" end),
             out("finishing"; if .decision == null then null else .decision == "finishing" end),
             out("prd_branch"; .prdBranch),
@@ -725,6 +731,32 @@ jobs:
           scope: "@jeffwlawson"
           package-manager-cache: false
 
+      # **Drop sudo** (#891), last before the agent starts, once the toolchain,
+      # the adopter's setup and Claude Code are installed, which may need root:
+      # the runner's passwordless `sudo` would let the agent read every process
+      # on this runner and leave something behind for a later step, and the
+      # docker socket is root by another door. So every `NOPASSWD` entry in the
+      # sudoers files goes, the socket becomes root's alone where there is one,
+      # the cached credential is dropped, and the step fails unless `sudo -n
+      # true` now does. Linux only, where the hosted runner's `sudo` is
+      # passwordless; nothing after it in this job needs root.
+      - name: Drop sudo
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -S /var/run/docker.sock ]; then
+            sudo chown root:root /var/run/docker.sock
+            sudo chmod 0600 /var/run/docker.sock
+          fi
+          sudo sh -c 'find /etc/sudoers.d -type f -exec grep -l NOPASSWD {} + | xargs -r rm -f --; sed -i "/NOPASSWD/d" /etc/sudoers'
+          sudo -k
+          if sudo -n true 2>/dev/null; then
+            echo "::error::sudo still runs without a password after dropping it, so nothing after this step runs."
+            exit 1
+          fi
+          echo "sudo -n true fails: passwordless sudo is gone."
+
       - name: Run implementation agent
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -1099,6 +1131,8 @@ jobs:
           LANDED: ${{ needs.gate.outputs.landed }}
           BASE_SHA: ${{ needs.catch_up.outputs.head }}
           SUB: ${{ needs.gate.outputs.sub }}
+          # Never copied onto the PRD PR: a slice's permission is that slice's.
+          ALLOW_PROTECTED: ${{ needs.gate.outputs.allow-protected }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.20 -- agent-workflows implement-prd:publish
 
       # **Every ending, success included** (#505): the rescue the runner set

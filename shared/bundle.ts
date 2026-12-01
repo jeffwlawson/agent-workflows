@@ -6,8 +6,11 @@
  * rescued from it.
  */
 import { execFileSync } from "node:child_process";
-import type { GitReader } from "../engine/git.js";
+import type { GitReader, NewCommit } from "../engine/git.js";
+import { ALLOW_PROTECTED_LABEL } from "./record.js";
+import { protectedIn } from "./protected-paths.js";
 import { findSecrets, foundIn, NOT_REPEATED, SecretFound } from "./secrets.js";
+import { findSkips, type Skip } from "./test-skips.js";
 
 /** Git's last word on stderr, which is its reason where it gives one. */
 const gitReason = (error: unknown): string => {
@@ -54,6 +57,35 @@ export const bundleBranch = (checkout: string, branch: string, prerequisites: re
   }
 };
 
+/** What a bundle is checked for before a stopped run's commits are rescued: what every bundle is. */
+export interface Rescue {
+  readonly unless: "rescued";
+  /** What the sentences call `started`; `the PR's head` where not given. */
+  readonly on?: string;
+}
+
+/**
+ * What a bundle is checked for before it is pushed: what every bundle is, and
+ * the two guards a push has and a rescue has not (#891), since a rescue
+ * branch runs nothing and a stopped run's commits are worth keeping.
+ */
+export interface Push {
+  readonly unless: "pushed";
+  /** What the sentences call `started`; `the PR's head` where not given. */
+  readonly on?: string;
+  /**
+   * The base commit an `update-branch` resolution merges in, whose content
+   * the base branch has already: its commits are not the agent's to scan,
+   * and a protected path is the agent's change only where the push differs
+   * from it as well as from `started`.
+   */
+  readonly merged?: string;
+  /** Whether `agent:allow-protected` is on where this run reads it, the gate's `ALLOW_PROTECTED`. */
+  readonly allowProtected: boolean;
+  /** Where a maintainer adds it, as the refusal names it: `this issue`, `this PR`. */
+  readonly labelOn: string;
+}
+
 /**
  * The bundle's one tip, where it is intact, holds exactly the pull request's
  * branch and nothing else, builds on the head this run was started for, and
@@ -64,21 +96,19 @@ export const bundleBranch = (checkout: string, branch: string, prerequisites: re
  * named, where `implement` cut a new branch from it.
  *
  * The secret scan reads every commit from `started` to the tip, its message
- * and the lines it adds, and none that `merged` holds: the base commit an
- * `update-branch` resolution merges in, whose content the base branch has
- * already. A secret throws `SecretFound`, so a rescue tells it apart from a
- * bundle that is damaged or builds on the wrong commit, and names the
- * detector and where, never the value.
+ * and the lines it adds, and none that `merged` holds. A secret throws
+ * `SecretFound`, so a rescue tells it apart from a bundle that is damaged or
+ * builds on the wrong commit, and names the detector and where, never the
+ * value.
+ *
+ * A push is checked for two things more (#891), from the same commits: that
+ * it changes no protected path (`shared/protected-paths.ts`) unless
+ * `allowProtected`, and that no line it adds to a test file skips a test
+ * unconditionally (`shared/test-skips.ts`), which nothing allows.
  */
-export const checkBundle = async (
-  git: GitReader,
-  bundle: string,
-  branch: string,
-  started: string,
-  unless: "pushed" | "rescued",
-  on = "the PR's head",
-  merged: readonly string[] = [],
-): Promise<string> => {
+export const checkBundle = async (git: GitReader, bundle: string, branch: string, started: string, check: Rescue | Push): Promise<string> => {
+  const { unless } = check;
+  const on = check.on ?? "the PR's head";
   let heads;
   try {
     heads = await git.verifyBundle(bundle);
@@ -94,26 +124,34 @@ export const checkBundle = async (
     builds = await git.isAncestor(started, head.commit);
   } catch (error) {
     throw new Error(
-      `Couldn't tell whether the agent's commits build on ${on} as this run found it, so nothing was ${unless}: ${error instanceof Error ? error.message : String(error)}`,
+      `Couldn't tell whether the agent's commits build on ${on} as this run found it, so nothing was ${unless}: ${message(error)}`,
       { cause: error },
     );
   }
   if (!builds) throw new Error(`The agent's commits don't build on ${on} as this run found it, so nothing was ${unless}.`);
-  await scanCommits(git, head.commit, [started, ...merged], unless);
+  const merged = check.unless === "pushed" && check.merged !== undefined ? [check.merged] : [];
+  const commits = await read(unless, "secrets", () => git.newCommits(head.commit, [started, ...merged]));
+  scanCommits(commits, unless);
+  if (check.unless === "pushed") {
+    if (!check.allowProtected) await refuseProtected(git, started, head.commit, check);
+    await refuseSkips(git, commits);
+  }
   return head.commit;
 };
 
-/** The secret scan over what `tip` brings beyond `exclude`, which throws `SecretFound` on a find. */
-const scanCommits = async (git: GitReader, tip: string, exclude: readonly string[], unless: "pushed" | "rescued"): Promise<void> => {
-  let commits;
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** `fetch`, or a sentence saying the agent's commits could not be read to check them for `what`. */
+const read = async <T>(unless: "pushed" | "rescued", what: string, fetch: () => Promise<T>): Promise<T> => {
   try {
-    commits = await git.newCommits(tip, exclude);
+    return await fetch();
   } catch (error) {
-    throw new Error(
-      `Couldn't read the agent's commits to check them for secrets, so nothing was ${unless}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
+    throw new Error(`Couldn't read the agent's commits to check them for ${what}, so nothing was ${unless}: ${message(error)}`, { cause: error });
   }
+};
+
+/** The secret scan over `commits`, which throws `SecretFound` on a find. */
+const scanCommits = (commits: readonly NewCommit[], unless: "pushed" | "rescued"): void => {
   const places = commits.flatMap(({ sha, message, added }) => {
     const commit = sha.slice(0, 7);
     const inMessage = findSecrets(message).map(({ detector }) => ({ detector, where: `the message of commit ${commit}` }));
@@ -129,4 +167,50 @@ const scanCommits = async (git: GitReader, tip: string, exclude: readonly string
     const found = foundIn(places);
     throw new SecretFound(`The agent's commits hold what reads as a credential, ${found}, so nothing was ${unless}. ${NOT_REPEATED}`, found);
   }
+};
+
+/** At most this many paths or skips are named in a refusal; the rest are counted. */
+const NAMED = 10;
+
+/** `items` named, the rest counted, joined as a sentence lists them. */
+const listed = (items: readonly string[]): string => {
+  const named = items.slice(0, NAMED);
+  const all = items.length > NAMED ? [...named, `${items.length - NAMED} more`] : named;
+  return all.length <= 1 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
+};
+
+/**
+ * The protected-path guard: every path the push changes from `started`, and
+ * on a merge from the base commit as well, so what the base branch brought in
+ * is the base's and never the agent's. A path one side changes and the other
+ * holds as the push does is not the agent's change.
+ */
+const refuseProtected = async (git: GitReader, started: string, tip: string, check: Push): Promise<void> => {
+  const changed = await read("pushed", "protected paths", () => git.changedPaths(started, tip, "."));
+  let touched = protectedIn(changed);
+  if (check.merged !== undefined && touched.length > 0) {
+    const merged = check.merged;
+    const fromBase = new Set(await read("pushed", "protected paths", () => git.changedPaths(merged, tip, ".")));
+    touched = touched.filter((file) => fromBase.has(file));
+  }
+  if (touched.length === 0) return;
+  throw new Error(
+    `The agent's commits change protected paths, ${listed(touched.map((file) => `\`${file}\``))}, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`${ALLOW_PROTECTED_LABEL}\` to ${check.labelOn}. Add it and run again to let these through, or ask for the change without them.`,
+  );
+};
+
+/** The test-skip guard: every line the commits add to a test file, read for an unconditional skip. */
+const refuseSkips = async (git: GitReader, commits: readonly NewCommit[]): Promise<void> => {
+  const found: (Skip & { readonly commit: string })[] = [];
+  for (const { sha, added } of commits) {
+    for (const { path, lines } of added) {
+      const skips = await read("pushed", "test skips", () => findSkips(path, lines, () => git.fileAt(sha, path)));
+      found.push(...skips.map((skip) => ({ ...skip, commit: sha.slice(0, 7) })));
+    }
+  }
+  if (found.length === 0) return;
+  const named = listed(found.map(({ pattern, path, line, commit }) => `\`${pattern}\` at \`${path}\` line ${line} (commit ${commit})`));
+  throw new Error(
+    `The agent's commits skip tests unconditionally, ${named}, so nothing was pushed. A test that cannot pass is to be fixed or reported, not turned off; a skip that names its condition, such as \`it.skipIf(cond)\` or \`@pytest.mark.skipif(...)\`, is allowed.`,
+  );
 };

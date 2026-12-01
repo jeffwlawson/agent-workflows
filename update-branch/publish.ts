@@ -191,8 +191,14 @@ const checkResolution = async (inputs: Inputs, io: Io, started: string, base: st
   if (!holds) throw new Error(`\`${name}\` no longer holds the commit this run set out to merge, ${UNTOUCHED}.`);
 
   // The base commit's own content is the base branch's, so the secret scan
-  // reads only what the agent's commits bring beside it.
-  const tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.BRANCH, started, "pushed", undefined, [base]);
+  // reads only what the agent's commits bring beside it, and a protected path
+  // the base changed is the base's, not the agent's (#891).
+  const tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.BRANCH, started, {
+    unless: "pushed",
+    merged: base,
+    allowProtected: inputs.ALLOW_PROTECTED === "true",
+    labelOn: `PR #${pullRequestNumber(inputs.PR_NUMBER)}`,
+  });
   let merges: boolean;
   try {
     merges = await io.git.isAncestor(base, tip);

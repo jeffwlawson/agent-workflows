@@ -326,6 +326,16 @@ export const MERGE_LABEL = "agent:merge";
  */
 export const SETUP_CHECK_LABEL = "agent:setup-check";
 
+/**
+ * The maintainer's permission for an agent's push to change a protected path
+ * (#891): `.github/workflows/`, `.github/actions/` or `.claude/`. Read by the
+ * gate, on the issue for `implement`, on the slice's sub-issue or the PRD for
+ * `implement-prd`, and on the pull request for `fix` and `update-branch`, and
+ * carried from an issue onto the pull request `implement` opens for it. No run
+ * adds it otherwise or takes it off.
+ */
+export const ALLOW_PROTECTED_LABEL = "agent:allow-protected";
+
 /** The state label: a run failed or was refused, and a human is needed. */
 export const BLOCKED_LABEL = "agent:blocked";
 

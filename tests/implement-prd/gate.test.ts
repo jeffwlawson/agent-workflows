@@ -8,6 +8,7 @@ import { COMMANDS } from "../../shared/contract.js";
 import { renderPrdStatus, renderProgressList, spliceProgressList, statusBlock, type ProgressInputs } from "../../shared/progress-list.js";
 import { renderCriteriaGroup, VERDICTS, type CriterionResult } from "../../shared/review-output.js";
 import {
+  ALLOW_PROTECTED_LABEL,
   BLOCKED_LABEL,
   FINAL_REVIEW_MARK,
   IMPLEMENT_LABEL,
@@ -296,6 +297,7 @@ describe("implement-prd:gate finds the PRD branch and the PRD PR", () => {
 
     expect(decided).toEqual({
       proceed: "true",
+      allowProtected: "false",
       decision: "build",
       prdBranch: PRD_BRANCH,
       prdBranchExists: false,
@@ -312,9 +314,41 @@ describe("implement-prd:gate finds the PRD branch and the PRD PR", () => {
       "blockedBy",
       "blockedBy",
       "openBlockers",
+      "issueShape",
       "issueComments",
     ]);
     expect(reads.find((r) => r.method === "branchesStarting")?.args).toEqual(["agent/prd-171-"]);
+  });
+
+  /**
+   * #891: the permission for protected paths is the slice's own, for that
+   * slice alone, or the PRD's, for every slice; publish copies neither onto
+   * the PRD PR.
+   */
+  it.each([
+    ["the slice it builds", 172, "true", true],
+    ["the PRD", PARENT, "true", false],
+    ["another sub-issue", 173, "false", true],
+  ])("hands on agent:allow-protected where %s carries it", async (_, carrier, allowed, readsSlice) => {
+    github.issueLabels.set(carrier, [...(github.issueLabels.get(carrier) ?? []), ALLOW_PROTECTED_LABEL]);
+
+    await run();
+
+    expect(decided).toMatchObject({ proceed: "true", allowProtected: allowed, slice: { number: 172 } });
+    expect(reads.filter((r) => r.method === "issueShape").map((r) => r.args[0])).toEqual(readsSlice ? [PARENT, 172] : [PARENT]);
+  });
+
+  it("fails, naming the slice, where the slice's labels cannot be read, before it decides", async () => {
+    const failing: GitHubReader = {
+      ...reader,
+      issueShape: async (number) => {
+        if (number === 172) throw new GitHubError("graphql: something");
+        return reader.issueShape(number);
+      },
+    };
+
+    await expect(run(INPUTS(), failing)).rejects.toThrow("Couldn't read the labels of sub-issue #172, so nothing was built.");
+    expect(decided).toEqual({});
   });
 
   /** What `implement-prd:publish` writes its `Closes` lines from, in the shape the shell query gave it. */
@@ -459,6 +493,7 @@ describe("implement-prd:gate on the chain's state", () => {
 
     expect(decided).toEqual({
       proceed: "true",
+      allowProtected: "false",
       decision: "build",
       prdBranch: PRD_BRANCH,
       prdBranchExists: true,
@@ -549,6 +584,7 @@ describe("implement-prd:gate on the chain's state", () => {
 
     expect(decided).toEqual({
       proceed: "true",
+      allowProtected: "false",
       decision: "open-only",
       prdBranch: PRD_BRANCH,
       prdBranchExists: true,

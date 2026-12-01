@@ -1589,12 +1589,16 @@ passed. So on the box:
   is the box's whole install at that release, `agent-service.sh upgrade --sync-box <earlier
   version>`, whose `install-box.sh` puts the unit back as that release had it. `upgrade` adds
   `--sync-box` itself where the release's deploy bundle holds box scripts from before this layout,
-  saying so; on a run given `--reexec`, which reads no bundle, give it yourself.
+  saying so; on a run given `--reexec`, which reads no bundle, give it yourself. That install
+  leaves `current` and the later version's folder where they were, so the box's scripts never
+  read the layout from `current` being there: they read it from the unit's `ExecStart`. The way
+  forward again is `--sync-box` too; a plain upgrade's restart is refused, changing nothing.
 - **Old versions are pruned** after a restart the worker said it is listening from: every folder
   but `current`'s and the one `current` named before (the way back) is removed. Where the worker
   does not say it listens at the version, nothing is removed.
 - **Version checks read `current`.** `check-box.sh` reports the version `current` points at and
-  fails where the worker last started another, or where there is no `current`; the host's upgrade
+  fails where the worker last started another, or where the unit does not start the worker
+  through `current` (or there is no `current`); the host's upgrade
   still fails where the worker runs another version than the dispatcher. `upgrade-box.sh` says
   "Installed now:" of what `current` names.
 

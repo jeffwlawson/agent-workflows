@@ -49,8 +49,10 @@ while [ $# -gt 0 ]; do
 done
 name=$(sed -n 's/.*"name": *"\\([^"]*\\)".*/\\1/p' "$tgz")
 mkdir -p "$prefix/node_modules/$name" && cp "$tgz" "$prefix/node_modules/$name/package.json"`,
+  // The worker's unit, as install-box.sh writes it, starting it through current (#901).
   systemctl: `
 case "$1" in
+  cat) printf '# /etc/systemd/system/%s.service\\n[Service]\\nExecStart=/usr/local/bin/node %s worker\\n' "$2" "$FAKE/opt/current/${path.dirname(INSTALLED_PATH)}/dist/cli.js" ;;
   restart) sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "$FAKE/opt/current/${INSTALLED_PATH}" >"$FAKE/state/worker-running" ;;
   show) echo invocation ;;
 esac`,

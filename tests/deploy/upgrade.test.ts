@@ -196,13 +196,20 @@ case "$1" in
     esac ;;
   logs) echo "dispatcher $(cat "$FAKE/state/dispatcher-running") listening" ;;
 esac`,
+  // The worker's unit is FAKE/unit: cat prints it as systemctl cat prints a
+  // unit file, under a comment naming it, and restart starts the package its
+  // last ExecStart names, as systemd would (#901).
   systemctl: `
 case "$1" in
+  cat)
+    if [ ! -f "$FAKE/unit" ]; then echo "No files found for $2.service." >&2; exit 1; fi
+    echo "# /etc/systemd/system/$2.service"; cat "$FAKE/unit" ;;
   restart)
     if [ -n "\${FAKE_WORKER_RESTART_FAIL:-}" ]; then exit 1; fi
     # What current names at each restart of the worker (#901), in turn.
     readlink "$FAKE/opt/current" >>"$FAKE/state/current-at-restart"
-    sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "$FAKE/opt/current/${INSTALLED_PATH}" >"$FAKE/state/worker-running" ;;
+    cli=$(sed -n 's/^ExecStart=[^ ]* \\([^ ]*\\) worker$/\\1/p' "$FAKE/unit" | tail -n1)
+    sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "\${cli%/dist/cli.js}/package.json" >"$FAKE/state/worker-running" ;;
   show) echo invocation ;;
 esac`,
   journalctl: `echo "worker $(cat "$FAKE/state/worker-running") listening"`,
@@ -322,6 +329,18 @@ interface Setup {
   readonly installed?: string;
 }
 
+/**
+ * The worker's unit as install-box.sh writes it, starting the worker through
+ * current (#901), or as a release from before it did, from the prefix itself.
+ */
+const writeUnit = (root: string, from: "current" | "prefix"): void => {
+  const pkg = path.join(root, "opt", ...(from === "current" ? ["current"] : []), path.dirname(INSTALLED_PATH));
+  fs.writeFileSync(
+    path.join(root, "unit"),
+    `[Unit]\nDescription=agent-workflows service worker\n\n[Service]\nUser=worker\nExecStart=/usr/local/bin/node ${pkg}/dist/cli.js worker\nRestart=always\n`,
+  );
+};
+
 /** Writes the container the stubbed docker answers inspect from, as `docker run -d` would leave it. */
 const writeContainer = (root: string, container: Container, serviceEnv: string): void => {
   if (container === "missing") return;
@@ -394,6 +413,7 @@ const setUp = (setup: Setup = {}): string => {
   }
   if (setup.fresh === true) fs.rmSync(path.join(root, "opt", "versions"), { recursive: true });
   fs.symlinkSync(path.join("versions", box), path.join(root, "opt", "current"));
+  writeUnit(root, "current");
   // The dispatcher's install prefix, whose one dependency is the package.
   if (setup.fresh !== true) {
     fs.writeFileSync(path.join(root, "appdata", "pkg", "package.json"), `{\n  "dependencies": {\n    "${NAME}": "${setup.installed ?? "1.2.2"}"\n  }\n}\n`);
@@ -1174,11 +1194,12 @@ describe("the box's folder per version on an upgrade (#901)", { concurrent: true
     fs.rmSync(path.join(root, "opt", "current"));
     fs.renameSync(path.join(root, "opt", "versions", "1.2.2", "node_modules"), path.join(root, "opt", "node_modules"));
     fs.rmSync(path.join(root, "opt", "versions"), { recursive: true });
+    writeUnit(root, "prefix");
     for (const args of [["--restart", "1.2.3"], ["1.2.3", path.join(root, "release", TARBALL)]]) {
       const { status, output, calls } = await runScript(root, "box/upgrade-box.sh", args, { PREFIX: path.join(root, "opt") });
 
       expect(status).toBe(2);
-      expect(output).toContain("This box still has the single-prefix layout");
+      expect(output).toContain(`The worker's unit, agent-worker, starts it with ExecStart=/usr/local/bin/node ${root}/opt/node_modules/@jeffwlawson/agent-workflows/dist/cli.js worker, not through ${root}/opt/current: the box has the single-prefix layout`);
       expect(output).toContain("Run sudo agent-box-ctl sync-box 1.2.3 (or sudo bash install-box.sh 1.2.3) once");
       expect(output).toContain("Nothing was changed.");
       expect(touches(calls)).toEqual([]);
@@ -1186,11 +1207,49 @@ describe("the box's folder per version on an upgrade (#901)", { concurrent: true
     }
   });
 
+  it("refuses a restart on a box rolled back across the layout, whose unit starts the prefix though current is still there", async () => {
+    // Rolled back from 1.2.4 to 1.2.3, a release from before #901: its
+    // install-box.sh put the unit back to start the prefix, and left current
+    // and 1.2.4's folder as they were. The way forward again is 1.2.4.
+    const root = setUp({ installed: "1.2.4" });
+    fs.mkdirSync(path.join(root, "opt", path.dirname(INSTALLED_PATH)), { recursive: true });
+    fs.writeFileSync(path.join(root, "opt", INSTALLED_PATH), pkgJson("1.2.3"));
+    writeUnit(root, "prefix");
+    fs.writeFileSync(path.join(root, "state", "worker-running"), "1.2.3\n");
+    for (const args of [["--restart", "1.2.4"], ["1.2.4", path.join(root, "release", TARBALL)]]) {
+      const { status, output, calls } = await runScript(root, "box/upgrade-box.sh", args, { PREFIX: path.join(root, "opt"), WAIT_SECONDS: "1" });
+
+      expect(output).toContain(`The worker's unit, agent-worker, starts it with ExecStart=/usr/local/bin/node ${root}/opt/node_modules/@jeffwlawson/agent-workflows/dist/cli.js worker, not through ${root}/opt/current:`);
+      expect(output).toContain("Run sudo agent-box-ctl sync-box 1.2.4 (or sudo bash install-box.sh 1.2.4) once");
+      expect(output).toContain("Nothing was changed.");
+      expect(status).toBe(2);
+      expect(touches(calls)).toEqual([]);
+      expect(running(root, "worker")).toBe("1.2.3");
+    }
+  });
+
+  it("reports what the unit starts on --install on a box rolled back across the layout, not what current names", async () => {
+    const root = setUp({ installed: "1.2.4" });
+    fs.mkdirSync(path.join(root, "opt", path.dirname(INSTALLED_PATH)), { recursive: true });
+    fs.writeFileSync(path.join(root, "opt", INSTALLED_PATH), pkgJson("1.2.3"));
+    writeUnit(root, "prefix");
+    fs.copyFileSync(path.join(root, "release", TARBALL), path.join(root, "stage", TARBALL));
+    fs.copyFileSync(path.join(root, "release", `${TARBALL}.sha256`), path.join(root, "stage", `${TARBALL}.sha256`));
+    const { status, output, calls } = await runScript(root, "box/upgrade-box.sh", ["--install", "1.2.3", path.join(root, "stage", TARBALL)], { PREFIX: path.join(root, "opt") });
+
+    expect(status).toBe(0);
+    expect(output).toContain(`Installed now: 1.2.3 (the single-prefix install in ${root}/opt). Moving to 1.2.3.`);
+    expect(output).toContain("needs sudo agent-box-ctl sync-box 1.2.3");
+    expect(touches(calls).filter((call) => !call.startsWith("npm "))).toEqual([]);
+    expect(fs.readlinkSync(path.join(root, "opt", "current"))).toBe("versions/1.2.4");
+  });
+
   it("installs on a box still on the single-prefix layout into the version's folder alone, leaving the rest to install-box.sh", async () => {
     const root = setUp();
     fs.rmSync(path.join(root, "opt", "current"));
     fs.renameSync(path.join(root, "opt", "versions", "1.2.2", "node_modules"), path.join(root, "opt", "node_modules"));
     fs.rmSync(path.join(root, "opt", "versions"), { recursive: true });
+    writeUnit(root, "prefix");
     fs.copyFileSync(path.join(root, "release", TARBALL), path.join(root, "stage", TARBALL));
     fs.copyFileSync(path.join(root, "release", `${TARBALL}.sha256`), path.join(root, "stage", `${TARBALL}.sha256`));
     const { status, output, calls } = await runScript(root, "box/upgrade-box.sh", ["--install", "1.2.3", path.join(root, "stage", TARBALL)], { PREFIX: path.join(root, "opt") });
@@ -1199,7 +1258,7 @@ describe("the box's folder per version on an upgrade (#901)", { concurrent: true
     expect(output).toContain(`Installed now: 1.2.2 (the single-prefix install in ${root}/opt). Moving to 1.2.3.`);
     expect(output).toContain("needs sudo agent-box-ctl sync-box 1.2.3");
     expect(boxInstalls(root, calls)).toEqual([`${root}/opt/versions/.1.2.3.new`]);
-    expect(calls.filter((call) => call.startsWith("systemctl"))).toEqual([]);
+    expect(calls.filter((call) => call.startsWith("systemctl") && !call.startsWith("systemctl cat "))).toEqual([]);
     expect(fs.readdirSync(path.join(root, "opt")).sort()).toEqual(["node_modules", "versions"]);
     expect(installed(root, "opt")).toBe("1.2.2");
     expect(installed(root, "opt/versions/1.2.3")).toBe("1.2.3");
@@ -1242,13 +1301,14 @@ describe("the box's folder per version on an upgrade (#901)", { concurrent: true
 
 /**
  * A stand-in for an install-box.sh from before the folder per version (#901),
- * as it moves a box back: its unit starts the worker from the prefix itself,
- * where that release's upgrade-box.sh installed it. The stubbed systemctl
- * starts what current names, so the stand-in has current name the prefix.
+ * as it moves a box back: it rewrites the unit to start the worker from the
+ * prefix itself, where that release's upgrade-box.sh installed it, and knows
+ * nothing of current or versions/, which it leaves as they were.
  */
 const INSTALL_BOX_BEFORE_901 = `#!/usr/bin/env bash
 echo "install-box.sh $* ran, from before #901"
-ln -sfn . "$FAKE/opt/current"
+pkg="$FAKE/opt/node_modules/@jeffwlawson/agent-workflows"
+sed -i "s|^ExecStart=.*|ExecStart=/usr/local/bin/node $pkg/dist/cli.js worker|" "$FAKE/unit"
 systemctl restart agent-worker
 `;
 

@@ -198,9 +198,17 @@ installed=$(grep -m1 '"version"' "$PKG_JSON" 2>/dev/null | sed 's/.*"version": *
 # This run of the worker's log alone: what it said since systemd last started it.
 run_log() { journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value "$UNIT")" 2>/dev/null; }
 running_version=$(run_log | sed -n 's/.*worker \([0-9][0-9.]*\) listening.*/\1/p' | tail -n1)
+# Whether the worker's unit starts it through current, read from its last
+# ExecStart (a drop-in overrides it), as upgrade-box.sh decides it: current
+# can outlive the layout, where a release from before it put its unit back.
+exec_start=$(systemctl cat "$UNIT" 2>/dev/null | sed -n 's/^[[:space:]]*ExecStart=//p' | tail -n1 || true)
+starts_current=
+case " $exec_start " in *" $CURRENT/node_modules/@jeffwlawson/agent-workflows/dist/cli.js "*) starts_current=1 ;; esac
 # What current points at: the version the worker runs after its next restart.
-if [ ! -L "$CURRENT" ]; then
-  fail "there is no $CURRENT: the box still has the single-prefix layout, which an upgrade's restart refuses; re-run install-box.sh (or agent-box-ctl sync-box <version>) to move it to a folder per version"
+if [ -z "$starts_current" ]; then
+  fail "the worker's unit does not start it through $CURRENT: the box has the single-prefix layout, or was moved back to a release from before the folder per version, and an upgrade's restart refuses it; re-run install-box.sh (or agent-box-ctl sync-box <version>) to move it to a folder per version"
+elif [ ! -L "$CURRENT" ]; then
+  fail "there is no $CURRENT, though the worker's unit starts it through there: re-run install-box.sh (or agent-box-ctl sync-box <version>)"
 elif [ -z "$installed" ]; then
   fail "no package installed where $CURRENT points ($(readlink "$CURRENT"))"
 elif [ "$installed" != "$running_version" ]; then

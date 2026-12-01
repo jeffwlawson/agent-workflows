@@ -30,8 +30,10 @@
 # the worker itself never fetches the package. A version already in its folder
 # is not installed again, so <tarball> is read only where it is missing.
 #
-# A box still on the single-prefix layout (the package in /opt/agent-workflows
-# itself, and no current) is moved to this one by install-box.sh, or
+# A box whose unit does not start the worker through current (still on the
+# single-prefix layout, the package in /opt/agent-workflows itself, or moved
+# back to a release from before this one, whose install-box.sh puts that unit
+# back and leaves current behind) is moved to this one by install-box.sh, or
 # agent-box-ctl sync-box: a restart there is refused, changing nothing, and
 # an --install puts the version in its folder and touches nothing else.
 #
@@ -85,18 +87,28 @@ if [ "$phase" = all ] && [ ! -f "$check_script" ]; then
 fi
 # The version the npm prefix $1 holds, or nothing.
 version_in() { grep -m1 '"version"' "$1/$PACKAGE_DIR/package.json" 2>/dev/null | sed 's/.*"version": *"\([^"]*\)".*/\1/' || true; }
+# The layout is the one the worker's unit starts, read from its ExecStart (the
+# last one, as a drop-in overrides it), never from whether current exists: a
+# box rolled back to a release from before the folder per version has its
+# unit put back to start the prefix by that release's install-box.sh, which
+# leaves current and versions/ as they were. Through current, or not at all.
+cli=$CURRENT/$PACKAGE_DIR/dist/cli.js
+exec_start=$(systemctl cat "$UNIT" 2>/dev/null | sed -n 's/^[[:space:]]*ExecStart=//p' | tail -n1 || true)
+starts_current=
+case " $exec_start " in *" $cli "*) starts_current=1 ;; esac
 # Where <version> is installed, and what the unit starts now: the version
 # current points at, or on the single-prefix layout the one in the prefix.
 dest=$VERSIONS/$version
-if [ -L "$CURRENT" ]; then
+if [ -n "$starts_current" ]; then
   now=$(version_in "$CURRENT") now_from="what $CURRENT names"
 else
   now=$(version_in "$PREFIX") now_from="the single-prefix install in $PREFIX"
 fi
-# A restart on the single-prefix layout would leave the unit starting the old
-# install: install-box.sh moves the box to this one, unit and all.
-if [ "$phase" != install ] && [ ! -L "$CURRENT" ]; then
-  echo "This box still has the single-prefix layout ($PREFIX/node_modules, and no $CURRENT), which a restart cannot move to a version in a folder of its own." >&2
+# A restart where the unit does not start through current would start what it
+# does start, not <version>: install-box.sh moves the box to this layout, unit
+# and all.
+if [ "$phase" != install ] && [ -z "$starts_current" ]; then
+  echo "The worker's unit, $UNIT, starts it with ExecStart=${exec_start:-(none)}, not through $CURRENT: the box has the single-prefix layout, or was moved back to a release from before the folder per version. A restart here would not start $version." >&2
   echo "Run sudo agent-box-ctl sync-box $version (or sudo bash install-box.sh $version) once: it moves the box to the per-version layout and restarts the worker. Nothing was changed." >&2
   exit 2
 fi
@@ -147,7 +159,7 @@ elif [ "$got" != "$version" ]; then
   exit 1
 fi
 if [ "$phase" = install ]; then
-  if [ -L "$CURRENT" ]; then
+  if [ -n "$starts_current" ]; then
     echo "Installed $version in $dest; $CURRENT still names ${now:-nothing}, and the worker runs what it started with until it is restarted."
   else
     echo "Installed $version in $dest; the worker still runs the single-prefix install, and its restart onto $version needs sudo agent-box-ctl sync-box $version (or sudo bash install-box.sh $version), which moves the box to the per-version layout."

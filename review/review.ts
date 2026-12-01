@@ -43,6 +43,7 @@ import {
   renderRedCheckForFinal,
   type SliceRedTests,
 } from "../shared/red-check.js";
+import { baseRulesLogLine, readBaseRules, renderBaseRulesForReview } from "./base-rules.js";
 import { fetchPullRequestContext } from "./review-context.js";
 import { readPromptDiff, renderDiffScope, scopedSize } from "./review-diff.js";
 import { checkSinceBrief, renderSinceBriefForReview } from "./since-brief.js";
@@ -487,6 +488,13 @@ try {
     `Minor findings recorded by earlier reviews and carried: ${dedupeFollowUps(carried.flatMap((e) => e.minor ?? []), new Set()).length}; fix threshold ${THRESHOLD}.`,
   );
 
+  // The base branch's `REVIEW.md`, and each `CLAUDE.md` this pull request
+  // changes as the base has it (#889), read from the base's remote-tracking
+  // ref and never from the checkout, which is the pull request's. Where that
+  // cannot be read the review is told so, and nothing stands in for it.
+  const baseRules = readBaseRules(BASE_REF);
+  console.log(baseRulesLogLine(baseRules));
+
   // All `gh`-based context fetching is done; the review agent must not hold the
   // GitHub token (it has no legitimate use for it, and posting happens in a
   // separate workflow step). Remove it before the unsandboxed agent starts.
@@ -504,6 +512,7 @@ try {
       BRANCH,
       PR_TITLE: context.prTitle,
       PULL_REQUEST_KIND: pullRequestKind(round),
+      BASE_RULES: renderBaseRulesForReview(baseRules, BASE_REF),
       ISSUE_NUMBER: context.issueNumber || "(none)",
       ISSUE_TITLE: context.issueTitle || "(no linked issue)",
       LINKED_ISSUE: context.linkedIssue,

@@ -1,0 +1,594 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T02:13:21+00:00",
+  "title": "Design System: Agent Workflows status board",
+  "extensions": {
+    "colorMeta": {
+      "signal-blue": {
+        "role": "primary",
+        "displayName": "Signal Blue",
+        "canonical": "#0969da",
+        "tonalRamp": [
+          "#010a1f",
+          "#05244d",
+          "#0f4080",
+          "#1b5eb8",
+          "#2a7ff0",
+          "#64a6ff",
+          "#99cbff",
+          "#cdf1ff"
+        ]
+      },
+      "signal-blue-dark": {
+        "role": "primary",
+        "displayName": "Signal Blue (dark)",
+        "canonical": "#4493f8",
+        "tonalRamp": [
+          "#010b1c",
+          "#082548",
+          "#144179",
+          "#2260ae",
+          "#3381e4",
+          "#6aa7f8",
+          "#9dccff",
+          "#d0f1ff"
+        ]
+      },
+      "done-green": {
+        "role": "secondary",
+        "displayName": "Done Green",
+        "canonical": "#1a7431",
+        "tonalRamp": [
+          "#030f04",
+          "#0e2c14",
+          "#1e4e27",
+          "#30713c",
+          "#449753",
+          "#77b77f",
+          "#a7d8ac",
+          "#d7f9da"
+        ]
+      },
+      "done-green-dark": {
+        "role": "secondary",
+        "displayName": "Done Green (dark)",
+        "canonical": "#3fb950",
+        "tonalRamp": [
+          "#001002",
+          "#012e09",
+          "#045115",
+          "#097623",
+          "#199d35",
+          "#64bd6b",
+          "#9add9d",
+          "#cffdd0"
+        ]
+      },
+      "needs-you-amber": {
+        "role": "secondary",
+        "displayName": "Needs-You Amber",
+        "canonical": "#8a5c00",
+        "tonalRamp": [
+          "#120901",
+          "#322107",
+          "#573c12",
+          "#7e591e",
+          "#a7782e",
+          "#c59e66",
+          "#e3c49a",
+          "#ffebce"
+        ]
+      },
+      "needs-you-amber-dark": {
+        "role": "secondary",
+        "displayName": "Needs-You Amber (dark)",
+        "canonical": "#d29922",
+        "tonalRamp": [
+          "#130900",
+          "#342100",
+          "#5a3b00",
+          "#835800",
+          "#ad7700",
+          "#ca9d4c",
+          "#e7c489",
+          "#ffebc3"
+        ]
+      },
+      "fault-red": {
+        "role": "tertiary",
+        "displayName": "Fault Red",
+        "canonical": "#cf222e",
+        "tonalRamp": [
+          "#1c0202",
+          "#480b0d",
+          "#78191c",
+          "#ac282c",
+          "#e23c40",
+          "#fb7670",
+          "#ffa8a1",
+          "#ffd9d2"
+        ]
+      },
+      "fault-red-dark": {
+        "role": "tertiary",
+        "displayName": "Fault Red (dark)",
+        "canonical": "#f85149",
+        "tonalRamp": [
+          "#1c0202",
+          "#470b0a",
+          "#781a18",
+          "#ac2926",
+          "#e23d38",
+          "#fb776b",
+          "#ffa99d",
+          "#ffd9d0"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas",
+        "canonical": "#f6f8fa",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242526",
+          "#414243",
+          "#606163",
+          "#818284",
+          "#a4a5a7",
+          "#c8c9ca",
+          "#eeeeef"
+        ]
+      },
+      "canvas-dark": {
+        "role": "neutral",
+        "displayName": "Canvas (dark)",
+        "canonical": "#0d1117",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232528",
+          "#3f4247",
+          "#5d6268",
+          "#7d838b",
+          "#a1a5ac",
+          "#c6c9cf",
+          "#eceff2"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Surface (dark)",
+        "canonical": "#151b23",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232529",
+          "#3e4248",
+          "#5c626a",
+          "#7b838d",
+          "#9fa6ae",
+          "#c4cad0",
+          "#ebeff4"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#d0d7de",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#232528",
+          "#3f4246",
+          "#5d6267",
+          "#7d8389",
+          "#a0a6ab",
+          "#c5cace",
+          "#eceff2"
+        ]
+      },
+      "hairline-dark": {
+        "role": "neutral",
+        "displayName": "Hairline (dark)",
+        "canonical": "#3d444d",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#222529",
+          "#3e4248",
+          "#5c626a",
+          "#7b838d",
+          "#9fa6ae",
+          "#c4cad0",
+          "#ebeff3"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1f2328",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#232527",
+          "#3f4246",
+          "#5e6266",
+          "#7e8389",
+          "#a1a5ab",
+          "#c6c9cd",
+          "#eceff2"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Ink (dark)",
+        "canonical": "#e6edf3",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#232527",
+          "#3f4245",
+          "#5d6266",
+          "#7d8388",
+          "#a1a6aa",
+          "#c6cacd",
+          "#eceff1"
+        ]
+      },
+      "quiet-slate": {
+        "role": "neutral",
+        "displayName": "Quiet Slate",
+        "canonical": "#59636e",
+        "tonalRamp": [
+          "#090b0d",
+          "#22252a",
+          "#3d4349",
+          "#5a626b",
+          "#79848f",
+          "#9da6b0",
+          "#c3cad2",
+          "#eaeff4"
+        ]
+      },
+      "quiet-slate-dark": {
+        "role": "neutral",
+        "displayName": "Quiet Slate (dark)",
+        "canonical": "#9198a1",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232528",
+          "#3f4247",
+          "#5c6269",
+          "#7c838c",
+          "#a0a6ad",
+          "#c5cacf",
+          "#eceff3"
+        ]
+      },
+      "row-tint": {
+        "role": "neutral",
+        "displayName": "Row Tint",
+        "canonical": "#eff2f5",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#5f6163",
+          "#808385",
+          "#a3a5a7",
+          "#c7c9cb",
+          "#edeef0"
+        ]
+      },
+      "row-tint-dark": {
+        "role": "neutral",
+        "displayName": "Row Tint (dark)",
+        "canonical": "#1d232b",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232529",
+          "#3e4248",
+          "#5c626a",
+          "#7c838d",
+          "#9fa6ae",
+          "#c5cad0",
+          "#ebeff3"
+        ]
+      },
+      "label-fill": {
+        "role": "neutral",
+        "displayName": "Label Fill",
+        "canonical": "#d8dee4",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#232527",
+          "#3f4245",
+          "#5d6266",
+          "#7e8388",
+          "#a1a6aa",
+          "#c6cacd",
+          "#eceff1"
+        ]
+      },
+      "label-fill-dark": {
+        "role": "neutral",
+        "displayName": "Label Fill (dark)",
+        "canonical": "#343b44",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#222529",
+          "#3e4248",
+          "#5c626a",
+          "#7b838d",
+          "#9fa6ae",
+          "#c4cad0",
+          "#ebeff4"
+        ]
+      },
+      "blue-wash": {
+        "role": "neutral",
+        "displayName": "Blue Wash",
+        "canonical": "#eef4fb",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#232527",
+          "#3f4246",
+          "#5d6266",
+          "#7e8389",
+          "#a1a5ab",
+          "#c6c9ce",
+          "#eceff2"
+        ]
+      },
+      "blue-wash-dark": {
+        "role": "neutral",
+        "displayName": "Blue Wash (dark)",
+        "canonical": "#132339",
+        "tonalRamp": [
+          "#080b10",
+          "#1f262f",
+          "#384352",
+          "#536277",
+          "#71849f",
+          "#96a6bd",
+          "#bdcadc",
+          "#e6effc"
+        ]
+      },
+      "selection": {
+        "role": "neutral",
+        "displayName": "Selection",
+        "canonical": "#b6e3ff",
+        "tonalRamp": [
+          "#060c11",
+          "#182730",
+          "#2e4554",
+          "#45667a",
+          "#5f88a2",
+          "#88aac0",
+          "#b3cede",
+          "#dff2fd"
+        ]
+      },
+      "selection-dark": {
+        "role": "neutral",
+        "displayName": "Selection (dark)",
+        "canonical": "#1f4a7a",
+        "tonalRamp": [
+          "#050c15",
+          "#162639",
+          "#2b4461",
+          "#41638c",
+          "#5985b9",
+          "#84a8d4",
+          "#b0ccee",
+          "#ddf1ff"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings, with a regular-weight count beside each."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The board's name in the top bar."
+      },
+      "card-title": {
+        "displayName": "Card title",
+        "purpose": "An item's title under its reference."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "The base size: references, banners, the lane help."
+      },
+      "detail": {
+        "displayName": "Detail",
+        "purpose": "A job's second line, step lists, notes and hints."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase state words only."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "A label named in running text; a raw error line."
+      }
+    },
+    "shadows": [
+      {
+        "name": "rail-cut",
+        "value": "0 0 0 3px var(--surface)",
+        "purpose": "Not a shadow: a ring in the surface colour that cuts the timeline rail behind a status icon or marker."
+      }
+    ],
+    "motion": [
+      {
+        "name": "spin",
+        "value": "1s linear infinite",
+        "purpose": "The running icon's quarter arc; stopped when the board is disconnected and under reduced motion."
+      },
+      {
+        "name": "state-ease",
+        "value": "0.15s ease-out",
+        "purpose": "Background and transform changes on controls; off under reduced motion and while the theme switches."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "640px"
+      },
+      {
+        "name": "smallest",
+        "value": "400px"
+      },
+      {
+        "name": "touch",
+        "value": "pointer: coarse"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Item card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "One item's history: reference, title, then its timeline of job rows.",
+      "html": "<article class=\"ds-card\"><div class=\"ds-ref\"><a href=\"#\">Issue #39</a><svg class=\"ds-leads\" viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\"><path d=\"M2.5 8h10.5M9 4l4 4-4 4\"/></svg><a href=\"#\">PR #44</a> <span class=\"ds-repo\">jeffwlawson/mealie-sync</span></div><div class=\"ds-title\">Add a dry-run flag to the weekly sync</div><div class=\"ds-job\"><div class=\"ds-line\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" aria-hidden=\"true\" class=\"ds-icon\"><circle cx=\"8\" cy=\"8\" r=\"6.1\"/><circle cx=\"8\" cy=\"8\" r=\"2.9\" fill=\"currentColor\" stroke=\"none\"/></svg><span class=\"ds-state\">Running</span><span class=\"ds-gh-label\">agent:review</span><span class=\"ds-lane\">Light lane</span></div><div class=\"ds-meta\">on <b>review</b> · 1 step done · 7m 42s</div></div></article>",
+      "css": ".ds-card{--bg:#f6f8fa;--surface:#ffffff;--border:#d0d7de;--text:#1f2328;--muted:#59636e;--blue:#0969da;--green:#1a7431;--amber:#8a5c00;--red:#cf222e;--neutral-tint:#eff2f5;--label-fill:#d8dee4;--blue-wash:#eef4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px 16px;max-width:520px}.ds-ref{font-weight:600}.ds-ref a{color:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px}.ds-ref a:hover{color:var(--blue);text-decoration-color:currentColor}.ds-ref a:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:3px}.ds-leads{fill:none;stroke:var(--muted);stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;margin:0 6px;vertical-align:-2px}.ds-repo{color:var(--muted);font-weight:400}.ds-title{font-size:15px;font-weight:600;margin:4px 0 8px}.ds-job{background:var(--neutral-tint);border-radius:6px;padding:12px 16px}.ds-line{display:flex;align-items:center;gap:8px}.ds-icon{fill:none;stroke:currentColor;stroke-width:1.65;color:var(--blue)}.ds-state{color:var(--blue);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}.ds-gh-label{background:var(--label-fill);border-radius:999px;padding:0 8px;font-size:12px;font-weight:500;line-height:1.6667}.ds-lane{margin-left:auto;color:var(--muted);font-size:12px}.ds-meta{color:var(--muted);font-size:13px;margin-top:2px}.ds-meta b{color:var(--text)}"
+    },
+    {
+      "name": "GitHub label",
+      "kind": "chip",
+      "refersTo": "github-label",
+      "description": "The label that starts a job, drawn as GitHub draws one; never coloured by status.",
+      "html": "<span class=\"ds-gh-label\">agent:implement</span>",
+      "css": ".ds-gh-label{--bg:#f6f8fa;--surface:#ffffff;--border:#d0d7de;--text:#1f2328;--muted:#59636e;--blue:#0969da;--green:#1a7431;--amber:#8a5c00;--red:#cf222e;--neutral-tint:#eff2f5;--label-fill:#d8dee4;--blue-wash:#eef4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:var(--text);display:inline-block;background:var(--label-fill);color:var(--text);border-radius:999px;padding:0 8px;font-size:12px;font-weight:500;line-height:1.6667}"
+    },
+    {
+      "name": "Connection pill",
+      "kind": "chip",
+      "refersTo": "connection-pill-online",
+      "description": "The board's connection state in the top bar: an outline pill in the state's colour, never filled.",
+      "html": "<span class=\"ds-pill ds-online\">Online</span> <span class=\"ds-pill ds-paused\">Agent lane paused</span> <span class=\"ds-pill ds-off\">Disconnected</span>",
+      "css": ".ds-pill{--bg:#f6f8fa;--surface:#ffffff;--border:#d0d7de;--text:#1f2328;--muted:#59636e;--blue:#0969da;--green:#1a7431;--amber:#8a5c00;--red:#cf222e;--neutral-tint:#eff2f5;--label-fill:#d8dee4;--blue-wash:#eef4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:var(--text);display:inline-block;border:1px solid currentColor;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}.ds-online{color:var(--green)}.ds-paused{color:var(--muted)}.ds-off{color:var(--red)}"
+    },
+    {
+      "name": "Fault banner",
+      "kind": "custom",
+      "refersTo": "banner",
+      "description": "What is wrong, above the board: a red outline around a neutral panel, with the raw error and a hint.",
+      "html": "<div class=\"ds-banner\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" aria-hidden=\"true\" class=\"ds-icon\"><circle cx=\"8\" cy=\"8\" r=\"6.1\"/><path d=\"M3.7 12.3l8.6-8.6\"/></svg><div><div>The dispatcher can't reach the worker, so what is running and queued can't be shown.</div><code class=\"ds-err\">connect ECONNREFUSED 172.18.0.5:8791</code><div class=\"ds-hint\">Check the service on its host: <code>agent-service.sh status</code></div></div></div>",
+      "css": ".ds-banner{--bg:#f6f8fa;--surface:#ffffff;--border:#d0d7de;--text:#1f2328;--muted:#59636e;--blue:#0969da;--green:#1a7431;--amber:#8a5c00;--red:#cf222e;--neutral-tint:#eff2f5;--label-fill:#d8dee4;--blue-wash:#eef4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:var(--text);display:flex;gap:8px;align-items:flex-start;background:var(--surface);border:1px solid var(--red);border-radius:8px;padding:12px 16px;font-weight:600;max-width:560px}.ds-banner .ds-icon{fill:none;stroke:var(--red);stroke-width:1.65;flex:none;margin-top:2px}.ds-err{display:block;font:12px ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-weight:400;margin:4px 0}.ds-hint{font-weight:400;font-size:13px}.ds-hint code{background:var(--label-fill);border-radius:4px;padding:1px 4px;font-size:12px}"
+    },
+    {
+      "name": "Pause banner",
+      "kind": "custom",
+      "refersTo": "banner",
+      "description": "A usage-limit pause: the same banner in grey, because it is expected and ends by itself.",
+      "html": "<div class=\"ds-banner-calm\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" aria-hidden=\"true\" class=\"ds-icon\"><circle cx=\"8\" cy=\"8\" r=\"6.1\"/><path d=\"M6.6 5.7v4.6M9.4 5.7v4.6\"/></svg><span>Claude usage limit: the Agent lane is paused.</span><span class=\"ds-reset\">resets at 6:30 PM · in <b>2h 07m</b></span></div>",
+      "css": ".ds-banner-calm{--bg:#f6f8fa;--surface:#ffffff;--border:#d0d7de;--text:#1f2328;--muted:#59636e;--blue:#0969da;--green:#1a7431;--amber:#8a5c00;--red:#cf222e;--neutral-tint:#eff2f5;--label-fill:#d8dee4;--blue-wash:#eef4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:var(--text);display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--surface);border:1px solid var(--muted);border-radius:8px;padding:12px 16px;font-weight:600;max-width:560px}.ds-banner-calm .ds-icon{fill:none;stroke:var(--muted);stroke-width:1.65}.ds-reset{margin-left:auto;color:var(--muted);font-weight:400;font-size:13px}.ds-reset b{color:var(--text)}"
+    },
+    {
+      "name": "Theme switch",
+      "kind": "nav",
+      "refersTo": "theme-switch-selected",
+      "description": "System, Light or Dark: a segmented radio control; the choice is a Label Fill segment.",
+      "html": "<fieldset class=\"ds-switch\"><label><input type=\"radio\" name=\"ds-t\" checked><span>System</span></label><label><input type=\"radio\" name=\"ds-t\"><span>Light</span></label><label><input type=\"radio\" name=\"ds-t\"><span>Dark</span></label></fieldset>",
+      "css": ".ds-switch{--bg:#f6f8fa;--surface:#ffffff;--border:#d0d7de;--text:#1f2328;--muted:#59636e;--blue:#0969da;--green:#1a7431;--amber:#8a5c00;--red:#cf222e;--neutral-tint:#eff2f5;--label-fill:#d8dee4;--blue-wash:#eef4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:var(--text);display:inline-flex;margin:0;padding:3px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}.ds-switch input{position:absolute;opacity:0}.ds-switch span{display:block;padding:3px 10px;border-radius:5px;font-size:12px;color:var(--muted);cursor:pointer}.ds-switch label:hover input:not(:checked)+span{color:var(--text)}.ds-switch input:checked+span{background:var(--label-fill);color:var(--text);font-weight:600}.ds-switch input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px}"
+    },
+    {
+      "name": "Repository filter",
+      "kind": "input",
+      "refersTo": "repo-select",
+      "description": "The browser's native select, styled lightly.",
+      "html": "<select class=\"ds-select\"><option>All repositories</option><option>jeffwlawson/agent-workflows</option></select>",
+      "css": ".ds-select{--bg:#f6f8fa;--surface:#ffffff;--border:#d0d7de;--text:#1f2328;--muted:#59636e;--blue:#0969da;--green:#1a7431;--amber:#8a5c00;--red:#cf222e;--neutral-tint:#eff2f5;--label-fill:#d8dee4;--blue-wash:#eef4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:var(--text);font-size:13px;max-width:260px;padding:2px 6px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text)}.ds-select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}"
+    },
+    {
+      "name": "Empty section",
+      "kind": "card",
+      "refersTo": "empty-state",
+      "description": "A section with nothing in it stays on the board, as a dashed outline.",
+      "html": "<p class=\"ds-empty\">Nothing needs you.</p>",
+      "css": ".ds-empty{--bg:#f6f8fa;--surface:#ffffff;--border:#d0d7de;--text:#1f2328;--muted:#59636e;--blue:#0969da;--green:#1a7431;--amber:#8a5c00;--red:#cf222e;--neutral-tint:#eff2f5;--label-fill:#d8dee4;--blue-wash:#eef4fb;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:var(--text);margin:0;padding:12px 16px;border:1px dashed var(--border);border-radius:8px;color:var(--muted);max-width:520px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Control Room",
+    "overview": "The board is a room of instruments that stays dim until something needs a person. Most of the time it shows work moving on its own: jobs running, others queued, a history of what finished. That state reads as calm, with neutral surfaces, grey text and a single blue for what is active. Colour shows up only where state lives, in a word, an icon or a thin outline. It is never a filled panel, and it never decorates. Amber means the loop stopped for you, and red is kept for real faults. A usage-limit pause is expected and ends by itself, so it stays grey.\n\nIt is a working instrument, not a showpiece. The density is close to GitHub's own lists. The board borrows GitHub's palette, label pills and link conventions so it reads as part of the maintainer's GitHub day rather than a product with its own voice. It is read-only: it observes, and changes happen on GitHub. Nothing on it should look like a control that acts on the loop.\n\nThe page is one centred column in priority order: **Needs you**, **Working now**, **Up next**, **Recently finished**. Every section stays on the page, even when empty, with its count beside its heading. Each item is a card holding a timeline of its jobs, newest on top.",
+    "keyCharacteristics": [
+      "Neutral surfaces in both themes; colour only in text, icons and thin full outlines.",
+      "Five roles for colour: blue active, green done, amber needs you, red wrong, grey for queued, paused and chrome.",
+      "One system font, sized in rem so the reader's own text size holds.",
+      "Flat: no shadows, depth from a tinted row inside a white card.",
+      "One set of 16×16 outline status icons, one ring geometry for every state.",
+      "Light, Dark and System themes, with identical structure."
+    ],
+    "rules": [
+      {
+        "name": "The Lit-Only-For-State Rule",
+        "body": "Colour lives in text, icons and thin full outlines. Surfaces stay neutral, and no card or section is filled with a status colour. Blue Wash, for a linked job, is the one exception.",
+        "section": "colors"
+      },
+      {
+        "name": "The Red Is For Faults Rule",
+        "body": "Red appears only when something is wrong. A Claude usage-limit pause is grey everywhere: its banner, its card, its pill and its icons.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two-Theme Rule",
+        "body": "Every colour token has a dark twin, and the dark block is written twice in the CSS (the system preference and the explicit choice). A test holds the two copies equal.",
+        "section": "colors"
+      },
+      {
+        "name": "The Rem Rule",
+        "body": "Every size is in rem, so a reader who raises their browser's text size gets a larger board. Nothing is set in px except borders and spacing.",
+        "section": "typography"
+      },
+      {
+        "name": "The Uppercase-Once Rule",
+        "body": "Uppercase and letter spacing belong to state words alone. Headings, labels and buttons stay in sentence case.",
+        "section": "typography"
+      },
+      {
+        "name": "The Priority Column Rule",
+        "body": "The order of sections is the order of urgency: Needs you, Working now, Up next, Recently finished. Every section stays visible with its count, even at zero, so an empty board still shows where things would be.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat Board Rule",
+        "body": "No drop shadows, glows or gradients. A surface is distinguished by its tone and a 1px Hairline border, never by lift.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep every surface neutral and put status colour in text, icons and 1px full outlines only.",
+      "**Do** keep a usage-limit pause grey: banner, card, pill and icons.",
+      "**Do** draw every status as the same 16×16 outline ring with one inner mark, in the state's colour.",
+      "**Do** give every new colour a dark twin, and add it to both dark blocks.",
+      "**Do** size type in rem and keep touch targets at least 44px on coarse pointers.",
+      "**Do** hold text at 4.5:1 contrast or better in both themes. Green and amber are darkened for this."
+    ],
+    "donts": [
+      "**Don't** use coloured side-stripe borders on cards, rows or banners.",
+      "**Don't** fill a card, row or banner with a status colour, or tint a section.",
+      "**Don't** add progress bars to running jobs. The board shows a step name and elapsed time, not a percentage it does not know.",
+      "**Don't** colour lane tags or GitHub labels by status. Lane tags are plain text.",
+      "**Don't** use drop shadows, gradients or glows.",
+      "**Don't** load web fonts, icon fonts or anything from a CDN. Icons are inline SVG.",
+      "**Don't** replace the native `<select>` with a custom dropdown."
+    ]
+  }
+}

@@ -15,6 +15,7 @@ execution:
 
 inputs:
   PULL_REQUEST_KIND: "An ordinary pull request into `main`. Review the whole change."
+  BASE_RULES: "(The base branch has no `REVIEW.md`, and this pull request changes no `CLAUDE.md`.)"
   CI_STATUS: "(CI results were not collected for this run.)"
   RED_CHECK: "**The red check is not configured** for this repository, so there is no red evidence. Review the tests as the rest of this brief says, and do not flag a change only for having no red test."
   HISTORY: "This review follows **no fix round** it can recognise: either no earlier verdict stands on this pull request, or the commits since the last one are a human's push, a merge, or a fix round a human started by adding `agent:fix`, which posts no verdict of its own. Review them as a change in full."

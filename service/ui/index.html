@@ -5,39 +5,52 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>Agent Workflows</title>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/board.css" />
     <script type="module" src="/board.js"></script>
   </head>
   <body>
     <header class="topbar">
-      <h1>Agent Workflows</h1>
-      <span class="pill" id="pill" data-state="connecting">Connecting</span>
-      <label class="repo-filter">
-        <span class="visually-hidden">Repository</span>
-        <select id="repo" data-all="true">
-          <option value="" class="all">All repositories</option>
-        </select>
-      </label>
-      <span class="version" id="version"></span>
+      <div class="topbar-inner">
+        <h1>Agent Workflows</h1>
+        <span class="pill" id="pill" data-state="connecting">Connecting</span>
+        <span class="version" id="version"></span>
+        <label class="repo-filter">
+          <span class="visually-hidden">Repository</span>
+          <select id="repo" data-all="true">
+            <option value="" class="all">All repositories</option>
+          </select>
+        </label>
+        <fieldset class="theme-switch" id="theme">
+          <legend class="visually-hidden">Theme</legend>
+          <label><input type="radio" name="theme" value="system" checked /><span>System</span></label>
+          <label><input type="radio" name="theme" value="light" /><span>Light</span></label>
+          <label><input type="radio" name="theme" value="dark" /><span>Dark</span></label>
+        </fieldset>
+      </div>
     </header>
     <div class="banners" id="banners"></div>
+    <p class="visually-hidden" id="announce" role="status" aria-live="polite"></p>
     <main class="board">
-      <section class="section needs-you" id="needs-you" hidden>
-        <h2>Needs you</h2>
+      <section class="section needs-you" id="needs-you" aria-labelledby="needs-you-heading">
+        <h2 id="needs-you-heading"><span class="heading-text">Needs you</span> <span class="count"></span></h2>
         <div class="cards"></div>
       </section>
-      <div class="live">
-        <section class="section working" id="working">
-          <h2>Working now <span class="lanes" id="lanes"></span></h2>
-          <div class="cards"></div>
-        </section>
-        <section class="section up-next" id="up-next">
-          <h2>Up next</h2>
-          <div class="cards"></div>
-        </section>
-      </div>
-      <section class="section finished" id="finished">
-        <h2>Recently finished</h2>
+      <section class="section working" id="working" aria-labelledby="working-heading">
+        <div class="section-head">
+          <h2 id="working-heading"><span class="heading-text">Working now</span> <span class="count"></span></h2>
+          <button type="button" class="lanes" id="lanes" aria-expanded="false" aria-controls="lanes-help"></button>
+        </div>
+        <dl class="lanes-help" id="lanes-help" hidden></dl>
+        <div class="cards"></div>
+      </section>
+      <section class="section up-next" id="up-next" aria-labelledby="up-next-heading">
+        <h2 id="up-next-heading"><span class="heading-text">Up next</span> <span class="count"></span></h2>
+        <div class="cards"></div>
+      </section>
+      <section class="section finished" id="finished" aria-labelledby="finished-heading">
+        <h2 id="finished-heading"><span class="heading-text">Recently finished</span> <span class="count"></span></h2>
+        <p class="section-note history" id="history"></p>
         <div class="cards"></div>
       </section>
     </main>

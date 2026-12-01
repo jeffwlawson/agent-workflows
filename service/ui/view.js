@@ -60,6 +60,43 @@ export const formatDuration = (ms) => {
   return `${Math.floor(minutes / 60)}h ${two(minutes % 60)}m`;
 };
 
+/**
+ * What each lane is, for the hint a lane's name shows on hover. A lane the
+ * worker adds later has none until it is written here.
+ */
+export const LANE_ABOUT = {
+  agent: "implement, fix, review and setup-check jobs, the ones that run an AI agent (or take as long as one).",
+  light: "quick jobs that start no AI agent: merge, follow-ups, and a branch update until its merge needs one.",
+};
+
+/** A job's or a paused card's lane hint: `Agent lane: implement, fix, …`. */
+const laneHelp = (name, text) => (Object.hasOwn(LANE_ABOUT, name) ? { help: `${text}: ${LANE_ABOUT[name]}` } : {});
+
+/**
+ * The phase a hand-off is in while it waits for the agent lane, as the
+ * worker names it (`AGENT_LANE_PHASE` in `service/worker.ts`).
+ */
+export const HANDED_OFF_PHASE = "waiting for the agent lane";
+
+/**
+ * The lane a job is in, or was: a hand-off (a branch update) is in the light
+ * lane until its merge needs an agent, then in the agent lane, so the board
+ * names the one it is in, never "hand-off". An ended one was handed off
+ * where it waited for the agent lane or ran its agent.
+ */
+const shownLane = (job) => {
+  if (job.lane !== "hand-off") return job.lane;
+  if (job.state !== undefined) return job.state === "agent" || job.state === "waiting" ? "agent" : "light";
+  return job.phases.some((phase) => phase.name === HANDED_OFF_PHASE || phase.name === job.workflow) ? "agent" : "light";
+};
+
+/**
+ * The GitHub label that starts a job of this workflow, as the board names
+ * the job: `agent:fix`. Both implement workflows start from `agent:implement`
+ * (`service/dispatcher.ts`).
+ */
+export const jobLabel = (workflow) => `agent:${workflow === "implement-prd" ? "implement" : workflow}`;
+
 /** A lane's name as a pill reads it, from the worker's own lanes: `Agent lane`, `Light lane`. */
 export const laneLabel = (name, lanes) => {
   const lane = lanes.find((each) => each.name === name);
@@ -71,13 +108,16 @@ export const laneLabel = (name, lanes) => {
 /**
  * The worker's lanes as the board's **Working now** heading reads them, one
  * entry per lane the worker reports, however many: `Agent lane 1/1`, and
- * whether the lane is paused.
+ * whether the lane is paused; with its name and what it is, for the list the
+ * lanes button opens. Its load is in `text` already, so `about` leaves it out.
  */
 export const laneSummaries = (lanes) =>
   lanes.map((lane) => ({
     name: lane.name,
     text: `${lane.label} lane ${lane.active}/${lane.capacity}${lane.paused ? " · paused" : ""}`,
     paused: lane.paused,
+    label: `${lane.label} lane`,
+    ...(Object.hasOwn(LANE_ABOUT, lane.name) ? { about: LANE_ABOUT[lane.name] } : {}),
   }));
 
 /**
@@ -108,33 +148,93 @@ export const connectionPill = (snapshot, connected) => {
   return { state: "online", text: "Online" };
 };
 
+/** The board's name, its browser tab's title where nothing needs saying. */
+export const BOARD_TITLE = "Agent Workflows";
+
 /**
- * The red banners across the top of the board, most critical first, each
+ * The browser tab's title, which a person sees with the board in a
+ * background tab: what needs them, `(2) Needs you`, counted over every
+ * repository whatever the filter, then what is wrong, `Disconnected` or
+ * `Worker unreachable`, then the board's name. A disconnected board's count
+ * is stale, so it says only that.
+ */
+export const pageTitle = (snapshot, connected) => {
+  if (!connected) return `Disconnected · ${BOARD_TITLE}`;
+  if (snapshot === undefined) return BOARD_TITLE;
+  const needs = buildBoard(snapshot).sections["needs-you"].length;
+  const parts = [...(needs > 0 ? [`(${needs}) Needs you`] : []), ...(snapshot.worker.reachable ? [] : ["Worker unreachable"])];
+  return [...parts, BOARD_TITLE].join(" · ");
+};
+
+/**
+ * The banners across the top of the board, most critical first (red for
+ * what is wrong, grey for the usage limit, which ends by itself), each
  * shown only while its state holds: the browser has lost the dispatcher's
  * stream (with when the last snapshot arrived, `since`, which the board ticks
  * as `last update 12s ago`), the dispatcher has lost the worker (with its
  * error), or a usage limit holds a lane (with when it resets, `until`, which
  * the board counts down). A disconnected board's snapshot is stale, so it
- * says only that. An open stream with no snapshot yet has lost nothing, so it
+ * says only that, and that what is drawn below it is no longer live. An open stream with no snapshot yet has lost nothing, so it
  * shows none (the pill says `Connecting`).
  */
 export const banners = (snapshot, { connected, lastUpdate }) => {
   if (!connected) {
-    return [{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", ...(lastUpdate === undefined ? {} : { since: lastUpdate }) }];
+    return [{ kind: "disconnected", text: DISCONNECTED_TEXT, hint: DISPATCHER_HINT, ...(lastUpdate === undefined ? {} : { since: lastUpdate }) }];
   }
   if (snapshot === undefined) return [];
   const worker = snapshot.worker;
-  if (!worker.reachable) return [{ kind: "unreachable", text: `Worker unreachable: ${worker.error}` }];
+  if (!worker.reachable) return [{ kind: "unreachable", text: UNREACHABLE_TEXT, error: worker.error, hint: WORKER_HINT }];
   const paused = [...pausedLanes(worker)];
   if (paused.length === 0) return [];
   const names = paused.map((name) => laneLabel(name, worker.lanes)).join(", ");
   return [{ kind: "paused", text: `Claude usage limit: the ${names} ${paused.length > 1 ? "are" : "is"} paused.`, ...(worker.heldUntil === null ? {} : { until: worker.heldUntil }) }];
 };
 
+/** What the board says when it loses the dispatcher's stream: everything under it is the last update, frozen. */
+export const DISCONNECTED_TEXT = "Disconnected from the dispatcher; reconnecting. The board below is the last update, not live.";
+
+/**
+ * What the board says when the dispatcher loses the worker, in words; the
+ * worker's own error follows it in small print (`error`), since a socket's
+ * error names what failed to a person who can fix it, not to one reading.
+ */
+export const UNREACHABLE_TEXT = "The dispatcher can't reach the worker, so what is running and queued can't be shown.";
+
+/**
+ * What a person can do when the board loses the dispatcher, or the
+ * dispatcher loses the worker: the service's own status command, on
+ * whatever host runs it (ADR 0011), not one host by name.
+ */
+export const DISPATCHER_HINT = "If it lasts, check the service on its host: agent-service.sh status";
+export const WORKER_HINT = "Check the service on its host: agent-service.sh status";
+
+/**
+ * Whether a phase's outcome is an ending that failed, as the worker decides
+ * it (`failedOutcome` in `service/worker.ts`): a failure, a timeout, or a
+ * phase not run.
+ */
+export const failedOutcome = (outcome) => typeof outcome === "string" && /^(failure|timed out|not run)/.test(outcome);
+
+/**
+ * A step's name as the board reads it, without its job's own prefix: an
+ * implement job's `implement:prepare` is `prepare`. Its agent step is
+ * already named for the job alone (`implement`), and steps every job shares
+ * (`checkout`, `setup`, `verify`) have no prefix.
+ */
+export const stepName = (workflow, name) => (name.startsWith(`${workflow}:`) ? name.slice(workflow.length + 1) : name);
+
+/** A phase that has ended, marked where it failed. */
+const endedPhase = (workflow) => (phase) => ({
+  name: stepName(workflow, phase.name),
+  outcome: phase.outcome,
+  running: false,
+  ...(failedOutcome(phase.outcome) ? { failed: true } : {}),
+});
+
 /** A live job's phases in execution order: those that ended, then the one running. */
 const livePhases = (job) => [
-  ...(job.completedPhases ?? []).map((phase) => ({ name: phase.name, outcome: phase.outcome, running: false })),
-  ...(job.phase === undefined ? [] : [{ name: job.phase.name, startedAt: job.phase.startedAt, running: true }]),
+  ...(job.completedPhases ?? []).map(endedPhase(job.workflow)),
+  ...(job.phase === undefined ? [] : [{ name: stepName(job.workflow, job.phase.name), startedAt: job.phase.startedAt, running: true }]),
 ];
 
 /**
@@ -145,49 +245,81 @@ const livePhases = (job) => [
  */
 const waitingLane = (job) => (job.lane === "hand-off" ? "light" : job.lane);
 
-/** Why a queued job waits, in words. */
-const waitReason = (job, lanes, paused) => {
+/** Why a queued job waits, in words, where it is not simply its turn in the lane its row names. */
+const waitReason = (job, paused) => {
   if (job.blockedByItem) return "behind an earlier job on this item";
   if (paused.has(waitingLane(job))) return "paused by the usage limit";
-  return `waiting for the ${laneLabel(waitingLane(job), lanes)}`;
+  return undefined;
 };
 
 /** A job off the worker's held door, as the board shows it. */
 const liveJob = (job, lanes, pausedNames, position) => {
   const queued = job.state === "queued";
   const paused = queued && pausedNames.has(waitingLane(job));
+  const reason = queued ? waitReason(job, pausedNames) : undefined;
   return {
     id: job.id,
     workflow: job.workflow,
-    lane: job.lane,
-    laneText: laneLabel(job.lane, lanes),
+    label: jobLabel(job.workflow),
+    lane: shownLane(job),
+    laneText: laneLabel(shownLane(job), lanes),
+    ...laneHelp(shownLane(job), laneLabel(shownLane(job), lanes)),
     status: queued ? (paused ? "paused" : "queued") : "running",
     at: queued ? job.queuedAt : (job.startedAt ?? job.queuedAt),
     queuedAt: job.queuedAt,
     ...(job.startedAt === undefined ? {} : { startedAt: job.startedAt }),
     phases: livePhases(job),
-    ...(job.phase === undefined ? {} : { current: job.phase }),
+    ...(job.phase === undefined ? {} : { current: { name: stepName(job.workflow, job.phase.name), startedAt: job.phase.startedAt } }),
     completedCount: (job.completedPhases ?? []).length,
-    ...(queued ? { position, waitReason: waitReason(job, lanes, pausedNames) } : {}),
+    ...(queued ? { position } : {}),
+    ...(reason === undefined ? {} : { waitReason: reason }),
     ...(job.state === "waiting" ? { waitReason: "merge checked, waiting for the agent lane" } : {}),
   };
 };
 
 const OUTCOME_STATUS = { ok: "passed", failed: "failed", skipped: "skipped" };
 
-/** A job the worker said has ended, as the board shows it. */
-const endedJob = (job, lanes) => ({
-  id: job.id,
-  workflow: job.workflow,
-  lane: job.lane,
-  laneText: laneLabel(job.lane, lanes),
-  status: OUTCOME_STATUS[job.outcome] ?? "failed",
-  at: job.startedAt,
-  startedAt: job.startedAt,
-  endedAt: job.endedAt,
-  phases: job.phases.map((phase) => ({ name: phase.name, outcome: phase.outcome, running: false })),
-  completedCount: job.phases.length,
-});
+/** A job the worker said has ended, as the board shows it, with the first phase that failed, its cause, where one did. */
+const endedJob = (job, lanes) => {
+  const phases = job.phases.map(endedPhase(job.workflow));
+  const failure = phases.find((phase) => phase.failed);
+  return {
+    id: job.id,
+    workflow: job.workflow,
+    label: jobLabel(job.workflow),
+    lane: shownLane(job),
+    laneText: laneLabel(shownLane(job), lanes),
+    ...laneHelp(shownLane(job), laneLabel(shownLane(job), lanes)),
+    status: OUTCOME_STATUS[job.outcome] ?? "failed",
+    at: job.startedAt,
+    startedAt: job.startedAt,
+    endedAt: job.endedAt,
+    phases,
+    completedCount: job.phases.length,
+    ...(failure === undefined ? {} : { failure: { name: failure.name, outcome: failure.outcome } }),
+  };
+};
+
+/**
+ * The timeline's first point: when the earliest job that has started did,
+ * or, where none has, when the earliest was queued.
+ */
+const earliestOf = (jobs) => {
+  const started = jobs.filter((job) => job.startedAt !== undefined).map((job) => job.startedAt);
+  if (started.length > 0) return { at: started.reduce((first, at) => (Date.parse(at) < Date.parse(first) ? at : first)), started: true };
+  const oldest = jobs.at(-1);
+  return { at: oldest.queuedAt ?? oldest.at, started: false };
+};
+
+/** When the last of `jobs` ended, all of them having. */
+const latestEnd = (jobs) => jobs.map((job) => job.endedAt).reduce((latest, at) => (Date.parse(at) > Date.parse(latest) ? at : latest));
+
+/** A queue position as a person reads it: `1st`, `2nd`, `3rd`, `4th`, `11th`, `21st`. */
+export const ordinal = (n) => {
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th");
+  return `${n}${suffix}`;
+};
 
 /** The section an item is drawn in, in the board's priority order. */
 export const SECTIONS = ["needs-you", "working", "up-next", "finished"];
@@ -200,7 +332,8 @@ export const ALL_REPOSITORIES = "";
  * in the one section of highest priority it qualifies for: **Needs you**
  * (an item at `SCAN_DISPATCH_LIMIT`), **Working now** (a job running),
  * **Up next** (a job queued), **Recently finished** (only jobs that ended).
- * Each item's jobs are newest first, each job's phases in execution order,
+ * Each item's jobs are a timeline, newest on top, each job's phases in
+ * execution order,
  * and each item counts its `skipped` ones, which an open card hides until
  * asked (`visibleJobs`).
  *
@@ -267,16 +400,21 @@ export const buildBoard = (snapshot, { repo = ALL_REPOSITORIES } = {}) => {
 
   const sections = { "needs-you": [], working: [], "up-next": [], finished: [] };
   for (const item of items.values()) {
-    // Newest first; a sort is stable, so jobs that started together keep the snapshot's order.
-    const jobs = [...item.jobs].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    // A timeline, newest on top: each job by when it entered (queued, or started where the worker
+    // did not say). A sort is stable, so jobs that entered together keep the snapshot's order.
+    const entered = (job) => Date.parse(job.queuedAt ?? job.startedAt ?? job.at);
+    const jobs = [...item.jobs].sort((a, b) => entered(b) - entered(a));
     const running = jobs.filter((job) => job.status === "running");
     const queued = jobs.filter((job) => job.position !== undefined).sort((a, b) => a.position - b.position);
     const section = item.attention !== undefined ? "needs-you" : running.length > 0 ? "working" : queued.length > 0 ? "up-next" : "finished";
-    const headline = section === "working" ? running[0] : section === "up-next" ? queued[0] : jobs[0];
+    // A finished item is summed up by its newest job that did something: a skipped one (a gate's
+    // wait, a deferred issue-shape) only says the loop looked, so it heads the card only where
+    // every job on it was skipped.
+    const headline = section === "working" ? running[0] : section === "up-next" ? queued[0] : (jobs.find((job) => job.status !== "skipped") ?? jobs[0]);
     const issueUrl = item.issue === undefined ? undefined : githubUrl(item.repo, "issue", item.issue);
     const prUrl = item.pr === undefined ? undefined : githubUrl(item.repo, "pr", item.pr);
     const links = [
-      ...(item.issue === undefined ? [] : [{ text: `#${item.issue}`, ...(issueUrl === undefined ? {} : { url: issueUrl }) }]),
+      ...(item.issue === undefined ? [] : [{ text: `Issue #${item.issue}`, ...(issueUrl === undefined ? {} : { url: issueUrl }) }]),
       ...(item.pr === undefined ? [] : [{ text: `PR #${item.pr}`, ...(prUrl === undefined ? {} : { url: prUrl }) }]),
     ];
     sections[section].push({
@@ -293,6 +431,9 @@ export const buildBoard = (snapshot, { repo = ALL_REPOSITORIES } = {}) => {
       ...(item.attention === undefined ? {} : { attention: item.attention }),
       jobs,
       skipped: jobs.filter((job) => job.status === "skipped").length,
+      // The timeline's ends: when its oldest job entered, and, where nothing on it is live, when its last one ended.
+      ...(jobs.length === 0 ? {} : { earliest: earliestOf(jobs) }),
+      ...(running.length > 0 || queued.length > 0 || jobs.length === 0 ? {} : { lastEnded: latestEnd(jobs) }),
     });
   }
   const at = (item) => Date.parse(item.headline?.endedAt ?? item.headline?.at ?? "") || 0;
@@ -312,7 +453,7 @@ export const buildBoard = (snapshot, { repo = ALL_REPOSITORIES } = {}) => {
     sections,
     lanes: laneSummaries(lanes),
     filter: { selected, options },
-    paused: [...pausedNames].map((name) => ({ name, text: laneLabel(name, lanes), ...(snapshot.worker.heldUntil === null ? {} : { until: snapshot.worker.heldUntil }) })),
+    paused: [...pausedNames].map((name) => ({ name, text: laneLabel(name, lanes), ...laneHelp(name, laneLabel(name, lanes)), ...(snapshot.worker.heldUntil === null ? {} : { until: snapshot.worker.heldUntil }) })),
     ...(reachable ? {} : { unreachable: snapshot.worker.error }),
   };
 };

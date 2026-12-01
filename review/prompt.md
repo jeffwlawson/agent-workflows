@@ -37,6 +37,12 @@ Then output `<promise>COMPLETE</promise>`.
 
 {{PULL_REQUEST_KIND}}
 
+# THE BASE BRANCH'S RULES
+
+Read by the workflow from the branch this pull request merges into, never from this checkout:
+
+{{BASE_RULES}}
+
 # LINKED ISSUE
 
 {{LINKED_ISSUE}}

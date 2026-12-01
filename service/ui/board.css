@@ -1,7 +1,14 @@
 /*
  * The Priority Board (#884, ADR 0014). Five roles: blue active, green done,
- * amber needs you, red critical, neutral queued and chrome; light and dark
- * from the browser's own preference.
+ * amber needs you, red critical, neutral queued, paused and chrome. Colour is
+ * for text, icons and edges; surfaces stay neutral, never tinted. Light and
+ * dark follow the browser's own preference, or the theme switch where a
+ * person chose one (theme.js sets `data-theme` on the root).
+ *
+ * One centred column, every section stacked in priority order. A section is
+ * its heading and its cards on the page itself, no box around them: only the
+ * heading carries the section's colour. Spacing runs on a 4px scale, tight
+ * inside a card, wider between cards, widest between sections.
  */
 
 :root {
@@ -12,72 +19,137 @@
   --text: #1f2328;
   --muted: #59636e;
   --blue: #0969da;
-  --blue-tint: #ddf4ff;
-  --green: #1a7f37;
-  --amber: #9a6700;
-  --amber-tint: #fff8c5;
+  --blue-wash: #eef4fb;
+  /* Green and amber a step darker than GitHub's, so a state word holds 5:1 on a job row's grey. */
+  --green: #1a7431;
+  --amber: #8a5c00;
   --red: #cf222e;
-  --red-tint: #ffebe9;
   --neutral: #59636e;
   --neutral-tint: #eff2f5;
+  --label-fill: #d8dee4;
+  --selection: #b6e3ff;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --column: 1000px;
+  --gutter: 20px;
+
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 14px;
+  line-height: 1.45;
+  scrollbar-color: var(--border) var(--bg);
+  /* The column stays put whether or not the page is long enough to scroll. */
+  scrollbar-gutter: stable;
 }
 
+/* Dark: the browser's preference where no theme was chosen, or Dark chosen. The two blocks must match. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0d1117;
     --surface: #151b23;
     --border: #3d444d;
     --text: #e6edf3;
     --muted: #9198a1;
     --blue: #4493f8;
-    --blue-tint: #0f2341;
+    --blue-wash: #132339;
     --green: #3fb950;
     --amber: #d29922;
-    --amber-tint: #2d2208;
     --red: #f85149;
-    --red-tint: #3a1417;
     --neutral: #9198a1;
     --neutral-tint: #1d232b;
+    --label-fill: #343b44;
+    --selection: #1f4a7a;
   }
+}
+
+:root[data-theme="dark"] {
+  --bg: #0d1117;
+  --surface: #151b23;
+  --border: #3d444d;
+  --text: #e6edf3;
+  --muted: #9198a1;
+  --blue: #4493f8;
+  --blue-wash: #132339;
+  --green: #3fb950;
+  --amber: #d29922;
+  --red: #f85149;
+  --neutral: #9198a1;
+  --neutral-tint: #1d232b;
+  --label-fill: #343b44;
+  --selection: #1f4a7a;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme-switching] * {
+  transition: none !important;
 }
 
 * {
   box-sizing: border-box;
 }
 
+/* Type in rem, from the reader's own browser size: 0.875rem is 14px at the default 16px. */
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
+  font-size: 0.875rem;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--text);
+}
+
+/* Every control's keyboard focus, unless a rule below draws its own. */
+:where(a, button, select, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 
 a {
   color: inherit;
 }
 
+/* The top bar: full-bleed, its contents on the board's column. */
+
 .topbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
+.topbar-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: var(--space-3) var(--gutter);
+}
+
 .topbar h1 {
   margin: 0;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .pill {
   padding: 2px 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   border: 1px solid currentColor;
+  white-space: nowrap;
 }
 
 .pill[data-state="online"] {
@@ -88,166 +160,509 @@ a {
   color: var(--muted);
 }
 
-.pill[data-state="paused"],
+.pill[data-state="paused"] {
+  color: var(--muted);
+}
+
 .pill[data-state="unreachable"],
 .pill[data-state="disconnected"] {
   color: var(--red);
 }
 
 .version {
-  margin-left: auto;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.75rem;
+  white-space: nowrap;
 }
+
+.repo-filter {
+  margin-left: auto;
+}
+
+/* The board: one column, sections stacked by priority. */
 
 .board {
   display: grid;
-  gap: 16px;
-  padding: 16px 20px;
-  max-width: 1280px;
+  gap: var(--space-7);
+  max-width: var(--column);
   margin: 0 auto;
-}
-
-.live {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  align-items: start;
-}
-
-.section {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px;
-  background: var(--surface);
+  padding: var(--space-6) var(--gutter) var(--space-7);
 }
 
 .section h2 {
-  margin: 0 0 10px;
-  font-size: 13px;
+  margin: 0 0 var(--space-3);
+  /* 1.25 times the top bar's name, so the sections lead the page, not the chrome. */
+  font-size: 1.25rem;
   font-weight: 600;
+  line-height: 1.3;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
   align-items: baseline;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
 }
 
-.needs-you {
-  background: var(--amber-tint);
-  border-color: var(--amber);
+.needs-you h2 .heading-text {
+  color: var(--amber);
 }
 
-.working {
-  background: var(--blue-tint);
-  border-color: var(--blue);
+/* Quiet until it matters: nothing needing the reader leaves the heading plain. */
+.needs-you[data-count="0"] h2 .heading-text {
+  color: var(--text);
 }
 
-.lanes {
+.working h2 .heading-text {
+  color: var(--blue);
+}
+
+.count {
+  color: var(--muted);
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Working now's heading row: the heading, then each lane's load at the right edge. */
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  margin-bottom: var(--space-3);
+}
+
+.section-head h2 {
+  margin: 0;
+}
+
+/* Each lane's load, in line with the lanes on the rows below: a button that shows what each lane is. */
+.lanes {
+  all: unset;
+  margin-left: auto;
+  min-height: 24px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  text-decoration: underline dotted;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.lanes:hover:not(:disabled),
+.lanes[aria-expanded="true"] {
+  color: var(--text);
+  text-decoration-color: currentColor;
+}
+
+.lanes:disabled {
+  text-decoration: none;
+  cursor: default;
+}
+
+.lanes[hidden] {
+  display: none;
+}
+
+.lanes:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/*
+ * What each lane is: its name in one column, what it takes in the other, as the steps list sets its
+ * rows. The box spans the section, as the cards below do; its text sits at the right, under the
+ * button that opens it, and still starts at one left edge.
+ */
+.lanes-help {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 52ch);
+  justify-content: end;
+  column-gap: var(--space-4);
+  row-gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.lanes-help[hidden] {
+  display: none;
+}
+
+.lanes-help dt {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lanes-help dd {
+  margin: 0;
   color: var(--muted);
 }
 
 .lane-summary[data-paused="true"] {
-  color: var(--red);
+  color: var(--text);
 }
 
 .cards {
   display: grid;
-  gap: 8px;
-}
-
-.finished .cards {
-  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  align-items: start;
 }
 
 .empty {
-  color: var(--muted);
   margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--muted);
 }
+
+/* A card: its state, lane and links; its title; where it is and for how long. */
 
 .card {
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 8px 10px;
+  padding: var(--space-3) var(--space-4);
   background: var(--surface);
-  cursor: pointer;
   min-width: 0;
-}
-
-.card[data-status="paused"] {
-  border-color: var(--red);
-  background: var(--red-tint);
 }
 
 .line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
+.card > .line:first-child {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
 .line + .line {
-  margin-top: 4px;
+  margin-top: var(--space-1);
+}
+
+.card > .line.detail {
+  display: block;
+  margin-top: var(--space-1);
 }
 
 .state {
   font-weight: 600;
+  white-space: nowrap;
+}
+
+/* A card's first line: the item, its links then its repository. Its state is on its timeline. */
+.card > .line.head {
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+  row-gap: 0;
 }
 
 .ref {
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 600;
   white-space: nowrap;
+}
+
+/* The issue leading to its pull request, at the status icons' stroke. */
+.ref .leads {
+  width: 14px;
+  height: 14px;
+  margin-inline: 6px;
+  vertical-align: -2px;
+  color: var(--muted);
 }
 
 .ref a {
-  text-decoration: none;
+  display: inline-block;
+  padding-block: 3px;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
 .ref a:hover {
-  text-decoration: underline;
+  color: var(--blue);
+  text-decoration-color: currentColor;
 }
 
-.toggle {
-  all: unset;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.toggle:focus-visible {
+.ref a:focus-visible {
   outline: 2px solid var(--blue);
-  outline-offset: 2px;
-  border-radius: 4px;
+  outline-offset: 1px;
+  border-radius: 3px;
 }
 
+.repo {
+  color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Two lines at most on a closed card; the whole title on an open one. */
 .title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.title-static {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.label-name {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--label-fill);
+  color: var(--text);
+}
+
+/* A failed job's cause, on a closed card's row: two lines at most. */
+.line.failure {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-top: var(--space-1);
+  color: var(--red);
+  font-size: 0.8125rem;
+}
+
+.failure-phase {
+  font-weight: 600;
+}
+
+/* Open, a failure's cause is shown whole. */
+.card[data-open="true"] .line.failure {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+}
+
+.card[data-open="true"] .title {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
 }
 
 .detail {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .timer {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.lane-pill {
-  font-size: 11px;
-  padding: 0 6px;
+/*
+ * The label that starts a job, drawn as GitHub draws a label: a solid,
+ * borderless pill, here in a grey a step darker than the row it sits on.
+ */
+.gh-label {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.6667;
+  padding: 0 8px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  color: var(--muted);
+  background: var(--label-fill);
+  color: var(--text);
   white-space: nowrap;
+}
+
+/* Where a job runs: plain text at its row's right edge, a hint on hover where the board has one. */
+.lane {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+/* A row's lane keeps its hover hint for a mouse; the lanes button under Working now explains every lane to anyone. */
+.lane[data-help] {
+  cursor: help;
+}
+
+/* A state: its icon's colour, in small capitals, so it reads as a label rather than as text. */
+.state-word {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+[data-status="running"] .state-word {
+  color: var(--blue);
+}
+
+[data-status="passed"] .state-word {
+  color: var(--green);
+}
+
+[data-status="needs-you"] .state-word {
+  color: var(--amber);
+}
+
+[data-status="failed"] .state-word {
+  color: var(--red);
+}
+
+[data-status="paused"] .state-word,
+[data-status="queued"] .state-word,
+[data-status="skipped"] .state-word {
+  color: var(--muted);
+}
+
+/*
+ * A card's timeline, like a pull request's history: a rail down the left,
+ * each job's status icon a point on it, the job beside it; a hollow point
+ * where it started and a filled one where it ended; a dashed stretch for the
+ * jobs a closed card hides. The rail runs from the first point to the last.
+ */
+.timeline > li {
+  --point: 22px;
+  position: relative;
+  margin-left: 28px;
+}
+
+.timeline > li::before {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 0;
+  bottom: calc(-1 * var(--space-2));
+  width: 2px;
+  background: var(--border);
+}
+
+.timeline > li:first-child::before {
+  top: var(--point);
+}
+
+.timeline > li:last-child::before {
+  bottom: auto;
+  height: var(--point);
+}
+
+.timeline > li:first-child:last-child::before {
+  display: none;
+}
+
+.timeline > li:has(+ li.more)::before,
+.timeline > li.more::before {
+  bottom: calc(-1 * var(--space-2));
+  height: auto;
+  width: 0;
+  background: none;
+  border-left: 2px dashed var(--border);
+}
+
+.timeline > li.more::before {
+  top: 0;
+}
+
+/* The dashes stop level with the middle of the link's text, so they lead to it and no further. */
+.timeline > li.more:last-child::before {
+  bottom: 50%;
+}
+
+.job > .line > .status-icon {
+  position: absolute;
+  left: -27px;
+  top: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+
+.ask-detail {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.timeline > li.marker {
+  --point: 15px;
+  padding: 6px 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.marker::after {
+  content: "";
+  position: absolute;
+  left: -24px;
+  top: 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 3px var(--surface);
+}
+
+.marker-label {
+  font-weight: 600;
+}
+
+.marker[data-kind="start"]::after {
+  border: 2px solid var(--muted);
+  background: var(--surface);
+}
+
+.marker[data-kind="end"]::after {
+  background: var(--muted);
+}
+
+.timeline > li.more {
+  --point: 12px;
+}
+
+/* Open, the control sits below the start point, in line with the rows. */
+.card > .timeline-toggle {
+  margin: var(--space-2) 0 0 28px;
+}
+
+.timeline-toggle {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.timeline-toggle:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.timeline-toggle:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Skipped jobs just shown: marked, then faded by .job's transition. */
+.job[data-revealed="true"] {
+  background: var(--blue-wash);
 }
 
 .icon {
@@ -270,25 +685,12 @@ a {
   opacity: 0.3;
 }
 
-.chevron {
-  transition: transform 0.15s;
-  color: var(--muted);
-}
-
-.card[data-open="true"] .chevron {
-  transform: rotate(90deg);
-}
-
-.external {
-  width: 12px;
-  height: 12px;
-}
-
 [data-status="running"] > .line > .status-icon {
   color: var(--blue);
 }
 
 [data-status="queued"] > .line > .status-icon,
+[data-status="paused"] > .line > .status-icon,
 [data-status="skipped"] > .line > .status-icon {
   color: var(--neutral);
 }
@@ -297,7 +699,6 @@ a {
   color: var(--amber);
 }
 
-[data-status="paused"] > .line > .status-icon,
 [data-status="failed"] > .line > .status-icon,
 [data-status="unreachable"] > .line > .status-icon {
   color: var(--red);
@@ -322,42 +723,142 @@ a {
   .spin {
     animation: none;
   }
+}
 
-  .chevron {
+/*
+ * A board that has lost its stream is the last update, frozen: no spinner
+ * turns and no state keeps its colour, so nothing below the banner reads as
+ * live. Text keeps its contrast; only colour and motion go.
+ */
+.board[data-stale="true"] .spin {
+  animation: none;
+}
+
+.board[data-stale="true"] .status-icon,
+.board[data-stale="true"] .state-word,
+.board[data-stale="true"] .section h2 .heading-text {
+  color: var(--muted);
+}
+
+/* An open card: each job its own block, its phases a name and an outcome per row. */
+
+.timeline {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+  cursor: default;
+}
+
+.job {
+  padding: var(--space-3) var(--space-4);
+  border-radius: 6px;
+  background: var(--neutral-tint);
+  outline: 1px solid transparent;
+  transition:
+    background-color 0.6s ease-out,
+    outline-color 0.6s ease-out;
+}
+
+.job > .job-head {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
+.job > .job-meta {
+  display: block;
+  margin-top: 2px;
+}
+
+.job .phases {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+  column-gap: var(--space-4);
+  row-gap: 2px;
+  font-size: 0.8125rem;
+}
+
+.phase {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.phase-name {
+  color: var(--text);
+}
+
+.phase-outcome {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The step running: named in the line above too, and in progress in the running blue. */
+.current-step {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.phase[data-running="true"] .phase-name {
+  font-weight: 600;
+}
+
+.phase[data-running="true"] .phase-outcome {
+  color: var(--blue);
+}
+
+.phase[data-failed="true"] .phase-name,
+.phase[data-failed="true"] .phase-outcome {
+  color: var(--red);
+}
+
+.job-meta {
+  min-width: 0;
+}
+
+/* The deep-linked job: strong at first, then a quiet marker that stays (outline and wash fade on .job). */
+
+.job:focus {
+  outline-offset: 0;
+}
+
+.job:focus:not([data-linked]) {
+  outline: 2px solid var(--blue);
+}
+
+.job[data-linked="strong"] {
+  outline: 2px solid var(--blue);
+  background: var(--blue-wash);
+}
+
+.job[data-linked="marker"] {
+  outline: 1px solid var(--blue);
+}
+
+.linked-tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--blue);
+  border: 1px solid currentColor;
+}
+
+.card[data-linked="true"] {
+  border-color: var(--blue);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .job {
     transition: none;
   }
 }
 
-.jobs {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 8px 0 0;
-  border-top: 1px solid var(--border);
-  display: grid;
-  gap: 8px;
-  cursor: default;
-}
-
-.job .phases {
-  list-style: decimal;
-  margin: 4px 0 0;
-  padding-left: 28px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.phase[data-running="true"] {
-  color: var(--blue);
-}
-
-@media (max-width: 760px) {
-  .live,
-  .finished .cards {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* #885: the repository filter, the red banners, the Paused lane card, Show skipped. */
+/* #885: the repository filter, the banners, the Paused lane card, Show skipped. */
 
 .visually-hidden {
   position: absolute;
@@ -370,13 +871,18 @@ a {
 
 .repo-filter select {
   font: inherit;
-  font-size: 13px;
+  font-size: 0.8125rem;
   max-width: 260px;
+  min-height: 28px;
   padding: 2px 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
+}
+
+.repo-filter select:hover {
+  border-color: var(--muted);
 }
 
 .repo-filter select[data-all="true"],
@@ -388,33 +894,91 @@ a {
   font-weight: 400;
 }
 
+/* System, Light, Dark: three radios drawn as one segmented control. */
+.theme-switch {
+  display: inline-flex;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.theme-switch label {
+  position: relative;
+  display: inline-flex;
+}
+
+.theme-switch input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.theme-switch span {
+  padding: 3px 10px;
+  border-radius: 5px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.theme-switch label:hover input:not(:checked) + span {
+  color: var(--text);
+}
+
+.theme-switch input:checked + span {
+  background: var(--label-fill);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.theme-switch input:focus-visible + span {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
 .banners {
   display: grid;
-  gap: 8px;
-  max-width: 1280px;
+  gap: var(--space-2);
+  max-width: var(--column);
   margin: 0 auto;
-  padding: 0 20px;
+  padding: 0 var(--gutter);
 }
 
 .banners:not(:empty) {
-  padding-top: 16px;
+  padding-top: var(--space-5);
 }
 
 .banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--red);
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--accent);
   border-radius: 8px;
-  background: var(--red-tint);
-  color: var(--red);
+  background: var(--surface);
+  color: var(--text);
   font-weight: 600;
+  --accent: var(--red);
+}
+
+/* The usage limit is expected and ends by itself: the ordinary frame and a grey icon, not red. */
+.banner[data-kind="paused"] {
+  --accent: var(--neutral);
+  border-color: var(--border);
 }
 
 .banner .status-icon {
-  color: var(--red);
+  color: var(--accent);
+}
+
+/* The message keeps to the icon's row; when it is reset or last update, they wrap below. */
+.banner > .status-icon + span {
+  flex: 1 1 16rem;
+  min-width: 0;
 }
 
 .banner .detail {
@@ -425,23 +989,206 @@ a {
   font-weight: 600;
 }
 
+.command {
+  white-space: nowrap;
+}
+
+/* The worker's own error, under the plain sentence: small print for whoever fixes it. */
+.banner .banner-error {
+  flex: 1 1 100%;
+  padding-left: 22px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+/* A quiet line under a section's cards: what the filter hides, or how far the section reaches back. */
+.section-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.section-note.history {
+  margin: calc(-1 * var(--space-2)) 0 var(--space-3);
+}
+
+.text-button {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.text-button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.banner .hint {
+  flex: 1 1 100%;
+  padding-left: 22px;
+  color: var(--text);
+  font-weight: 400;
+  font-size: 0.8125rem;
+}
+
 .card.paused-lane {
   cursor: default;
 }
 
-.section[data-unavailable="true"] {
-  background: var(--surface);
-  border-color: var(--border);
-}
-
-.skipped-toggle {
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .show-skipped {
+  margin-top: var(--space-3);
+  color: var(--muted);
+  font-size: 0.8125rem;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
+  min-height: 24px;
   cursor: pointer;
+}
+
+/* A native checkbox drawn as a switch. */
+.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--muted);
+  background: var(--surface);
+  cursor: pointer;
+  transition: background-color 0.15s ease-out;
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s ease-out;
+}
+
+.switch:checked {
+  background: var(--blue);
+  border-color: var(--blue);
+}
+
+.switch:checked::before {
+  background: var(--surface);
+  transform: translateX(12px);
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch::before {
+    transition: none;
+  }
+}
+
+/* Narrow screens: the filter takes its own row, the gutter tightens. */
+
+@media (max-width: 640px) {
+  :root {
+    --gutter: 16px;
+  }
+
+  .board {
+    gap: var(--space-6);
+    padding-top: var(--space-5);
+  }
+
+  /* The filter and the theme switch share the second row, down to 320px; the filter takes what the switch leaves. */
+  .repo-filter {
+    margin-left: 0;
+    flex: 1 1 6rem;
+    min-width: 0;
+  }
+
+  /* A row too narrow for its lane at the right edge carries it after the label, not alone on a line of its own. */
+  .job-head .lane {
+    margin-left: 0;
+  }
+
+  .repo-filter select {
+    width: 100%;
+    max-width: none;
+    min-height: 36px;
+  }
+
+  .theme-switch label,
+  .theme-switch span {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .theme-switch span {
+    min-height: 28px;
+  }
+
+  .version {
+    margin-left: auto;
+  }
+
+  .job .phases {
+    grid-template-columns: minmax(5.5rem, max-content) minmax(0, 1fr);
+    column-gap: var(--space-3);
+    padding-left: 0;
+  }
+
+  .phase-name {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* The smallest phones: the dispatcher's version is the one thing the top bar can spare, so the filter and the theme switch keep one row. */
+@media (max-width: 400px) {
+  .version {
+    display: none;
+  }
+}
+
+/* A finger, not a pointer: every control at least 44px tall. */
+@media (pointer: coarse) {
+  .ref a {
+    padding-block: 12px;
+    margin-block: -9px;
+  }
+
+  .timeline-toggle,
+  .text-button,
+  .lanes,
+  .show-skipped {
+    min-height: 44px;
+  }
+
+  .theme-switch label,
+  .theme-switch span {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .theme-switch span {
+    min-height: 44px;
+  }
+
+  .repo-filter select {
+    min-height: 44px;
+  }
 }

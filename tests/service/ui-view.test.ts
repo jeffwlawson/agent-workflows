@@ -1,24 +1,38 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { StatusSnapshot } from "../../service/dispatcher.js";
-import type { EndedNotice, HeldJobDetail, LaneSummary } from "../../service/job.js";
+import type { EndedNotice, HeldJobDetail, LaneName, LaneSummary } from "../../service/job.js";
 import { branchIssue as recordBranchIssue } from "../../shared/record.js";
 import {
   ALL_REPOSITORIES,
   banners,
   branchIssue,
   buildBoard,
+  BOARD_TITLE,
   connectionPill,
+  DISCONNECTED_TEXT,
+  DISPATCHER_HINT,
+  failedOutcome,
   findJob,
   formatDuration,
   githubUrl,
   jobFromHash,
+  jobLabel,
+  HANDED_OFF_PHASE,
+  LANE_ABOUT,
   laneLabel,
   laneSummaries,
   listen,
+  ordinal,
+  pageTitle,
   RETRY_MS,
+  stepName,
+  UNREACHABLE_TEXT,
   visibleJobs,
+  WORKER_HINT,
 } from "../../service/ui/view.js";
-import { serviceRunUrl } from "../../service/worker.js";
+import { LABEL_KINDS, RECENT_RUNS } from "../../service/dispatcher.js";
+import { AGENT_LANE_PHASE, LANES as WORKER_LANES, serviceRunUrl } from "../../service/worker.js";
 
 /**
  * The Priority Board's view-model (#884), the pure ESM module the browser
@@ -51,6 +65,8 @@ const ended = (fields: Partial<EndedNotice> & Pick<EndedNotice, "id" | "workflow
   ...fields,
 });
 
+const endedJob = (workflow: EndedNotice["workflow"], phases: EndedNotice["phases"]): EndedNotice => ended({ id: "r1", workflow, number: 5, outcome: "failed", phases });
+
 const snapshot = (fields: Partial<StatusSnapshot> = {}): StatusSnapshot => ({
   asOf: "2026-11-30T10:05:00.000Z",
   dispatcher: { version: "9.9.9", instance: "dispatcher-1", startedAt: "2026-11-30T08:00:00.000Z" },
@@ -71,7 +87,7 @@ describe("branchIssue", () => {
 });
 
 describe("items", () => {
-  it("groups an issue's job and its loop pull request's jobs into one item, `#15 → PR #42`", () => {
+  it("groups an issue's job and its loop pull request's jobs into one item, `Issue #15 → PR #42`", () => {
     const board = buildBoard(
       snapshot({
         recent: [
@@ -86,10 +102,10 @@ describe("items", () => {
       key: `${REPO}#issue:15`,
       issue: 15,
       pr: 42,
-      ref: "#15 → PR #42",
+      ref: "Issue #15 → PR #42",
       title: "The thing",
       links: [
-        { text: "#15", url: "https://github.com/owner/repo/issues/15" },
+        { text: "Issue #15", url: "https://github.com/owner/repo/issues/15" },
         { text: "PR #42", url: "https://github.com/owner/repo/pull/42" },
       ],
     });
@@ -103,7 +119,7 @@ describe("items", () => {
       }),
     );
 
-    expect(board.sections.working.map((item) => [item.key, item.ref, item.title])).toEqual([[`${REPO}#issue:880`, "#880 → PR #887", "Service status door"]]);
+    expect(board.sections.working.map((item) => [item.key, item.ref, item.title])).toEqual([[`${REPO}#issue:880`, "Issue #880 → PR #887", "Service status door"]]);
     expect(board.sections.finished).toEqual([]);
   });
 
@@ -187,9 +203,9 @@ describe("sections", () => {
     );
 
     expect(board.sections["up-next"].map((item) => [item.ref, item.status, item.headline?.position, item.headline?.waitReason, item.headline?.laneText])).toEqual([
-      ["PR #7", "queued", 1, "waiting for the Light lane", "Light lane"],
-      ["#8", "paused", 2, "paused by the usage limit", "Agent lane"],
-      ["#9", "paused", 3, "behind an earlier job on this item", "Agent lane"],
+      ["PR #7", "queued", 1, undefined, "Light lane"],
+      ["Issue #8", "paused", 2, "paused by the usage limit", "Agent lane"],
+      ["Issue #9", "paused", 3, "behind an earlier job on this item", "Agent lane"],
     ]);
   });
 
@@ -205,26 +221,39 @@ describe("sections", () => {
     );
 
     expect(board.sections.finished.map((item) => [item.ref, item.status])).toEqual([
-      ["#2", "failed"],
-      ["#1", "skipped"],
-      ["#3", "passed"],
+      ["Issue #2", "failed"],
+      ["Issue #1", "skipped"],
+      ["Issue #3", "passed"],
     ]);
   });
 
-  it("says a queued hand-off waits for the light lane, where the worker starts it, and is paused only where that lane is", () => {
+  it("names a queued hand-off's lane the light lane, where the worker starts it, and pauses it only where that lane is", () => {
     const handOff = held({ id: "q1", workflow: "update-branch", number: 42, lane: "hand-off" });
     const idle = buildBoard(snapshot({ queued: [handOff] }));
-    expect(idle.sections["up-next"][0]?.headline).toMatchObject({ status: "queued", laneText: "Hand-off", waitReason: "waiting for the Light lane" });
+    expect(idle.sections["up-next"][0]?.headline).toMatchObject({ status: "queued", lane: "light", laneText: "Light lane" });
+    expect(idle.sections["up-next"][0]?.headline?.waitReason).toBeUndefined();
 
     const light = LANES.map((lane) => (lane.name === "light" ? { ...lane, paused: true } : lane));
     const lightHeld = buildBoard(snapshot({ worker: { reachable: true, version: "9.9.9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: null, lanes: light }, queued: [handOff] }));
     expect(lightHeld.sections["up-next"][0]).toMatchObject({ status: "paused", headline: { waitReason: "paused by the usage limit" } });
   });
 
-  it("shows a hand-off waiting for the agent lane as working, and says what it waits for", () => {
+  it("shows a hand-off waiting for the agent lane as working, in the agent lane, and says what it waits for", () => {
     const board = buildBoard(snapshot({ active: [held({ id: "a1", workflow: "update-branch", number: 42, lane: "hand-off", state: "waiting", startedAt: "2026-11-30T10:00:00.000Z" })] }));
 
-    expect(board.sections.working[0]).toMatchObject({ status: "running", headline: { laneText: "Hand-off", waitReason: "merge checked, waiting for the agent lane" } });
+    expect(board.sections.working[0]).toMatchObject({ status: "running", headline: { laneText: "Agent lane", waitReason: "merge checked, waiting for the agent lane" } });
+  });
+
+  it("names a hand-off's lane by where it is, or was: light until it is handed off, agent after", () => {
+    const at = (state: HeldJobDetail["state"]) =>
+      buildBoard(snapshot({ active: [held({ id: "a1", workflow: "update-branch", number: 42, lane: "hand-off", state, startedAt: "2026-11-30T10:00:00.000Z" })] })).sections.working[0]?.headline?.laneText;
+    expect([at("light"), at("waiting"), at("agent")]).toEqual(["Light lane", "Agent lane", "Agent lane"]);
+
+    const endedIn = (phases: EndedNotice["phases"]) =>
+      buildBoard(snapshot({ recent: [ended({ id: "r1", workflow: "update-branch", number: 42, lane: "hand-off", phases })] })).sections.finished[0]?.headline?.laneText;
+    expect(endedIn([{ name: "update-branch:merge", outcome: "ok" }])).toBe("Light lane");
+    expect(endedIn([{ name: "update-branch:merge", outcome: "ok" }, { name: AGENT_LANE_PHASE, outcome: "ok" }, { name: "update-branch", outcome: "ok" }])).toBe("Agent lane");
+    expect(HANDED_OFF_PHASE).toBe(AGENT_LANE_PHASE);
   });
 });
 
@@ -276,14 +305,91 @@ describe("jobs and phases", () => {
   });
 });
 
+describe("an open card's order and its failures", () => {
+  it("lists an item's jobs as a timeline, newest on top by when each entered, between its first and last points", () => {
+    const board = buildBoard(
+      snapshot({
+        active: [held({ id: "run", workflow: "fix", number: 42, branch: "agent/issue-15-x", state: "agent", queuedAt: "2026-11-30T09:00:00.000Z", startedAt: "2026-11-30T10:10:00.000Z" })],
+        queued: [held({ id: "next", workflow: "update-branch", number: 42, branch: "agent/issue-15-x", lane: "light", queuedAt: "2026-11-30T10:05:00.000Z", blockedByItem: true })],
+        recent: [
+          ended({ id: "old", workflow: "implement", number: 15, startedAt: "2026-11-30T08:00:00.000Z", endedAt: "2026-11-30T08:30:00.000Z" }),
+          ended({ id: "mid", workflow: "review", number: 42, branch: "agent/issue-15-x", startedAt: "2026-11-30T08:40:00.000Z", endedAt: "2026-11-30T08:45:00.000Z" }),
+        ],
+      }),
+    );
+    const item = board.sections.working[0];
+
+    // The running fix was queued before the update-branch queued behind it, so it sits below it.
+    expect(item?.jobs.map((job) => job.id)).toEqual(["next", "run", "mid", "old"]);
+    expect(item?.headline?.id).toBe("run");
+    expect(item?.earliest).toEqual({ at: "2026-11-30T08:00:00.000Z", started: true });
+    // Something on it is live, so it has no last point yet.
+    expect(item?.lastEnded).toBeUndefined();
+  });
+
+  it("ends a finished item's timeline when its last job ended, and starts a queued-only one when it was queued", () => {
+    const board = buildBoard(
+      snapshot({
+        queued: [held({ id: "q", workflow: "review", number: 7, queuedAt: "2026-11-30T10:05:00.000Z" })],
+        recent: [
+          ended({ id: "a", workflow: "implement", number: 15, startedAt: "2026-11-30T08:00:00.000Z", endedAt: "2026-11-30T08:30:00.000Z" }),
+          ended({ id: "b", workflow: "review", number: 42, branch: "agent/issue-15-x", startedAt: "2026-11-30T08:20:00.000Z", endedAt: "2026-11-30T09:10:00.000Z" }),
+        ],
+      }),
+    );
+
+    expect(board.sections.finished[0]).toMatchObject({ earliest: { at: "2026-11-30T08:00:00.000Z", started: true }, lastEnded: "2026-11-30T09:10:00.000Z" });
+    expect(board.sections["up-next"][0]?.earliest).toEqual({ at: "2026-11-30T10:05:00.000Z", started: false });
+  });
+
+  it("reads a queue position as a person does", () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "101st", "111th"]);
+  });
+
+  it("marks a phase that failed as the worker decides it, and names an ended job's first failed phase as its cause", () => {
+    const board = buildBoard(
+      snapshot({
+        recent: [
+          ended({
+            id: "r1",
+            workflow: "implement",
+            number: 88,
+            outcome: "failed",
+            phases: [
+              { name: "prepare", outcome: "ok" },
+              { name: "verify", outcome: "failure: npm run verify exited 1" },
+              { name: "conclude", outcome: "not run: the run had ended" },
+            ],
+          }),
+        ],
+      }),
+    );
+    const job = board.sections.finished[0]?.headline;
+
+    expect(job?.phases.map((phase) => phase.failed ?? false)).toEqual([false, true, true]);
+    expect(job?.failure).toEqual({ name: "verify", outcome: "failure: npm run verify exited 1" });
+  });
+
+  it("reads a failed outcome as `service/worker.ts` does: a failure, a timeout, or a phase not run", () => {
+    for (const outcome of ["failure: exit 1", "timed out", "not run: no token"]) expect(failedOutcome(outcome), outcome).toBe(true);
+    for (const outcome of ["ok", "skipped", "refused: the run ends here", "", undefined]) expect(failedOutcome(outcome), String(outcome)).toBe(false);
+  });
+
+  it("gives a job that ended well no cause", () => {
+    const board = buildBoard(snapshot({ recent: [ended({ id: "r1", workflow: "implement", number: 3 })] }));
+
+    expect(board.sections.finished[0]?.headline?.failure).toBeUndefined();
+  });
+});
+
 describe("lanes", () => {
   it("reads every lane the worker reports, however many, and never assumes two", () => {
     const three: LaneSummary[] = [...LANES, { name: "agent-2", label: "Agent 2", capacity: 2, active: 1, paused: true }];
 
     expect(laneSummaries(three)).toEqual([
-      { name: "agent", text: "Agent lane 1/1", paused: false },
-      { name: "light", text: "Light lane 0/1", paused: false },
-      { name: "agent-2", text: "Agent 2 lane 1/2 · paused", paused: true },
+      { name: "agent", text: "Agent lane 1/1", paused: false, label: "Agent lane", about: LANE_ABOUT.agent },
+      { name: "light", text: "Light lane 0/1", paused: false, label: "Light lane", about: LANE_ABOUT.light },
+      { name: "agent-2", text: "Agent 2 lane 1/2 · paused", paused: true, label: "Agent 2 lane" },
     ]);
     expect(laneSummaries([])).toEqual([]);
     expect(buildBoard(snapshot({ worker: { reachable: true, version: "9", startedAt: "2026-11-30T08:00:00.000Z", heldUntil: null, lanes: three } })).lanes).toHaveLength(3);
@@ -294,6 +400,43 @@ describe("lanes", () => {
     expect(laneLabel("light", LANES)).toBe("Light lane");
     expect(laneLabel("hand-off", LANES)).toBe("Hand-off");
     expect(laneLabel("light", [])).toBe("Light lane");
+  });
+
+  it("says what every lane a job is shown in is, and nothing for a lane it does not know", () => {
+    for (const lane of new Set(Object.values(WORKER_LANES).map((lane) => (lane === "hand-off" ? "light" : lane)))) expect(LANE_ABOUT[lane], lane).toMatch(/\S/);
+    const board = buildBoard(snapshot({ queued: [held({ id: "q1", workflow: "fix", number: 8 }), held({ id: "q2", workflow: "fix", number: 9, lane: "other" as LaneName })] }));
+    expect(board.sections["up-next"].map((item) => item.headline?.help)).toEqual([`Agent lane: ${LANE_ABOUT.agent}`, undefined]);
+  });
+});
+
+describe("a step's name", () => {
+  it("drops its job's own prefix and nothing else, on a live job, an ended one and its failure", () => {
+    expect(stepName("implement", "implement:prepare")).toBe("prepare");
+    expect(stepName("implement", "implement")).toBe("implement");
+    expect(stepName("implement-prd", "implement-prd:catch-up")).toBe("catch-up");
+    expect(stepName("implement", "implement-prd:catch-up")).toBe("implement-prd:catch-up");
+    expect(stepName("fix", "checkout")).toBe("checkout");
+
+    const live = buildBoard(
+      snapshot({
+        active: [
+          held({ id: "a1", workflow: "implement", number: 5, state: "agent", startedAt: "2026-11-30T10:00:00.000Z", phase: { name: "implement", startedAt: "2026-11-30T10:05:00.000Z" }, completedPhases: [{ name: "implement:gate", outcome: "ok" }] }),
+        ],
+      }),
+    ).sections.working[0]?.headline;
+    expect([live?.current?.name, live?.phases.map((phase) => phase.name)]).toEqual(["implement", ["gate", "implement"]]);
+
+    const ended = buildBoard(snapshot({ recent: [endedJob("fix", [{ name: "fix:gate", outcome: "ok" }, { name: "verify", outcome: "failure: exited 1" }])] })).sections.finished[0]?.headline;
+    expect([ended?.phases.map((phase) => phase.name), ended?.failure?.name]).toEqual([["gate", "verify"], "verify"]);
+  });
+});
+
+describe("a job's name", () => {
+  it("is the GitHub label that starts its workflow, from the dispatcher's own table", () => {
+    const tables = [...Object.entries(LABEL_KINDS.pull_request).map(([label, kind]) => [label, [kind]] as const), ...Object.entries(LABEL_KINDS.issues)];
+    for (const [label, kinds] of tables) for (const kind of kinds) expect(jobLabel(kind), kind).toBe(label);
+    for (const kind of Object.keys(WORKER_LANES)) expect(tables.some(([label]) => label === jobLabel(kind)), kind).toBe(true);
+    expect(buildBoard(snapshot({ recent: [ended({ id: "r1", workflow: "implement-prd", number: 880 })] })).sections.finished[0]?.headline?.label).toBe("agent:implement");
   });
 });
 
@@ -313,7 +456,7 @@ describe("links", () => {
   it("keeps an item's ref without a link where its repository is not owner/name", () => {
     const board = buildBoard(snapshot({ recent: [ended({ id: "r1", workflow: "implement", number: 3, repo: "not a repo" })] }));
 
-    expect(board.sections.finished[0]?.links).toEqual([{ text: "#3" }]);
+    expect(board.sections.finished[0]?.links).toEqual([{ text: "Issue #3" }]);
   });
 });
 
@@ -394,6 +537,21 @@ describe("skipped jobs", () => {
     expect(visibleJobs(item, true).map((job) => job.id)).toEqual(["r3", "r2", "r1"]);
     expect(board.sections.finished.find((each) => each.key === `${REPO}#issue:16`)?.skipped).toBe(0);
   });
+
+  it("heads a finished item with its newest job that was not skipped, and with a skipped one only where all were", () => {
+    const board = buildBoard(
+      snapshot({
+        recent: [
+          ended({ id: "gate", workflow: "merge", number: 42, branch: "agent/issue-15-x", outcome: "skipped", startedAt: "2026-11-30T09:40:00.000Z" }),
+          ended({ id: "review", workflow: "review", number: 42, branch: "agent/issue-15-x", outcome: "ok", startedAt: "2026-11-30T09:30:00.000Z" }),
+          ended({ id: "only", workflow: "implement", number: 16, outcome: "skipped" }),
+        ],
+      }),
+    );
+
+    expect(board.sections.finished.find((each) => each.key === `${REPO}#issue:15`)).toMatchObject({ status: "passed", headline: { id: "review" } });
+    expect(board.sections.finished.find((each) => each.key === `${REPO}#issue:16`)).toMatchObject({ status: "skipped", headline: { id: "only" } });
+  });
 });
 
 describe("a usage-limit pause", () => {
@@ -406,7 +564,7 @@ describe("a usage-limit pause", () => {
       }),
     );
 
-    expect(board.paused).toEqual([{ name: "agent", text: "Agent lane", until: "2026-11-30T12:00:00.000Z" }]);
+    expect(board.paused).toEqual([{ name: "agent", text: "Agent lane", help: `Agent lane: ${LANE_ABOUT.agent}`, until: "2026-11-30T12:00:00.000Z" }]);
     expect(board.sections.working.map((item) => [item.ref, item.status])).toEqual([["PR #7", "running"]]);
     expect(board.sections["up-next"].map((item) => [item.ref, item.status])).toEqual([
       ["PR #8", "queued"],
@@ -434,7 +592,7 @@ describe("a usage-limit pause", () => {
 describe("an unreachable worker", () => {
   it("shows a red banner with its error", () => {
     expect(banners(snapshot({ worker: unreachableWorker }), { connected: true })).toEqual([
-      { kind: "unreachable", text: "Worker unreachable: the worker could not be reached: connect ECONNREFUSED" },
+      { kind: "unreachable", text: UNREACHABLE_TEXT, error: "the worker could not be reached: connect ECONNREFUSED", hint: WORKER_HINT },
     ]);
   });
 
@@ -460,20 +618,63 @@ describe("an unreachable worker", () => {
   });
 });
 
+describe("what a banner says to do", () => {
+  it("names the command that shows the loop's state, on whatever host runs the service, for both outages", () => {
+    expect(WORKER_HINT).toMatch(/: agent-service\.sh status$/);
+    expect(DISPATCHER_HINT).toMatch(/: agent-service\.sh status$/);
+    // The service is host-agnostic (ADR 0011): no hint names one host.
+    for (const hint of [WORKER_HINT, DISPATCHER_HINT]) expect(hint).not.toMatch(/Unraid/);
+  });
+
+  it("leads an unreachable worker with words, not the socket's error", () => {
+    expect(UNREACHABLE_TEXT).not.toMatch(/ECONN|:\d+/);
+  });
+});
+
 describe("a dropped stream", () => {
   it("shows only a red Disconnected banner, ticking from the last update", () => {
     expect(banners(snapshot({ worker: unreachableWorker }), { connected: false, lastUpdate: "2026-11-30T10:05:00.000Z" })).toEqual([
-      { kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting.", since: "2026-11-30T10:05:00.000Z" },
+      { kind: "disconnected", text: DISCONNECTED_TEXT, hint: DISPATCHER_HINT, since: "2026-11-30T10:05:00.000Z" },
     ]);
-    expect(banners(undefined, { connected: false })).toEqual([{ kind: "disconnected", text: "Disconnected from the dispatcher; reconnecting." }]);
+    expect(banners(undefined, { connected: false })).toEqual([{ kind: "disconnected", text: DISCONNECTED_TEXT, hint: DISPATCHER_HINT }]);
     expect(connectionPill(snapshot(), false)).toEqual({ state: "disconnected", text: "Disconnected" });
     expect(connectionPill(undefined, false)).toEqual({ state: "disconnected", text: "Disconnected" });
+  });
+
+  it("says the board below it is the last update, not live", () => {
+    expect(DISCONNECTED_TEXT).toMatch(/^Disconnected from the dispatcher; reconnecting\. .*not live\.$/);
   });
 
   // fu-6117b381: the door's first event can wait HELD_TIMEOUT_MS for a worker that never answers.
   it("says Connecting, with no banner, while the stream is open but has sent no snapshot yet", () => {
     expect(banners(undefined, { connected: true })).toEqual([]);
     expect(connectionPill(undefined, true)).toEqual({ state: "connecting", text: "Connecting" });
+  });
+});
+
+describe("Recently finished's reach", () => {
+  it("says the dispatcher keeps as many ended jobs as it does", () => {
+    const board = readFileSync(new URL("../../service/ui/board.js", import.meta.url), "utf8");
+    expect(/^const RECENT_RUNS = (\d+);$/m.exec(board)?.[1]).toBe(String(RECENT_RUNS));
+  });
+});
+
+describe("the browser tab's title", () => {
+  const ask = (number: number, repo = REPO) => ({ repo, number, label: "agent:implement", dispatches: 3, told: true });
+
+  it("is the board's name while nothing needs saying, or before the first snapshot", () => {
+    expect(pageTitle(snapshot(), true)).toBe(BOARD_TITLE);
+    expect(pageTitle(undefined, true)).toBe(BOARD_TITLE);
+  });
+
+  it("counts what needs the reader, over every repository", () => {
+    expect(pageTitle(snapshot({ attention: [ask(5), ask(9, "other/repo")] }), true)).toBe(`(2) Needs you · ${BOARD_TITLE}`);
+  });
+
+  it("says the worker is unreachable after the count, and only Disconnected when the stream is lost", () => {
+    const worker = { reachable: false as const, error: "connect ECONNREFUSED", heldUntil: null, lanes: [] };
+    expect(pageTitle(snapshot({ worker, attention: [ask(5)] }), true)).toBe(`(1) Needs you · Worker unreachable · ${BOARD_TITLE}`);
+    expect(pageTitle(snapshot({ attention: [ask(5)] }), false)).toBe(`Disconnected · ${BOARD_TITLE}`);
   });
 });
 

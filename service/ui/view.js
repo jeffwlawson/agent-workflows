@@ -215,7 +215,6 @@ export const WORKER_HINT = "Check the service on its host: agent-service.sh stat
  */
 export const failedOutcome = (outcome) => typeof outcome === "string" && /^(failure|timed out|not run)/.test(outcome);
 
-/** A phase that has ended, marked where it failed. */
 /**
  * A step's name as the board reads it, without its job's own prefix: an
  * implement job's `implement:prepare` is `prepare`. Its agent step is
@@ -224,6 +223,7 @@ export const failedOutcome = (outcome) => typeof outcome === "string" && /^(fail
  */
 export const stepName = (workflow, name) => (name.startsWith(`${workflow}:`) ? name.slice(workflow.length + 1) : name);
 
+/** A phase that has ended, marked where it failed. */
 const endedPhase = (workflow) => (phase) => ({
   name: stepName(workflow, phase.name),
   outcome: phase.outcome,

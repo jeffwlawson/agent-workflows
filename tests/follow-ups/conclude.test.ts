@@ -57,6 +57,7 @@ type Inputs = Parameters<typeof conclude>[0];
 
 /** A run that finished. */
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  GITHUB_SERVER_URL: "",
   OUTPUT_DIR: path.join(root, "conclude"),
   GH_REPO: "acme/widgets",
   GH_TOKEN: "workflow-token",

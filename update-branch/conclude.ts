@@ -271,7 +271,7 @@ const readEach = <F extends DirectoryFiles, const P extends FileParsers<F>>(
   declared: DirectoryInput<F>,
   dir: string,
   parsers: P & Readonly<Record<Exclude<keyof P, keyof F>, never>>,
-  options: ReadOptions = {},
+  options: ReadOptions,
 ): Partial<HandOver<F, P>> & { readonly unread: boolean } => {
   try {
     return { ...readDirectory(declared, dir, parsers, options), unread: false };

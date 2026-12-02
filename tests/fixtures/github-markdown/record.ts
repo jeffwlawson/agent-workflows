@@ -5,13 +5,38 @@
  *
  *     npx vite-node tests/fixtures/github-markdown/record.ts
  *
- * It needs no token: the endpoint answers anonymously, sixty requests an hour.
+ * It needs no token: the endpoint answers anonymously, sixty requests an hour,
+ * shared by every run from the same address. So it renders only what changed:
+ * a text the recording already holds byte for byte, raw or cleaned, keeps its
+ * recorded HTML, and each new or changed text costs one request. It says how
+ * many it will make before it makes them. `tests/clean.test.ts` still holds
+ * each recorded `cleaned` to what `clean` makes today, so a kept entry that is
+ * stale fails there.
+ *
  * Behind a proxy, set `NODE_USE_ENV_PROXY=1` so `fetch` uses it.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { clean } from "../../../shared/clean.js";
 import { CASES, CONTEXT } from "./cases.js";
+
+interface Rendered {
+  readonly name: string;
+  readonly raw: string;
+  readonly cleaned: string;
+  readonly rawHtml: string;
+  readonly cleanedHtml: string;
+}
+
+const file = path.join(import.meta.dirname, "rendered.json");
+const recorded: readonly Rendered[] = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as Rendered[]) : [];
+
+/** Every text the recording holds, raw or cleaned, to the HTML GitHub answered for it. */
+const known = new Map<string, string>(recorded.flatMap(({ raw, cleaned, rawHtml, cleanedHtml }) => [[raw, rawHtml], [cleaned, cleanedHtml]] as const));
+
+const texts = CASES.map(({ name, fields }) => ({ name, raw: fields.join("\n\n"), cleaned: fields.map((field) => clean(field)).join("\n\n") }));
+const toRender = [...new Set(texts.flatMap(({ raw, cleaned }) => [raw, cleaned]))].filter((text) => !known.has(text));
+console.log(`${toRender.length} text(s) to render, of ${texts.length * 2}.`);
 
 const render = async (text: string): Promise<string> => {
   const response = await fetch("https://api.github.com/markdown", {
@@ -23,10 +48,22 @@ const render = async (text: string): Promise<string> => {
   return response.text();
 };
 
-const rendered = [];
-for (const { name, fields } of CASES) {
-  const raw = fields.join("\n\n");
-  const cleaned = fields.map((field) => clean(field)).join("\n\n");
-  rendered.push({ name, raw, cleaned, rawHtml: await render(raw), cleanedHtml: await render(cleaned) });
+// What was rendered before a refusal (a 403 or a 429 at the hourly limit) is kept, not lost with it.
+let refused: unknown;
+try {
+  for (const text of toRender) known.set(text, await render(text));
+} catch (error) {
+  refused = error;
 }
-fs.writeFileSync(path.join(import.meta.dirname, "rendered.json"), `${JSON.stringify(rendered, null, 2)}\n`);
+
+const rendered: Rendered[] = texts.flatMap(({ name, raw, cleaned }) => {
+  const rawHtml = known.get(raw);
+  const cleanedHtml = known.get(cleaned);
+  return rawHtml === undefined || cleanedHtml === undefined ? [] : [{ name, raw, cleaned, rawHtml, cleanedHtml }];
+});
+fs.writeFileSync(file, `${JSON.stringify(rendered, null, 2)}\n`);
+if (refused !== undefined) {
+  const missing = texts.filter(({ name }) => !rendered.some((entry) => entry.name === name)).map(({ name }) => name);
+  console.error(`Not recorded, so run this again within the hour's allowance: ${missing.join("; ")}.`);
+  throw refused;
+}

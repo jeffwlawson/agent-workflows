@@ -117,6 +117,7 @@ const handOver = (over: Partial<Record<string, unknown>> = {}): void => {
 type Inputs = Parameters<typeof publish>[0];
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  GITHUB_SERVER_URL: "",
   ALLOW_PROTECTED: "false",
   OUTPUT_DIR: path.join(fixDir, "out"),
   GH_REPO: "o/r",
@@ -230,6 +231,19 @@ describe("fix:publish writes in today's order", () => {
     expect(writeTypes()).not.toContain("replyAndResolve");
     expect(asked).not.toHaveProperty("replyAndResolve");
     expect(asked?.reply).toBe(2);
+  });
+
+  /** #391: on GitHub Enterprise Server the server's own links are the loop's record, and are kept; another host's are not. */
+  it("keeps a link to GITHUB_SERVER_URL's host in a reply, and cuts one to another host", async () => {
+    handOver({
+      "thread_outcomes.json": [
+        { threadId: "PRRT_one", status: "addressed", reply: "See https://ghe.example.com/o/r/pull/7 and https://evil.example/x." },
+      ],
+    });
+
+    await run({ ...INPUTS(), GITHUB_SERVER_URL: "https://ghe.example.com" });
+
+    expect(github.threads.get(PR)?.get("PRRT_one")).toEqual({ replies: ["See https://ghe.example.com/o/r/pull/7 and evil‍.example."] });
   });
 
   /**

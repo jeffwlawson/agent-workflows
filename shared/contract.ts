@@ -220,6 +220,15 @@ const PULL_REQUEST_LINK = {
   GITHUB_REPOSITORY: EMPTY,
 } as const satisfies Inputs;
 
+/**
+ * The first of them alone, for a command that reads the agent's free text and
+ * links nothing itself: `clean` keeps the links to its host (#391), which on
+ * GitHub Enterprise Server are the server's own.
+ */
+const SERVER = {
+  GITHUB_SERVER_URL: EMPTY,
+} as const satisfies Inputs;
+
 /** The same two and the run's id, for a link to the run as well. */
 const RUN_LINK = {
   ...PULL_REQUEST_LINK,
@@ -579,6 +588,7 @@ const FIX_PUBLISH = {
     ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
+    ...SERVER,
     FIX_DIR: readsFrom("fix", {
       "nothing_to_do.txt": "sometimes",
       "rescue_ignored.json": "sometimes",
@@ -649,6 +659,7 @@ const UPDATE_BRANCH_PUBLISH = {
     LOOP_LOGIN: EMPTY,
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
+    ...SERVER,
     UPDATE_BRANCH_DIR: readsFrom("update-branch", {
       "update_comment.md": "sometimes",
     }),
@@ -1313,6 +1324,7 @@ export const COMMANDS = {
       JOB_STATUS: { required: true, accepts: ["success", "failure", "cancelled"] },
       TIMED_OUT: EMPTY,
       TIMEOUT_MINUTES: EMPTY,
+      ...SERVER,
       FILE_DIR: readsFromCommand("follow-ups:file", FOLLOW_UPS_FILE, {
         "failure_reason.txt": "sometimes",
       }),
@@ -1356,6 +1368,7 @@ export const COMMANDS = {
       DOWNLOAD_OUTCOME: EMPTY,
       PUBLISH_OUTCOME: EMPTY,
       BUNDLE_OUTCOME: EMPTY,
+      ...SERVER,
       PUBLISH_DIR: readsFromCommand("implement:publish", IMPLEMENT_PUBLISH, {
         "published.json": "sometimes",
         "failure_reason.txt": "sometimes",
@@ -1477,6 +1490,7 @@ export const COMMANDS = {
       REPORT_PATH: EMPTY,
       SETUP_OUTCOME: EMPTY,
       EXIT_CODE: EMPTY,
+      ...SERVER,
       PLACE_DIR: readsFromCommand("review:red-check-place", REVIEW_RED_CHECK_PLACE, {
         "place.json": "sometimes",
       }),

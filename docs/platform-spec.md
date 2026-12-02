@@ -1218,6 +1218,7 @@ comment still takes its label off. Every write but the rescue is made with `GH_T
 | `DOWNLOAD_OUTCOME` | optional | `""` | The same, for fetching the agent's hand-over. |
 | `PUBLISH_OUTCOME` | optional | `""` | The same, for `implement:publish`. |
 | `BUNDLE_OUTCOME` | optional | `""` | The same, for `implement:bundle`, in the agent's job. With no bundle, `failure` or `cancelled` is commits not saved rather than none. |
+| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 | `PUBLISH_DIR` | directory | | `implement:publish`'s `OUTPUT_DIR`. Reads `published.json` (where written) and `failure_reason.txt` (where written). |
 | `PREPARE_DIR` | directory | | `implement:prepare`'s `OUTPUT_DIR`. Reads `failure_reason.txt` (where written). |
 | `IMPLEMENT_DIR` | directory | | The `implement` runner's `OUTPUT_DIR`. Reads `failure_reason.txt` (where written) and `rescue_ignored.json` (where written). |
@@ -2505,6 +2506,7 @@ with `reason`, `slice` and `source` where `review:red-check-place` gave them.
 | `REPORT_PATH` | optional | `""` | Where the test command wrote its JUnit report. |
 | `SETUP_OUTCOME` | optional | `""` | The outcome of the adopter's install step, empty where it did not run. |
 | `EXIT_CODE` | optional | `""` | The test command's exit code, empty where it did not run. |
+| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 | `PLACE_DIR` | directory | | `review:red-check-place`'s `OUTPUT_DIR`. Reads `place.json` (where written). |
 
 #### Outputs
@@ -3159,6 +3161,7 @@ the command; every other write is tolerated, a warning where GitHub refuses it.
 | `ALLOW_PROTECTED` | required | | `fix:gate`'s `allowProtected`: `true` where the pull request carries `agent:allow-protected`, and then a push may change a protected path; `false` otherwise. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the re-review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
+| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 | `FIX_DIR` | directory | | The `fix` runner's `OUTPUT_DIR`. Reads `nothing_to_do.txt` (where written), `rescue_ignored.json` (where written), `round_header.txt` (where written), `thread_outcomes.json` (where written), `conversation_outcomes.json` (where written), `top_level_comments.json` (where written) and `out_of_scope_notes.json` (where written). |
 | `BUNDLE_DIR` | directory | | `fix:bundle`'s `OUTPUT_DIR`. Reads `branch.bundle` (where written). |
 
@@ -3754,6 +3757,7 @@ warns, as the verdict's does.
 | `LOOP_LOGIN` | optional | `""` | The account `LOOP_TOKEN` writes as, in REST's spelling, as `merge:gate` takes it: the arm is carried only where this account posted it. Empty carries none. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
+| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 | `UPDATE_BRANCH_DIR` | directory | | The `update-branch` runner's `OUTPUT_DIR`. Reads `update_comment.md` (where written). |
 | `BUNDLE_DIR` | directory | | `update-branch:bundle`'s `OUTPUT_DIR`. Reads `branch.bundle` (where written). |
 
@@ -4067,6 +4071,7 @@ a warning.
 | `JOB_STATUS` | required | | How the job ended: `success`, `failure` or `cancelled`. |
 | `TIMED_OUT` | optional | `""` | `true` where the job ran its whole limit. |
 | `TIMEOUT_MINUTES` | optional | `""` | That limit, for the comment. |
+| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 | `FILE_DIR` | directory | | `follow-ups:file`'s `OUTPUT_DIR`. Reads `failure_reason.txt` (where written). |
 
 #### Outputs

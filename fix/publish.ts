@@ -10,7 +10,7 @@ import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { MAX_OUT_OF_SCOPE_NOTES, renderOutOfScopeNote } from "../shared/fix-notes.js";
 import { MAX_TOP_LEVEL_COMMENTS, renderConversationOutcomes, renderTopLevelComment } from "../shared/fix-output.js";
-import { choice, json, list, matching, object, optional, readDirectory, target, text, type Parser } from "../shared/hand-over.js";
+import { choice, json, list, matching, object, optional, NO_TEXT, readDirectory, target, text, type Parser } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
 import { FIX_LABEL, PRD_BRANCH_PREFIX, REVIEW_LABEL } from "../shared/record.js";
 import { headed, ROUND_HEADER } from "../shared/round-header.js";
@@ -66,8 +66,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     COMMANDS["fix:publish"].inputs.FIX_DIR,
     inputs.FIX_DIR,
     handOverParsers({ threads, comments: new Set(comments.map((comment) => comment.id)), rescueBranch: inputs.RESCUE_BRANCH }),
+    { server: inputs.GITHUB_SERVER_URL },
   );
-  const bundled = readDirectory(COMMANDS["fix:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present });
+  const bundled = readDirectory(COMMANDS["fix:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
   const rescue = handOver["rescue_ignored.json"];
   const nothing = handOver["nothing_to_do.txt"] !== undefined;
 

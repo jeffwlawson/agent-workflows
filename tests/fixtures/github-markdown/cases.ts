@@ -44,5 +44,20 @@ export const CASES: readonly Case[] = [
     fields: ["Looks fine.\n\n```", `Ping @octocat. Fixes #1. See ${EVIL}/x.`, `\`\`\`\nThen @octocat, Fixes #1 and [x](${EVIL}/y) as prose.`],
     sameTags: true,
   },
+  {
+    name: "character references",
+    fields: [`&#64;octocat and &commat;octocat. Fixes &#35;1, closes &num;2, [a](https&#58;//evil.example/a) and [b](&#47;&#47;evil.example/b).`],
+    sameTags: true,
+  },
+  {
+    name: "backslash escapes",
+    fields: [`\\@octocat. Fixes \\#1. [e](https\\://evil.example/e) and [f](https://github.com\\.evil.example/f).`],
+    sameTags: true,
+  },
+  {
+    name: "schemes with fewer than two slashes",
+    fields: ["[a](http:evil.example/a), [b](http:/evil.example/b), <http:evil.example/c> and http:/evil.example/d."],
+    sameTags: true,
+  },
   { name: "an email address and a github.com address", fields: [`Write to a@b.com, or see https://github.com/${CONTEXT}/issues.`], sameTags: true },
 ];

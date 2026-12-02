@@ -10,7 +10,7 @@ import type { CheckoutIo } from "../shared/command-io.js";
 import { workflowRunUrl } from "../shared/common.js";
 import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { choice, json, matching, object, optional, readDirectory, text } from "../shared/hand-over.js";
+import { choice, json, matching, object, optional, readDirectory, text, NO_TEXT } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { keepSetAside, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
@@ -155,7 +155,7 @@ const readRunner = (
     const note = readDirectory(declared, inputs.FIX_DIR, {
       "failure_reason.txt": skipped,
       "rescue_ignored.json": rescueIgnored(inputs.RESCUE_BRANCH),
-    })["rescue_ignored.json"];
+    }, NO_TEXT)["rescue_ignored.json"];
     return { "failure_reason.txt": reason, "rescue_ignored.json": note };
   } catch (error) {
     console.log(`::warning::${describe(error)} So no rescue is said to have been set aside here.`);

@@ -36,6 +36,7 @@ export const classified = (
   classify(
     {
       OUTPUT_DIR: "/out",
+      GITHUB_SERVER_URL: "",
       CHECKOUT: over.checkout ?? FIXTURES,
       REPORT_PATH: report,
       SETUP_OUTCOME: over.SETUP_OUTCOME ?? "success",

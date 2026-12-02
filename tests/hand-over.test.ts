@@ -64,7 +64,10 @@ const VERDICT = {
   threads: [{ threadId: "PRRT_one", path: "shared/env.ts", line: 12 }],
 };
 
-const read = () => readDirectory(DECLARED, dir, PARSERS);
+/** Where no server is set, as where there is no Actions run: only github.com's links are kept. */
+const NO_SERVER = { server: "" };
+
+const read = () => readDirectory(DECLARED, dir, PARSERS, NO_SERVER);
 
 describe("readDirectory", () => {
   it("reads every declared file through its parser", () => {
@@ -147,14 +150,14 @@ describe("readDirectory", () => {
     const failure = readsFrom("review", { "failure_reason.txt": "sometimes" });
     put("failure_reason.txt", "It stopped.<!-- hidden -->");
 
-    expect(readDirectory(failure, dir, { "failure_reason.txt": text })["failure_reason.txt"]).toBe("It stopped.");
+    expect(readDirectory(failure, dir, { "failure_reason.txt": text }, NO_SERVER)["failure_reason.txt"]).toBe("It stopped.");
   });
 
   it("reads a whole file as text with its invisible characters and images made plain", () => {
     const failure = readsFrom("review", { "failure_reason.txt": "sometimes" });
     put("failure_reason.txt", "It\u2062 stopped. ![x](https://e.example/?d=1) <img src=x>");
 
-    expect(readDirectory(failure, dir, { "failure_reason.txt": text })["failure_reason.txt"]).toBe(
+    expect(readDirectory(failure, dir, { "failure_reason.txt": text }, NO_SERVER)["failure_reason.txt"]).toBe(
       "It stopped. !\\[x](e\u200d.example) &lt;img src=x>",
     );
   });
@@ -162,7 +165,7 @@ describe("readDirectory", () => {
   /** The prose rules (#391), given the server's host, and each change logged by field. */
   describe("clean's prose rules", () => {
     const failure = readsFrom("review", { "failure_reason.txt": "sometimes" });
-    const reason = (options?: Parameters<typeof readDirectory>[3]) =>
+    const reason = (options: Parameters<typeof readDirectory>[3]) =>
       readDirectory(failure, dir, { "failure_reason.txt": text }, options)["failure_reason.txt"];
 
     it("keeps the links GITHUB_SERVER_URL's host is given, and github.com's, and no others", () => {
@@ -202,7 +205,7 @@ describe("a secret in free text", () => {
     const failure = readsFrom("review", { "failure_reason.txt": "sometimes" });
     put("failure_reason.txt", `It stopped.\nThe token is ${secret}.`);
 
-    const refused = (): unknown => readDirectory(failure, dir, { "failure_reason.txt": text });
+    const refused = (): unknown => readDirectory(failure, dir, { "failure_reason.txt": text }, NO_SERVER);
     expect(refused).toThrow(SecretFound);
     expect(refused).toThrow(
       "review's failure_reason.txt holds what reads as a credential, GitHub token (line 2), so it was not used. The value is not repeated here: remove it, and revoke it if it is real.",
@@ -231,7 +234,7 @@ describe("a secret in free text", () => {
     const parsers = { "findings.json": handOverParsers({ pr: 1, threads: THREADS })["findings.json"] };
     put("findings.json", [{ ...finding, suggestion: `const token = "${secret}";` }]);
 
-    const refused = (): unknown => readDirectory(declared, dir, parsers);
+    const refused = (): unknown => readDirectory(declared, dir, parsers, NO_SERVER);
     expect(refused).toThrow(SecretFound);
     expect(refused).toThrow("review's findings.json `[0].suggestion` holds what reads as a credential, GitHub token (line 1)");
     expect(() => refused()).not.toThrow(secret);
@@ -258,7 +261,7 @@ describe("a shape and a rule between fields", () => {
     (value, wrong) => (value.reason === "WONT_FIX" && value.quote === undefined ? wrong("closes as WONT_FIX with nothing to quote") : value),
   );
   const shapes = readsFrom("review", { "verdict.json": "always" });
-  const readWith = (parser: Parameters<typeof json>[0]) => () => readDirectory(shapes, dir, { "verdict.json": json(parser) })["verdict.json"];
+  const readWith = (parser: Parameters<typeof json>[0]) => () => readDirectory(shapes, dir, { "verdict.json": json(parser) }, NO_SERVER)["verdict.json"];
 
   it("reads a value its pattern matches whole", () => {
     put("verdict.json", { id: "f-0123abcd" });
@@ -306,9 +309,9 @@ describe("a directory input's types", () => {
     put("pr_summary.json", { summary: "It moves the guard." });
 
     // @ts-expect-error: `pr_summary.json` has no parser.
-    expect(() => readDirectory(DECLARED, dir, { "verdict.json": PARSERS["verdict.json"] })).toThrow();
+    expect(() => readDirectory(DECLARED, dir, { "verdict.json": PARSERS["verdict.json"] }, NO_SERVER)).toThrow();
     // @ts-expect-error: `summary.md` is not declared.
-    readDirectory(DECLARED, dir, { ...PARSERS, "summary.md": text });
+    readDirectory(DECLARED, dir, { ...PARSERS, "summary.md": text }, NO_SERVER);
   });
 
   it("types a file the producer writes only sometimes as possibly absent", () => {

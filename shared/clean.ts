@@ -28,6 +28,12 @@
  * the one invisible character `clean` keeps, so the rules run inside its
  * fixpoint loop and do not undo each other.
  *
+ * Each rule reads what GitHub reads rather than what is written: a
+ * character reference (`&#64;`) is made the characters it is written with
+ * before the rules run, and a link is judged where it goes, decoded and
+ * resolved with the WHATWG `URL` (`refusedHost`), so `https\://` and
+ * `http:evil.com` are the addresses they spell.
+ *
  * The loop's own mentions, `Closes #N` and links are added after `clean`
  * (ADR 0007), so these rules never see them.
  *
@@ -146,6 +152,7 @@ export const cleaning = (text: string, allowed: Allowed = {}): Cleaning => {
       .replace(MARKDOWN_IMAGE, "!\\[")
       .replace(HTML_IMAGE, "&lt;$1$2")
       .replace(SUGGESTION_OPENER, "$1$2text");
+    cleaned = neutraliseReferences(cleaned);
     cleaned = neutraliseLinks(cleaned, isAllowed, changes);
     cleaned = neutraliseClosing(cleaned, isAllowed, changes);
     cleaned = neutraliseMentions(cleaned, changes);
@@ -197,27 +204,95 @@ const allowedHost =
   };
 
 /**
- * The host of an absolute address: what follows `//` (either slash a
- * backslash, as a browser reads it), up to the path, with any user and port
- * removed, so `https://github.com@evil.com` is `evil.com`. `undefined` for an
- * address with no `//`, which resolves on the page's own host.
+ * A character reference GitHub's renderer or a browser decodes before
+ * anything is linked (#391): numeric, with its `;` or without, since a browser
+ * reads `&#58` in an attribute as `:`; and named, with its `;`, such as
+ * `&commat;`, `&num;` and `&colon;`. Left whole, `&#64;octocat` would be a
+ * mention, `Fixes &#35;12` a closing reference and `https&#58;//` an address
+ * that none of the rules below read as one. The four the image rule and an
+ * ordinary text write, `&amp;`, `&lt;`, `&gt;` and `&quot;`, decode to
+ * nothing a rule acts on, and are kept.
  */
-const hostOf = (address: string): string | undefined => {
-  const authority = /^(?:[a-z][a-z0-9+.-]*:)?[\\/]{2}([^\\/?#\s]*)/i.exec(address.trim())?.[1];
-  if (authority === undefined) return /^www\./i.test(address) ? (/^[^/?#:\s\\]*/.exec(address)?.[0] ?? address) : undefined;
-  const host = authority.slice(authority.lastIndexOf("@") + 1).replace(/:\d*$/, "");
-  return host === "" ? undefined : host;
+const CHARACTER_REFERENCE = /&(#(?=\d{1,7}|[xX][0-9a-fA-F]{1,6})|(?=(?!(?:amp|lt|gt|quot);)[A-Za-z][A-Za-z0-9]{1,31};))/g;
+
+/**
+ * Every character reference made the characters it is written with, so
+ * nothing decodes it and it reads as written, in prose and in code alike: a
+ * joiner after a numeric one's `#`, since after its `&` it would leave `#64`
+ * for GitHub to link as an issue, and after a named one's `&`. Not reported:
+ * it is not itself a mention, a reference or a link, and what it would have
+ * decoded to is what the rules then never see.
+ */
+const neutraliseReferences = (text: string): string =>
+  text.replace(CHARACTER_REFERENCE, `&$1${JOINER}`);
+
+/**
+ * `address` as GitHub's renderer hands it on: each backslash escape of ASCII
+ * punctuation made the character it escapes (`https\://` is `https://`), and
+ * the four character references `neutraliseReferences` keeps decoded.
+ */
+const decoded = (address: string): string =>
+  address
+    .replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    .replace(/&(amp|lt|gt|quot);/g, (_reference, name: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"' })[name] ?? "");
+
+/**
+ * The bases a link is resolved against, as a browser resolves it on the page:
+ * both schemes, since `http:evil.com` is on the page's own host where the page
+ * is `http:` and on `evil.com` where it is `https:`, and either is a page
+ * GitHub, a proxy or a mail client may show the text on.
+ */
+const BASES = ["https://github.com/", "http://github.com/"] as const;
+
+/**
+ * Where a link to `address` goes, judged as a browser judges it (#391): the
+ * address decoded as GitHub decodes it, and as written, since an autolink is
+ * not decoded and a backslash in it is a browser's slash, each resolved with
+ * the WHATWG `URL` against each of `BASES`; refused where any is refused. `undefined` where every resolution is to an
+ * allowed host over `http:` or `https:`, or is a `mailto:`; otherwise what
+ * the refusal shows: the host, or the scheme where there is none. One that
+ * does not resolve is refused (fail closed). A bare `www.` address is
+ * resolved as GitHub autolinks it, over `http:`.
+ */
+const refusedHost = (address: string, isAllowed: (host: string) => boolean): string | undefined => {
+  const written = address.trim().replace(/^<([\s\S]*)>$/, "$1");
+  for (const target of new Set([decoded(written), written])) {
+    const host = resolvedHost(target, isAllowed);
+    if (host !== undefined) return host;
+  }
+  return undefined;
+};
+
+/** `refusedHost` for one spelling of the address. */
+const resolvedHost = (target: string, isAllowed: (host: string) => boolean): string | undefined => {
+  const absolute = /^www\./i.test(target) ? `http://${target}` : target;
+  for (const base of BASES) {
+    let url: URL;
+    try {
+      url = new URL(absolute, base);
+    } catch {
+      // Shown as what follows its scheme, up to its path.
+      return target.replace(/^[a-z][a-z0-9+.-]*:/i, "").replace(/^[\\/]+/, "").split(/[\\/?#]/)[0] || "an address";
+    }
+    if (url.protocol === "mailto:") continue;
+    if ((url.protocol === "http:" || url.protocol === "https:") && isAllowed(url.hostname)) continue;
+    return url.hostname === "" ? url.protocol.replace(/:$/, "") : url.hostname;
+  }
+  return undefined;
 };
 
 /**
  * An address GitHub, or a browser handed it, reads as on another host: one
- * with a scheme and `//`; one starting `//` where a link's destination or an
- * attribute can start, which a browser reads as on another host; and a bare
- * `www.`, which GitHub autolinks. Either slash of `//` may be a backslash.
- * Runs to the next space or delimiter; trailing punctuation is trimmed by
- * `trimmed`, as GitHub trims it.
+ * with a scheme and `//`; `http:` or `https:` and a single slash; one starting
+ * `//` where a link's destination or an attribute can start, which a browser
+ * reads as on another host; and a bare `www.`, which GitHub autolinks. Either
+ * slash of `//` may be a backslash, and any of the scheme's colon, its
+ * slashes and the `www.` dot may be backslash-escaped. Runs to the next space
+ * or delimiter; trailing punctuation is trimmed by `trimmed`, as GitHub trims
+ * it.
  */
-const ADDRESS = /(?:\b[a-z][a-z0-9+.-]*:[\\/]{2}|(?<=^|[\s(<="'])[\\/]{2}(?=[^\s\\/]+\.)|(?<![\p{L}\p{N}_.-])www\.)[^\s<>"'`]*/giu;
+const ADDRESS =
+  /(?:\b[a-z][a-z0-9+.-]*\\?:(?:\\?[\\/]){2}|\bhttps?\\?:\\?[\\/]|(?<=^|[\s(<="'])(?:\\?[\\/]){2}(?=[^\s\\/]+\.)|(?<![\p{L}\p{N}_.-])www\\?\.)[^\s<>"'`]*/giu;
 
 /** `address` without the punctuation GitHub leaves out of an autolink: a sentence's last character, and an unmatched `)`. */
 const trimmed = (address: string): string => {
@@ -230,8 +305,15 @@ const trimmed = (address: string): string => {
   return end;
 };
 
-/** An autolink, `<https://…>`: its brackets go with it, so no `<host>` is left to read as a tag. */
-const AUTOLINK = /<((?:[a-z][a-z0-9+.-]*:)?[\\/]{2}[^\s<>]*|www\.[^\s<>]*)>/gi;
+/**
+ * An autolink as CommonMark reads one, `<scheme:…>` with any scheme of two
+ * characters or more, so `<http:evil.com>` too, or `<//…>` and `<www.…>`: its
+ * brackets go with it, so no `<host>` is left to read as a tag.
+ */
+const AUTOLINK = /<((?:[a-z][a-z0-9+.-]{1,31}:|[\\/]{2})[^\s<>]*|www\.[^\s<>]*)>/gi;
+
+/** The value of an attribute a browser follows as an address, in an HTML tag, quoted or not. */
+const ATTRIBUTE = /\s(?:href|src|srcset|action|formaction|cite|longdesc|poster|background|data|ping|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
 /** An HTML tag, opening or closing, through its `>`. */
 const HTML_TAG = /<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/gi;
@@ -256,14 +338,15 @@ const INLINE_LINK = /(?<!\\)\[((?:[^\[\]\\]|\\.)*)\]\([^\S\n]*\n?[^\S\n]*(<[^<>\
  */
 const neutraliseLinks = (text: string, isAllowed: (host: string) => boolean, changes: Change[]): string => {
   const refused = (address: string): string | undefined => {
-    const host = hostOf(address.replace(/^<|>$/g, ""));
-    if (host === undefined || isAllowed(host)) return undefined;
-    changes.push({ rule: "link", host });
+    const host = refusedHost(address, isAllowed);
+    if (host !== undefined) changes.push({ rule: "link", host });
     return host;
   };
   return text
     .replace(HTML_TAG, (tag) => {
-      const hosts = [...tag.matchAll(ADDRESS)].map(([address]) => refused(trimmed(address)));
+      // Every value a browser would follow is judged as an address, and so is any address in the tag.
+      const values = [...tag.matchAll(ATTRIBUTE)].map(([, double, single, bare]) => double ?? single ?? bare ?? "");
+      const hosts = [...values.map((value) => refused(value)), ...[...tag.matchAll(ADDRESS)].map(([address]) => refused(trimmed(address)))];
       return hosts.some((host) => host !== undefined) ? "" : tag;
     })
     .replace(REFERENCE, (definition, indent: string, label: string, destination: string) => {
@@ -288,9 +371,11 @@ const neutraliseLinks = (text: string, isAllowed: (host: string) => boolean, cha
 /**
  * One of the nine closing keywords, in any case, a colon or space after it,
  * and the reference GitHub would close: `#N`, `owner/repo#N`, or an address
- * of an issue or a pull request.
+ * of an issue or a pull request, each perhaps with its punctuation
+ * backslash-escaped (`Fixes \\#12`), which GitHub reads as the character.
  */
-const CLOSING = /\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s*:?\s*)(#\d+|[\w.-]+\/[\w.-]+#\d+|[a-z][a-z0-9+.-]*:\/\/[^\s/]+\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+)/gi;
+const CLOSING =
+  /\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s*:?\s*)(\\?#\d+|[\w.-]+\/[\w.-]+\\?#\d+|[a-z][a-z0-9+.-]*\\?:(?:\\?\/){2}(?:\\.|[^\s/\\])+(?:\\?\/[\w.-]+){2}\\?\/(?:issues|pull)\\?\/\d+)/gi;
 
 /** A closing keyword's reference: as written, and the issue it names, in the repository it names where it names one. */
 export interface ClosingReference {
@@ -307,7 +392,8 @@ export interface ClosingReference {
  */
 export const closingReferences = (text: string): readonly ClosingReference[] =>
   [...text.matchAll(CLOSING)].map(([, , , written = ""]) => {
-    const [, repository, number = "0"] = /^(?:([\w.-]+\/[\w.-]+)#|#)(\d+)$/.exec(written) ?? /\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)$/.exec(written) ?? [];
+    const plain = decoded(written);
+    const [, repository, number = "0"] = /^(?:([\w.-]+\/[\w.-]+)#|#)(\d+)$/.exec(plain) ?? /\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)$/.exec(plain) ?? [];
     return { written, ...(repository === undefined ? {} : { repository }), number: Number(number) };
   });
 
@@ -323,11 +409,12 @@ const neutraliseClosing = (text: string, isAllowed: (host: string) => boolean, c
       changes.push({ rule: "closing-keyword", reference });
       return `${keyword}${between}${reference.replace("#", `#${JOINER}`)}`;
     }
-    const host = hostOf(reference);
+    // Written as GitHub reads it, so an escaped address is judged and rewritten whole.
+    const plain = decoded(reference);
+    const [, scheme = "", host = "", path = "", number = ""] = /^([^:]+):\/\/([^/]+)(\/.*\/)(\d+)$/.exec(plain) ?? [];
     // An address on another host closes nothing, and the link rule has already made it its host.
-    if (host === undefined || !isAllowed(host)) return match;
+    if (host === "" || refusedHost(plain, isAllowed) !== undefined) return match;
     changes.push({ rule: "closing-keyword", reference });
-    const [, scheme = "", path = "", number = ""] = /^([^:]+):\/\/[^/]+(\/.*\/)(\d+)$/.exec(reference) ?? [];
     return `${keyword}${between}${scheme}:${JOINER}//${unlinked(host)}${path}${JOINER}${number}`;
   });
 

@@ -62,7 +62,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
  */
 const readReason = (inputs: Inputs): string | undefined => {
   try {
-    return readDirectory(COMMANDS["follow-ups:conclude"].inputs.FILE_DIR, inputs.FILE_DIR, { "failure_reason.txt": text })[
+    return readDirectory(COMMANDS["follow-ups:conclude"].inputs.FILE_DIR, inputs.FILE_DIR, { "failure_reason.txt": text }, { server: inputs.GITHUB_SERVER_URL })[
       "failure_reason.txt"
     ];
   } catch (error) {

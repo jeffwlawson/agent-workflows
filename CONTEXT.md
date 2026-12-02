@@ -1010,6 +1010,12 @@ The agent's prose is held to the same line where it is posted rather than pushed
 (`shared/clean.ts`) neutralises every mention, every closing keyword's reference and every link to a
 host other than `github.com`, its subdomains and `GITHUB_SERVER_URL`'s with a zero-width joiner, so
 it reads as written and GitHub acts on none of it, and the command logs each change by field (#391).
+A link is judged by where it goes, not by how it is spelled: decoded as GitHub decodes it (a
+backslash escape, `https\://`) and resolved with the WHATWG `URL` as a browser resolves it
+(`http:evil.com`), refused where it does not resolve. A character reference (`&#64;`, `&commat;`)
+is decoded before anything is linked, so each is made the characters it is written with. Every
+command that reads the agent's text declares `GITHUB_SERVER_URL`, and `readDirectory` will not read
+without it.
 
 ### The loop's identity
 

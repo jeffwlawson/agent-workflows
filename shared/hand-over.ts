@@ -271,14 +271,21 @@ export type HandOver<F extends DirectoryFiles, P extends FileParsers<F>> = {
   readonly [K in keyof F]: P[K] extends Parser<infer T> ? (F[K] extends "sometimes" ? T | undefined : T) : never;
 };
 
-/** What a command tells `readDirectory` about where it writes. */
+/**
+ * What a command tells `readDirectory` about where it writes. Required, so a
+ * command that reads free text cannot leave out the server its own links are
+ * on and have them cut to their host on GitHub Enterprise Server (#391).
+ */
 export interface ReadOptions {
   /**
    * `GITHUB_SERVER_URL`, whose host's links `text` keeps beside `github.com`'s
-   * (#391). Empty or left out keeps `github.com`'s alone.
+   * (#391). Empty keeps `github.com`'s alone, as where there is no Actions run.
    */
-  readonly server?: string;
+  readonly server: string;
 }
+
+/** The options for a read whose parsers hold no `text`, which has no links to keep: a bundle, a gate's decision. */
+export const NO_TEXT: ReadOptions = { server: "" };
 
 /**
  * Every file `declared` names, read from `dir` and parsed, at once. A file the
@@ -294,7 +301,7 @@ export const readDirectory = <F extends DirectoryFiles, const P extends FilePars
   declared: DirectoryInput<F>,
   dir: string,
   parsers: P & Readonly<Record<Exclude<keyof P, keyof F>, never>>,
-  options: ReadOptions = {},
+  options: ReadOptions,
 ): HandOver<F, P> => {
   const changes: FieldChange[] = [];
   const hosts = serverHosts(options.server);
@@ -325,8 +332,8 @@ export const readDirectory = <F extends DirectoryFiles, const P extends FilePars
 };
 
 /** `server`'s host, where it is an address with one. */
-const serverHosts = (server: string | undefined): readonly string[] => {
-  if (server === undefined || server === "") return [];
+const serverHosts = (server: string): readonly string[] => {
+  if (server === "") return [];
   try {
     return [new URL(server).hostname];
   } catch {

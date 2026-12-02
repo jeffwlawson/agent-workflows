@@ -305,7 +305,7 @@ describe("review:red-check-classify says why there is nothing to classify", () =
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "red-check-place-"));
       fs.writeFileSync(path.join(dir, "place.json"), JSON.stringify(placed));
       classify(
-        { OUTPUT_DIR: "/out", CHECKOUT: "/", REPORT_PATH: "r.xml", SETUP_OUTCOME: "", EXIT_CODE: "0", PLACE_DIR: dir },
+        { OUTPUT_DIR: "/out", GITHUB_SERVER_URL: "", CHECKOUT: "/", REPORT_PATH: "r.xml", SETUP_OUTCOME: "", EXIT_CODE: "0", PLACE_DIR: dir },
         { writeJson: (name, value) => written.set(name, value), writeText: () => {}, writeBytes: () => {}, appendLine: () => {} },
       );
     };

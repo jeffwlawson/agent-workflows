@@ -84,6 +84,27 @@
     "cleanedHtml": "<p dir=\"auto\">Looks fine.</p>\n<pre class=\"notranslate\"><code class=\"notranslate\">\nPing @‍octocat. Fixes #‍1. See evil‍.example.\n\n</code></pre>\n<p dir=\"auto\">Then @‍octocat, Fixes #‍1 and x (evil‍.example) as prose.</p>"
   },
   {
+    "name": "character references",
+    "raw": "&#64;octocat and &commat;octocat. Fixes &#35;1, closes &num;2, [a](https&#58;//evil.example/a) and [b](&#47;&#47;evil.example/b).",
+    "cleaned": "&#‍64;octocat and &‍commat;octocat. Fixes &#‍35;1, closes &‍num;2, [a](https&#‍58;//evil.example/a) and [b](&#‍47;&#‍47;evil.example/b).",
+    "rawHtml": "<p dir=\"auto\"><a class=\"user-mention notranslate\" data-hovercard-type=\"user\" data-hovercard-url=\"/users/octocat/hovercard\" data-octo-click=\"hovercard-link-click\" data-octo-dimensions=\"link_type:self\" href=\"https://github.com/octocat\">@octocat</a> and <a class=\"user-mention notranslate\" data-hovercard-type=\"user\" data-hovercard-url=\"/users/octocat/hovercard\" data-octo-click=\"hovercard-link-click\" data-octo-dimensions=\"link_type:self\" href=\"https://github.com/octocat\">@octocat</a>. Fixes <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"5103406287\" data-permission-text=\"Title is private\" data-url=\"https://github.com/jeffwlawson/agent-workflows/issues/1\" data-hovercard-type=\"issue\" data-hovercard-url=\"/jeffwlawson/agent-workflows/issues/1/hovercard\" href=\"https://github.com/jeffwlawson/agent-workflows/issues/1\">#1</a>, closes <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"5104235091\" data-permission-text=\"Title is private\" data-url=\"https://github.com/jeffwlawson/agent-workflows/issues/2\" data-hovercard-type=\"issue\" data-hovercard-url=\"/jeffwlawson/agent-workflows/issues/2/hovercard\" href=\"https://github.com/jeffwlawson/agent-workflows/issues/2\">#2</a>, <a href=\"https://evil.example/a\" rel=\"nofollow\">a</a> and <a href=\"//evil.example/b\" rel=\"nofollow\">b</a>.</p>",
+    "cleanedHtml": "<p dir=\"auto\">&amp;#‍64;octocat and &amp;‍commat;octocat. Fixes &amp;#‍35;1, closes &amp;‍num;2, <a href=\"https&amp;#%E2%80%8D58;//evil.example/a\">a</a> and <a href=\"&amp;#%E2%80%8D47;&amp;#%E2%80%8D47;evil.example/b\">b</a>.</p>"
+  },
+  {
+    "name": "backslash escapes",
+    "raw": "\\@octocat. Fixes \\#1. [e](https\\://evil.example/e) and [f](https://github.com\\.evil.example/f).",
+    "cleaned": "\\@‍octocat. Fixes \\#‍1. e (evil‍.example) and f (github‍.com‍.evil‍.example).",
+    "rawHtml": "<p dir=\"auto\"><a class=\"user-mention notranslate\" data-hovercard-type=\"user\" data-hovercard-url=\"/users/octocat/hovercard\" data-octo-click=\"hovercard-link-click\" data-octo-dimensions=\"link_type:self\" href=\"https://github.com/octocat\">@octocat</a>. Fixes <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"5103406287\" data-permission-text=\"Title is private\" data-url=\"https://github.com/jeffwlawson/agent-workflows/issues/1\" data-hovercard-type=\"issue\" data-hovercard-url=\"/jeffwlawson/agent-workflows/issues/1/hovercard\" href=\"https://github.com/jeffwlawson/agent-workflows/issues/1\">#1</a>. <a href=\"https://evil.example/e\" rel=\"nofollow\">e</a> and <a href=\"https://github.com.evil.example/f\" rel=\"nofollow\">f</a>.</p>",
+    "cleanedHtml": "<p dir=\"auto\">@‍octocat. Fixes #‍1. e (evil‍.example) and f (github‍.com‍.evil‍.example).</p>"
+  },
+  {
+    "name": "schemes with fewer than two slashes",
+    "raw": "[a](http:evil.example/a), [b](http:/evil.example/b), <http:evil.example/c> and http:/evil.example/d.",
+    "cleaned": "a (evil‍.example), b (evil‍.example), evil‍.example and evil‍.example.",
+    "rawHtml": "<p dir=\"auto\"><a href=\"http:evil.example/a\">a</a>, <a href=\"http:/evil.example/b\">b</a>, <a href=\"http:evil.example/c\">http:evil.example/c</a> and http:/evil.example/d.</p>",
+    "cleanedHtml": "<p dir=\"auto\">a (evil‍.example), b (evil‍.example), evil‍.example and evil‍.example.</p>"
+  },
+  {
     "name": "an email address and a github.com address",
     "raw": "Write to a@b.com, or see https://github.com/jeffwlawson/agent-workflows/issues.",
     "cleaned": "Write to a@b.com, or see https://github.com/jeffwlawson/agent-workflows/issues.",

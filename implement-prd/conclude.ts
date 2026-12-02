@@ -9,7 +9,7 @@ import { describe, inWriteLog, issueNumber, tolerated } from "../shared/command-
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS, type DirectoryFiles, type DirectoryInput } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { choice, count, json, matching, object, optional, readDirectory, text, type FileParsers, type Parser, type ReadOptions } from "../shared/hand-over.js";
+import { choice, count, json, matching, object, optional, readDirectory, text, type FileParsers, type Parser, type ReadOptions, NO_TEXT } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { readBranchLog } from "../shared/prd-round.js";
 import { renderPrdStatus, renderProgressList, spliceProgressList, spliceStatus, statusBlock, type ProgressInputs } from "../shared/progress-list.js";
@@ -95,10 +95,10 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
     prepare: readFile(declared.PREPARE_DIR, inputs.PREPARE_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
     bundle: readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
   };
-  const setAside = readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "rescue_ignored.json", rescueIgnored(inputs.RESCUE_BRANCH));
-  const state = readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "published.json", PUBLISHED);
-  const bundled = readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "branch.bundle", present) === true;
-  const snapshot = readFile(declared.GATE_DIR, inputs.GATE_DIR, "prd-issue.json", SNAPSHOT);
+  const setAside = readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "rescue_ignored.json", rescueIgnored(inputs.RESCUE_BRANCH), NO_TEXT);
+  const state = readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "published.json", PUBLISHED, NO_TEXT);
+  const bundled = readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "branch.bundle", present, NO_TEXT) === true;
+  const snapshot = readFile(declared.GATE_DIR, inputs.GATE_DIR, "prd-issue.json", SNAPSHOT, NO_TEXT);
 
   const { workflow, loop } = io.writers(LIMITS);
 
@@ -244,7 +244,7 @@ const readFile = <F extends DirectoryFiles, T>(
   dir: string,
   name: keyof F & string,
   parser: Parser<T>,
-  options: ReadOptions = {},
+  options: ReadOptions,
 ): T | undefined => {
   const parsers: FileParsers<DirectoryFiles> = Object.fromEntries(Object.keys(declared.files).map((file) => [file, file === name ? parser : SKIPPED]));
   try {

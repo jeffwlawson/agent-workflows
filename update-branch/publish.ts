@@ -8,7 +8,7 @@ import { describe, inWriteLog, pullRequestNumber, seconds, tolerated } from "../
 import type { MergingCheckoutIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { readDirectory, text, type Parser } from "../shared/hand-over.js";
+import { NO_TEXT, readDirectory, text, type Parser } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { armOn } from "../shared/merge-arm.js";
@@ -63,8 +63,8 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
 
   const ran = readDirectory(COMMANDS["update-branch:publish"].inputs.UPDATE_BRANCH_DIR, inputs.UPDATE_BRANCH_DIR, {
     "update_comment.md": text,
-  });
-  const bundled = readDirectory(COMMANDS["update-branch:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present });
+  }, { server: inputs.GITHUB_SERVER_URL });
+  const bundled = readDirectory(COMMANDS["update-branch:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
 
   // What is pushed, settled before anything is written.
   const tip =

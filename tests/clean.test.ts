@@ -258,6 +258,82 @@ describe("clean's prose rules (#391)", () => {
       );
     });
 
+    /**
+     * Each link is judged where it goes, as GitHub decodes it and a browser
+     * resolves it (`new URL`), not by how it is spelled: a backslash escape,
+     * a character reference and a scheme with no `//` are each a way to the
+     * same host.
+     */
+    it.each([
+      ["an escaped colon", "[e](https\\://evil.example)", `e (evil${J}.example)`],
+      ["escaped slashes", "[e](https:\\/\\/evil.example)", `e (evil${J}.example)`],
+      ["an escaped dot after an allowed host", "[e](https://github.com\\.evil.example)", `e (github${J}.com${J}.evil${J}.example)`],
+      ["http: and no slash", "[a](http:evil.example)", `a (evil${J}.example)`],
+      ["https: and no slash, which an http: page resolves elsewhere", "[a](https:evil.example)", `a (evil${J}.example)`],
+      ["http: and one slash", "[a](http:/evil.example)", `a (evil${J}.example)`],
+      ["a bare address with one slash", "See http:/evil.example now", `See evil${J}.example now`],
+      ["a bare address with an escaped colon", "See https\\://evil.example now", `See evil${J}.example now`],
+      ["a bare www. address with an escaped dot", "See www\\.evil.example now", `See www${J}.evil${J}.example now`],
+      ["an autolink with no slash", "See <http:evil.example>", `See evil${J}.example`],
+      ["a reference definition with no slash", "[t][r]\n\n[r]: http:evil.example", `[t][r]\n\n\\[r]: evil${J}.example`],
+      ["an HTML link with no slash", '<a href="http:evil.example">the text</a>', "the text</a>"],
+      ["a link to a scheme a page does not follow to a host", "[x](javascript:alert(1))", "x (javascript)"],
+    ])("makes a link by %s its host", (_case, text, cleaned) => {
+      expect(clean(text)).toBe(cleaned);
+    });
+
+    it("keeps a link whatever its spelling where it goes to an allowed host, a relative path or an address to write to", () => {
+      const text = "[a](https\\://github.com/o/r) [b](./README.md) [c](#usage) [d](mailto:a@b.com) <a href=\"/o/r\">e</a> <abbr title=\"Note: x\">f</abbr>";
+      expect(clean(text)).toBe(text);
+    });
+  });
+
+  /**
+   * GitHub decodes a character reference before it links anything, so
+   * `&#64;octocat` is a mention and `Fixes &#35;12` a closing reference. Each
+   * is made the characters it is written with: a joiner after its `&`, which
+   * no renderer decodes, in prose and in code alike.
+   */
+  describe("character references", () => {
+    it.each([
+      ["a numeric @", "&#64;octocat", `&#${J}64;octocat`],
+      ["a hexadecimal @", "&#x40;octocat", `&#${J}x40;octocat`],
+      ["a named @", "&commat;octocat", `&${J}commat;octocat`],
+      ["a numeric # after a keyword", "Fixes &#35;12", `Fixes &#${J}35;12`],
+      ["a named # after a keyword", "Fixes &num;12", `Fixes &${J}num;12`],
+      ["a colon in a link", "[a](https&#58;//evil.example)", `[a](https&#${J}58;//evil.example)`],
+      ["slashes in a link", "[b](&#47;&#47;evil.example)", `[b](&#${J}47;&#${J}47;evil.example)`],
+      ["a colon with no ; in an attribute, which a browser decodes", '<a href="https&#58//evil.example">t</a>', `<a href="https&#${J}58//evil.example">t</a>`],
+      ["one in inline code", "`&#64;octocat`", `\`&#${J}64;octocat\``],
+      ["one a removed comment joins", "&#<!-- -->64;octocat", `&#${J}64;octocat`],
+    ])("neutralises %s", (_case, text, cleaned) => {
+      expect(clean(text)).toBe(cleaned);
+    });
+
+    it("keeps &amp;, &lt;, &gt; and &quot;, which decode to nothing a rule acts on", () => {
+      expect(clean("a &amp; b &lt;c&gt; &quot;d&quot;")).toBe("a &amp; b &lt;c&gt; &quot;d&quot;");
+    });
+  });
+
+  describe("backslash escapes", () => {
+    it.each([
+      ["a mention", "\\@octocat", `\\@${J}octocat`],
+      ["a closing reference", "Fixes \\#12", `Fixes \\#${J}12`],
+      ["a closing reference to another repository", "closes o/r\\#3", `closes o/r\\#${J}3`],
+      ["a closing reference by address", "Closes https\\://github.com/o/r/issues/3", `Closes https:${J}//github${J}.com/o/r/issues/${J}3`],
+    ])("neutralises %s", (_case, text, cleaned) => {
+      expect(clean(text)).toBe(cleaned);
+    });
+
+    it("reads an escaped closing reference as the issue it names", () => {
+      expect(closingReferences("Fixes \\#12, closes o/r\\#3")).toEqual([
+        { written: "\\#12", number: 12 },
+        { written: "o/r\\#3", repository: "o/r", number: 3 },
+      ]);
+    });
+  });
+
+  describe("links, once more", () => {
     it("leaves no comment that removing a link joins", () => {
       expect(clean("<!-[-x](https://evil.example)- after")).not.toContain("<!--");
     });
@@ -311,13 +387,13 @@ describe("clean's prose rules (#391)", () => {
     });
 
     it.each(CASES.map(({ name, sameTags }, index) => [name, sameTags, index] as const))("%s", (_name, sameTags, index) => {
-      const { cleanedHtml, rawHtml } = rendered[index] as Rendered;
+      const { cleanedHtml, rawHtml, raw } = rendered[index] as Rendered;
       expect(cleanedHtml).not.toContain("user-mention");
       expect(cleanedHtml).not.toContain("issue-link");
       for (const host of hosts(cleanedHtml)) expect(host).toMatch(/^(https:(.+\.)?github\.com|mailto:.*)$/);
       if (sameTags) expect(tags(cleanedHtml)).toEqual(tags(rawHtml));
-      // It reads as written: no joiner shows, and a mention keeps its name.
-      if (rawHtml.includes("@octocat")) expect(cleanedHtml.replaceAll(J, "")).toContain("@octocat");
+      // It reads as written: no joiner shows, and a mention written as one keeps its name.
+      if (raw.includes("@octocat")) expect(cleanedHtml.replaceAll(J, "")).toContain("@octocat");
     });
 
     it("shows the raw text would have linked, so the cleaned render's silence is the rules'", () => {

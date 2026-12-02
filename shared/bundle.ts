@@ -125,11 +125,12 @@ export const closedBy = (body: string, repository: string): Push["closes"] => ({
  * builds on the wrong commit, and names the detector and where, never the
  * value.
  *
- * A push is checked for three things more, from the same commits: that it
- * changes no protected path (`shared/protected-paths.ts`) unless
- * `allowProtected`, that no line it adds to a test file skips a test
- * unconditionally (`shared/test-skips.ts`), which nothing allows (#891); and
- * that no commit message closes an issue the pull request does not (#391).
+ * A push is checked for three things more, from the same commits: that no
+ * line it adds to a test file skips a test unconditionally
+ * (`shared/test-skips.ts`), which nothing allows (#891); that no commit
+ * message closes an issue the pull request does not (#391); and, last, that
+ * it changes no protected path (`shared/protected-paths.ts`) unless
+ * `allowProtected`, which throws `ProtectedChange`.
  * A rescue is not held to the last: a closing keyword acts only when the
  * pull request merges into the default branch, and a rescue ref is never
  * merged.
@@ -161,12 +162,51 @@ export const checkBundle = async (git: GitReader, bundle: string, branch: string
   const commits = await read(unless, "secrets", () => git.newCommits(head.commit, [started, ...merged]));
   scanCommits(commits, unless);
   if (check.unless === "pushed") {
-    if (!check.allowProtected) await refuseProtected(git, started, head.commit, check);
+    // The protected paths last, so a `ProtectedChange` is a bundle every other
+    // check passed: what `implement` and `fix` stage for approval (#903).
     await refuseSkips(git, commits);
     refuseClosing(commits, check.closes);
+    if (!check.allowProtected) await refuseProtected(git, started, head.commit, check);
   }
   return head.commit;
 };
+
+/**
+ * A push refused for its protected paths alone (#903): every other check
+ * `checkBundle` makes passed, so `tip` is a commit a maintainer's approval can
+ * push as it is. `paths` are the protected paths it changes, in git's order.
+ */
+export class ProtectedChange extends Error {
+  constructor(
+    message: string,
+    readonly tip: string,
+    readonly paths: readonly string[],
+  ) {
+    super(message);
+    this.name = "ProtectedChange";
+  }
+}
+
+/**
+ * A staged commit, `tip`, checked as a push of it is before an approval pushes
+ * it (#903): the secret scan, the test-skip guard and the closing-keyword
+ * guard over every commit it has and none of `started` has, and no protected
+ * path guard, since the approval is the permission. `tip` and `started` have
+ * to be in the repository. Each failure is a sentence ending in what was not
+ * pushed, as `checkBundle`'s are.
+ */
+export const checkStaged = async (git: GitReader, tip: string, started: readonly string[], closes: Push["closes"]): Promise<void> => {
+  const commits = await read("pushed", "secrets", () => git.newCommits(tip, started));
+  scanCommits(commits, "pushed");
+  await refuseSkips(git, commits);
+  refuseClosing(commits, closes);
+};
+
+/**
+ * `file`, a path the agent's commits chose, as inline code nothing in it can
+ * close, as every refusal names one (#895).
+ */
+export const namedPath = (file: string): string => named(file);
 
 /**
  * `file`, a path the agent's commits chose, as inline code nothing in it can
@@ -211,7 +251,7 @@ const scanCommits = (commits: readonly NewCommit[], unless: "pushed" | "rescued"
 const NAMED = 10;
 
 /** `items` named, the rest counted, joined as a sentence lists them. */
-const listed = (items: readonly string[]): string => {
+export const listed = (items: readonly string[]): string => {
   const named = items.slice(0, NAMED);
   const all = items.length > NAMED ? [...named, `${items.length - NAMED} more`] : named;
   return all.length <= 1 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
@@ -232,8 +272,10 @@ const refuseProtected = async (git: GitReader, started: string, tip: string, che
     touched = touched.filter((file) => fromBase.has(file));
   }
   if (touched.length === 0) return;
-  throw new Error(
+  throw new ProtectedChange(
     `The agent's commits change protected paths, ${listed(touched.map(named))}, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`${ALLOW_PROTECTED_LABEL}\` to ${check.labelOn}. Add it and run again to let these through, or ask for the change without them.`,
+    tip,
+    touched,
   );
 };
 

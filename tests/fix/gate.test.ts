@@ -405,3 +405,49 @@ describe("fix:gate's decision", () => {
     expect(decided).toBeUndefined();
   });
 });
+
+/**
+ * #903: the grant on a pull request with a protected change staged is an
+ * approval of it, where a person with write access added it and the last
+ * stop comment showed the commit the staged ref still holds. Anything short of
+ * that stops the run, rather than run the agent it was meant to skip.
+ */
+describe("fix:gate on a staged protected change", () => {
+  const STAGED = `refs/agent-staged/fix-${PR}`;
+  const SHOWN = "d".repeat(40);
+
+  beforeEach(() => {
+    github.pullRequests.get(PR)?.labels.push(ALLOW_PROTECTED_LABEL);
+    github.branches.set(STAGED, SHOWN);
+    github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "maintainer" }]);
+    github.permissions.set("maintainer", "write");
+    github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "github-actions[bot]", association: "NONE" }]);
+  });
+
+  it("hands on the approved commit", async () => {
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true", approved: SHOWN });
+  });
+
+  it("stops, naming why, where the grant was the loop's own App's", async () => {
+    github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "agent-loop[bot]" }]);
+
+    await expect(run()).rejects.toThrow("was added by `agent-loop[bot]`, not by a person, so it was not taken as an approval");
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+
+  it("stops where the staged ref no longer holds what was shown", async () => {
+    github.branches.set(STAGED, HEAD);
+
+    await expect(run()).rejects.toThrow(`is no longer what \`${STAGED}\` holds, so nothing was pushed`);
+  });
+
+  it("is the pre-grant it always was where nothing is staged", async () => {
+    github.branches.delete(STAGED);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true" });
+  });
+});

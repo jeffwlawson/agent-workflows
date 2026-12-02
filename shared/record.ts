@@ -330,9 +330,12 @@ export const SETUP_CHECK_LABEL = "agent:setup-check";
  * The maintainer's permission for an agent's push to change a protected path
  * (#891): `.github/workflows/`, `.github/actions/` or `.claude/`. Read by the
  * gate, on the issue for `implement`, on the slice's sub-issue or the PRD for
- * `implement-prd`, and on the pull request for `fix` and `update-branch`, and
- * carried from an issue onto the pull request `implement` opens for it. No run
- * adds it otherwise or takes it off.
+ * `implement-prd`, and on the pull request for `fix` and `update-branch`. No
+ * run adds it, and none copies it from an issue onto the pull request it opens
+ * (#903). It is a grant for one push: `implement` and `fix` take it off once a
+ * push it allowed lands, and on an item whose protected change is staged
+ * (`STAGED_REF_PREFIX`) a person's adding it, then the trigger label, approves
+ * that change.
  */
 export const ALLOW_PROTECTED_LABEL = "agent:allow-protected";
 
@@ -526,6 +529,32 @@ export const issueBranch = (issue: number, title: string): string => `${ISSUE_BR
  * A plain clone does not fetch it.
  */
 export const RESCUE_REF_PREFIX = "refs/agent-rescue/";
+
+/**
+ * Where a protected change publish refused is staged for a maintainer's
+ * approval (#903): a namespace of its own beside the rescue's, outside
+ * `refs/heads/` and `refs/tags/`, so staging fires no workflow either. No run
+ * writes or deletes it but the one that stages a newer change on the same
+ * item, which replaces it and says so, and the approval that pushes it.
+ */
+export const STAGED_REF_PREFIX = "refs/agent-staged/";
+
+/** Where `implement` on issue `issue` stages a refused protected change: `refs/agent-staged/issue-<issue>`. */
+export const issueStagedRef = (issue: number): string => `${STAGED_REF_PREFIX}issue-${issue}`;
+
+/** Where `fix` on pull request `pr` stages a refused protected change: `refs/agent-staged/fix-<pr>`. */
+export const fixStagedRef = (pr: number): string => `${STAGED_REF_PREFIX}fix-${pr}`;
+
+/**
+ * The marker a stop comment that staged a protected change ends with (#903):
+ * the commit it showed, which is the one commit an approval pushes. The gate
+ * honours it only where the staged ref still holds that commit.
+ */
+export const stagedMark = (sha: string): string => `<!-- agent:staged ${sha} -->`;
+
+/** The commit each staged-change marker in `body` names, in order. */
+export const stagedMarks = (body: string): readonly string[] =>
+  [...body.matchAll(/<!-- agent:staged ([0-9a-f]{40}) -->/g)].map((match) => match[1] ?? "");
 
 /**
  * Where a stopped fix run on pull request `pr` leaves its commits, its

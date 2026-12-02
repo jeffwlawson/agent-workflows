@@ -205,6 +205,13 @@ export interface NewCommit {
   readonly added: readonly AddedLines[];
 }
 
+/** One path's changed lines, as `git diff --numstat` counts them: `undefined` for a binary file. */
+export interface LineCount {
+  readonly path: string;
+  readonly added: number | undefined;
+  readonly removed: number | undefined;
+}
+
 /** What git can tell a command without a token. */
 export interface GitReader {
   /**
@@ -226,6 +233,19 @@ export interface GitReader {
    * have to be in the repository.
    */
   changedPaths(from: string, to: string, under: string): Promise<readonly string[]>;
+  /**
+   * The lines `to` adds and removes in each of `paths` from `from`, in git's
+   * order, renames read as a deletion and an addition: `git diff --numstat`.
+   * A binary file counts `undefined` either way. Both commits have to be in
+   * the repository.
+   */
+  lineCounts(from: string, to: string, paths: readonly string[]): Promise<readonly LineCount[]>;
+  /**
+   * The patch `to` makes to `paths` from `from`, as text, with no diff driver
+   * or text conversion a repository names run, and no renames. Both commits
+   * have to be in the repository.
+   */
+  patch(from: string, to: string, paths: readonly string[]): Promise<string>;
   /**
    * The file at `path` as `commit` holds it, byte for byte as text, read from
    * the object store with no text conversion. Both have to be in the
@@ -250,6 +270,9 @@ export interface GitReader {
    */
   newCommits(head: string, exclude: readonly string[]): Promise<readonly NewCommit[]>;
 }
+
+/** A path as a pathspec that matches it and nothing else, whatever characters it holds. */
+const literal = (path: string): string => `:(literal)${path}`;
 
 /** The escapes git writes in a quoted path, but for octal, which is a byte. */
 const ESCAPES: Readonly<Record<string, number>> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
@@ -391,6 +414,21 @@ export const gitReader = (repository: GitRepository): GitReader => {
       (await git(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to, "--", under]))
         .split("\0")
         .filter((p) => p !== ""),
+    lineCounts: async (from, to, paths) => {
+      if (paths.length === 0) return [];
+      const fields = (await git(["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to, "--", ...paths.map(literal)]))
+        .split("\0")
+        .filter((field) => field !== "");
+      return fields.map((field) => {
+        const [added = "-", removed = "-", ...rest] = field.split("\t");
+        const count = (n: string): number | undefined => (/^[0-9]+$/.test(n) ? Number(n) : undefined);
+        return { path: rest.join("\t"), added: count(added), removed: count(removed) };
+      });
+    },
+    patch: async (from, to, paths) =>
+      paths.length === 0
+        ? ""
+        : await git(["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", from, to, "--", ...paths.map(literal)]),
     fileAt: async (commit, path) => await git(["cat-file", "blob", `${commit}:${path}`]),
     firstParentLog: async (base, head, keys) => {
       // A unit separator between fields, a group separator between a key's

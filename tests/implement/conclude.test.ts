@@ -110,6 +110,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   BASE_REF: "main",
   RUN_URL,
   RESCUE_REF: RESCUE,
+  APPROVED: "",
   CHECKOUT: "/checkout",
   BRANCH,
   BASE_SHA: BASE,
@@ -1008,5 +1009,86 @@ describe("implement:conclude ends a run the plan's usage limit stopped (#635)", 
 
     expect(comment()).toContain(UNDECIDED_RETRY);
     expect(writes()).toEqual(UNDECIDED_WRITES);
+  });
+});
+
+/**
+ * #903: a protected change publish staged for approval is shown under the
+ * reason: each protected file with its line counts, the diff where it is
+ * small, the compare link, how to approve, and the marker the gate reads.
+ */
+describe("implement:conclude shows a staged protected change", () => {
+  const STAGED = `refs/agent-staged/issue-${ISSUE}`;
+  const staging = (over: Record<string, unknown> = {}): void => {
+    bundled();
+    put("publish", "published.json", {
+      pushed: false,
+      requested: false,
+      staged: { sha: TIP, ref: STAGED, files: [{ path: ".github/workflows/agent-issue.yml", added: 1, removed: 1 }], diff: "-uses: x@1\n+uses: x@2\n", ...over },
+    });
+    put("publish", "failure_reason.txt", "The agent's commits change protected paths, `.github/workflows/agent-issue.yml`, so nothing was pushed. The change is staged for approval, as said below.");
+  };
+  const stopped = () => INPUTS({ PUBLISH_OUTCOME: "failure", GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "acme/widgets" });
+
+  it("lists the file with its counts, shows the diff, links the compare view, says how to approve, and ends in the marker", async () => {
+    staging();
+
+    await run(stopped());
+
+    const body = comment();
+    expect(body).toMatch(/^\*\*`agent:implement` stopped:\*\* The agent's commits change protected paths/);
+    expect(body).toContain(`**The change is staged for your approval** as commit \`${TIP.slice(0, 7)}\` on \`${STAGED}\` ([compare](https://github.com/acme/widgets/compare/${BASE}...${TIP})).`);
+    expect(body).toContain("| `.github/workflows/agent-issue.yml` | +1 | -1 |");
+    expect(body).toContain("```diff\n-uses: x@1\n+uses: x@2\n```");
+    expect(body).toContain(
+      `**To approve it**, add \`agent:allow-protected\`, then \`agent:implement\`. That pushes exactly commit \`${TIP.slice(0, 7)}\` and runs no agent, then opens the draft pull request and asks for its review`,
+    );
+    expect(body.trimEnd().endsWith(`<!-- agent:staged ${TIP} -->`)).toBe(true);
+    expect(writes().slice(-2)).toEqual([`workflow removeLabel ${ISSUE} ${IMPLEMENT_LABEL}`, `workflow addLabel ${ISSUE} agent:blocked`]);
+  });
+
+  it("says where the diff is too long to show, and which earlier staging it replaced", async () => {
+    staging({ diff: undefined, replaced: "e".repeat(40) });
+
+    await run(stopped());
+
+    expect(comment()).toContain("The protected part of the diff is too long to show here; the compare link shows it.");
+    expect(comment()).toContain("It replaces commit `eeeeeee`, which an earlier run staged there: an approval pushes only this one.");
+  });
+
+  it("fences a diff holding backticks so none of it closes the fence", async () => {
+    staging({ diff: "+run: echo ```x```\n" });
+
+    await run(stopped());
+
+    expect(comment()).toContain("````diff\n+run: echo ```x```\n````");
+  });
+
+  it("refuses a staged record naming another item's ref, posting the reason without it", async () => {
+    staging({ ref: "refs/agent-staged/issue-99" });
+
+    await run(stopped());
+
+    expect(comment()).not.toContain("agent:staged");
+    expect(warnings().some((line) => line.includes("published.json"))).toBe(true);
+  });
+});
+
+/** #903: an approval runs no agent and downloads nothing, so its skipped agent's job and download are how it goes well. */
+describe("implement:conclude after an approval", () => {
+  it("ends a finished approval as finished: agent:implement off, nothing posted", async () => {
+    await run(INPUTS({ APPROVED: TIP, AGENT_RESULT: "skipped", DOWNLOAD_OUTCOME: "skipped", BUNDLE_OUTCOME: "skipped" }));
+
+    expect(comments()).toEqual([]);
+    expect(writes()).toEqual([`workflow removeLabel ${ISSUE} ${IMPLEMENT_LABEL}`]);
+  });
+
+  it("ends an approval publish refused as stopped, with publish's reason, and rescues nothing", async () => {
+    put("publish", "failure_reason.txt", "`refs/agent-staged/issue-12` holds commit `eeeeeee`, not `ddddddd`, the one approved, so nothing was pushed.");
+
+    await run(INPUTS({ APPROVED: TIP, AGENT_RESULT: "skipped", DOWNLOAD_OUTCOME: "skipped", BUNDLE_OUTCOME: "skipped", PUBLISH_OUTCOME: "failure" }));
+
+    expect(comment()).toMatch(/^\*\*`agent:implement` stopped:\*\* `refs\/agent-staged\/issue-12` holds commit `eeeeeee`/);
+    expect(writes().some((write) => write.includes("pushRef"))).toBe(false);
   });
 });

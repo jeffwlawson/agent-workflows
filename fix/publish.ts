@@ -1,8 +1,8 @@
 import * as path from "node:path";
 import { GitHubError } from "../engine/github.js";
-import { GitError } from "../engine/git.js";
+import { GitError, type GitFetcher } from "../engine/git.js";
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
-import { checkBundle, closedBy } from "../shared/bundle.js";
+import { checkBundle, checkStaged, closedBy, ProtectedChange } from "../shared/bundle.js";
 import { fitted } from "../shared/clean.js";
 import { describe, inWriteLog, pullRequestNumber, seconds, tolerated } from "../shared/command-helpers.js";
 import type { CheckoutIo } from "../shared/command-io.js";
@@ -12,14 +12,16 @@ import { MAX_OUT_OF_SCOPE_NOTES, renderOutOfScopeNote } from "../shared/fix-note
 import { MAX_TOP_LEVEL_COMMENTS, renderConversationOutcomes, renderTopLevelComment } from "../shared/fix-output.js";
 import { choice, json, list, matching, object, optional, NO_TEXT, readDirectory, target, text, type Parser } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
-import { FIX_LABEL, PRD_BRANCH_PREFIX, REVIEW_LABEL } from "../shared/record.js";
+import { FIX_LABEL, fixStagedRef, PRD_BRANCH_PREFIX, REVIEW_LABEL } from "../shared/record.js";
 import { headed, ROUND_HEADER } from "../shared/round-header.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 import { checkRescueRef } from "../shared/rescue.js";
+import { deleteStaged, fetchStaged, refusedSentence, stageChange, useUpGrant, type Staged } from "../shared/staging.js";
 
 type Declared = (typeof COMMANDS)["fix:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
-type Io = CheckoutIo<Declared["outputs"]>;
+/** With a fetcher, which fetches an approved staged change into the checkout (#903). */
+type Io = CheckoutIo<Declared["outputs"]> & { readonly fetcher: GitFetcher };
 
 /**
  * `fix:publish` (#468): the publish job's success arm, as a command. It
@@ -47,6 +49,16 @@ type Io = CheckoutIo<Declared["outputs"]>;
  * checked before the first write, so a hand-over that is wrong anywhere
  * writes nothing.
  *
+ * **A protected change without `agent:allow-protected` is staged** (#903):
+ * a bundle every other check passed is pushed to `refs/agent-staged/fix-<pr>`
+ * instead of the branch, recorded in `published.json` for `fix:conclude`'s stop
+ * comment to show, and the run stops before its first reply. **An approval**,
+ * `APPROVED`, the commit the gate found staged and shown, is fetched, checked
+ * but for the protected paths, pushed onto the head it builds on and handed to
+ * the re-review, with no agent run and so nothing else to post. Either push a
+ * grant allowed takes `agent:allow-protected` off the pull request: it is used
+ * up by the one push.
+ *
  * Throws to stop, in a sentence a human can act on, which the CLI turns into
  * `fail()` and the publish job into the failure comment. A reply, a comment or
  * a note GitHub refuses is caught here, on purpose, as `continue-on-error`
@@ -61,6 +73,10 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   // ADR 0016: a rescue outside `refs/agent-rescue/` stops the run before its
   // first write, rather than being deleted in step 4.
   const rescueRef = checkRescueRef(inputs.RESCUE_REF);
+  if (inputs.APPROVED !== "") {
+    await approve(inputs, io, pr, started, rescueRef);
+    return;
+  }
 
   // What the hand-over is checked against, read before it is: the threads and
   // the conversation comments on the pull request the number names.
@@ -86,15 +102,28 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
 
   // The bundle, checked before anything is pushed from it: its content is the
   // agent's to write and the review's to judge, and what it is is ours.
-  const tip =
-    finished && !nothing && bundled["branch.bundle"] !== undefined
-      ? await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, started, {
-          unless: "pushed",
-          allowProtected: inputs.ALLOW_PROTECTED === "true",
-          labelOn: `PR #${pr}`,
-          closes: closedBy((await read(`PR #${pr}'s body`, () => io.github.issueBody(pr))).body, inputs.GH_REPO),
-        })
-      : undefined;
+  let tip: string | undefined;
+  try {
+    tip =
+      finished && !nothing && bundled["branch.bundle"] !== undefined
+        ? await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, started, {
+            unless: "pushed",
+            allowProtected: inputs.ALLOW_PROTECTED === "true",
+            labelOn: `PR #${pr}`,
+            closes: closedBy((await read(`PR #${pr}'s body`, () => io.github.issueBody(pr))).body, inputs.GH_REPO),
+          })
+        : undefined;
+  } catch (error) {
+    if (!(error instanceof ProtectedChange)) throw error;
+    // Staged for approval (#903), and nothing else written: the replies and
+    // the record speak of commits that are not on the pull request.
+    const { loop } = io.writers({ pushRef: 1 });
+    const state: Published = { pushed: false, notesPosted: false, nothingToDo: false, rescueNoted: false };
+    io.outputs.writeJson("published.json", state);
+    state.staged = await stageChange({ git: io.git, github: io.github, loop, ref: fixStagedRef(pr), from: started, refused: error });
+    io.outputs.writeJson("published.json", state);
+    throw new Error(`${refusedSentence(error)} The change is staged for approval, as said below.`, { cause: error });
+  }
 
   const { loop, workflow } = io.writers(limits(threads.size));
   const state: Published = { pushed: false, notesPosted: false, nothingToDo: false, rescueNoted: false };
@@ -155,6 +184,8 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     state.head = tip;
     record();
     console.log(`Pushed ${tip} to ${branch}.`);
+    // The grant, used up by the push it allowed (#903).
+    if (inputs.ALLOW_PROTECTED === "true") await useUpGrant(workflow, pr, `PR #${pr}`);
   }
 
   // Step 4: a run that succeeded leaves no rescue ref behind (#303),
@@ -247,7 +278,63 @@ interface Published {
   nothingToDo: boolean;
   /** Whether the rescue-set-aside note went up: where it did not, `fix:conclude` posts it. */
   rescueNoted: boolean;
+  /** The protected change staged for approval, where publish refused it (#903). */
+  staged?: Staged;
 }
+
+/**
+ * **An approval** (#903): the staged commit `APPROVED`, which the gate found
+ * on the staged ref and in the stop comment, pushed onto the head this run
+ * started from, which it has to build on: a head that moved since staging is
+ * refused, pushing nothing. No agent ran, so there is no reply or note to
+ * post: the grant comes off, the staged ref and a rescue holding the same
+ * commit are deleted, and the re-review is asked for, as the round that
+ * staged it would have.
+ */
+const approve = async (inputs: Inputs, io: Io, pr: number, started: string, rescueRef: string): Promise<void> => {
+  const branch = inputs.BRANCH;
+  const ref = fixStagedRef(pr);
+  const tip = await fetchStaged(io.fetcher, ref, inputs.APPROVED);
+  let builds: boolean;
+  try {
+    builds = await io.git.isAncestor(started, tip);
+  } catch (error) {
+    throw new Error(`Couldn't tell whether the approved commit builds on the PR's head, so nothing was pushed: ${describe(error)}`, { cause: error });
+  }
+  if (!builds) {
+    throw new Error(
+      `PR #${pr}'s head moved since the protected change was staged, so the approved commit \`${tip.slice(0, 7)}\` was not pushed over it. Remove \`agent:allow-protected\` and add \`${FIX_LABEL}\` to have the agent work from the head as it is now.`,
+    );
+  }
+  await checkStaged(io.git, tip, [started], closedBy((await read(`PR #${pr}'s body`, () => io.github.issueBody(pr))).body, inputs.GH_REPO));
+
+  const { loop, workflow } = io.writers(limits(0));
+  const state: Published = { pushed: false, notesPosted: false, nothingToDo: false, rescueNoted: false };
+  const record = (): void => io.outputs.writeJson("published.json", state);
+  record();
+  if (tip !== started) {
+    try {
+      await loop.pushRef({ ref: `refs/heads/${branch}`, commit: tip, lease: { tip: started } });
+    } catch (error) {
+      if (!(error instanceof WriteFailed)) throw error;
+      const lost = error.cause instanceof GitError && error.cause.leaseLost;
+      throw new Error(
+        lost
+          ? `\`${branch}\` moved while this run worked, so the approved commit was not pushed over what is there now.`
+          : `Couldn't push the approved commit to \`${branch}\`, so nothing was pushed: ${describe(error.cause)}`,
+        { cause: error },
+      );
+    }
+    state.pushed = true;
+    state.head = tip;
+    record();
+    console.log(`Pushed the approved ${tip} to ${branch}.`);
+  }
+  await useUpGrant(workflow, pr, `PR #${pr}`);
+  await deleteStaged(loop, ref, tip);
+  await deleteRescue(io, workflow, rescueRef, tip);
+  await requestReview(inputs, io, pr, loop, workflow, state.head);
+};
 
 const NOTHING_TO_DO =
   `**\`${FIX_LABEL}\` had nothing to do:** There are no open review findings or comments for it to act on.`;
@@ -297,7 +384,7 @@ const handOverParsers = (known: {
  * rewritten during the run is not removed. Never stops the command: a rescue
  * left behind is set aside by the next run, whose head has moved past it.
  */
-const deleteRescue = async (io: Io, workflow: Writer, rescue: string): Promise<void> => {
+const deleteRescue = async (io: Io, workflow: Writer, rescue: string, only?: string): Promise<void> => {
   let tip: string;
   try {
     tip = await io.github.refTip(rescue);
@@ -307,6 +394,10 @@ const deleteRescue = async (io: Io, workflow: Writer, rescue: string): Promise<v
     } else {
       console.log(`::warning::Could not read ${rescue}, so it was not deleted. The next run sets it aside; delete it by hand: ${describe(error)}`);
     }
+    return;
+  }
+  if (only !== undefined && tip !== only) {
+    console.log(`${rescue} holds ${tip}, not the approved commit, so it was left for the run it belongs to.`);
     return;
   }
   const deleted = await tolerated(
@@ -363,19 +454,20 @@ const requestReview = async (
 };
 
 /**
- * What `fix:publish` may write, and how many of each (ADR 0005): one push and
- * one rescue deletion; a reply per thread on the pull request, and no
- * resolve; a comment each for the rescue note, the nothing-to-do note, the
- * conversation record and the note that no review will start, and the
- * runner's caps of top-level comments and notes; two label removals and one
+ * What `fix:publish` may write, and how many of each (ADR 0005): one push,
+ * one rescue deletion and, on an approval, the staged ref's; a reply per
+ * thread on the pull request, and no resolve; a comment each for the rescue
+ * note, the nothing-to-do note, the conversation record and the note that no
+ * review will start, and the runner's caps of top-level comments and notes;
+ * three label removals, the third `agent:allow-protected` once used, and one
  * `agent:review`; and one ready mark. Anything else is refused and stops it.
  */
 const limits = (threads: number): Limits => ({
   pushRef: 1,
-  deleteRef: 1,
+  deleteRef: 2,
   reply: threads,
   comment: 4 + MAX_TOP_LEVEL_COMMENTS + MAX_OUT_OF_SCOPE_NOTES,
-  removeLabel: 2,
+  removeLabel: 3,
   addLabel: 1,
   markReadyForReview: 1,
 });

@@ -287,6 +287,12 @@ export interface GitHubReader {
    */
   labelledAt(number: number, label: string): Promise<readonly string[]>;
   /**
+   * Who added `label` to the issue or pull request, each time it was, oldest
+   * first, off its timeline's events: the login, `""` for a deleted account.
+   * The label is the caller's: the engine spells no record string.
+   */
+  labellers(number: number, label: string): Promise<readonly string[]>;
+  /**
    * Every comment on the pull request's conversation, oldest first: what a
    * conversation comment target is checked against, and where its author and
    * link are read from (#468).
@@ -803,6 +809,20 @@ export const githubReader = (repo: string, transport: Transport): GitHubReader =
       )
         .filter((event) => event.event === "labeled" && event.label?.name === label)
         .map((event) => event.created_at),
+    labellers: async (number, label) =>
+      (
+        await paged(
+          `/repos/${repo}/issues/${number}/events`,
+          (page) =>
+            page as readonly {
+              readonly event: string;
+              readonly label?: { readonly name: string } | null;
+              readonly actor?: { readonly login?: unknown } | null;
+            }[],
+        )
+      )
+        .filter((event) => event.event === "labeled" && event.label?.name === label)
+        .map((event) => (typeof event.actor?.login === "string" ? event.actor.login : "")),
     conversationComments: async (number) => {
       const comments: ConversationComment[] = [];
       for (let after: string | null = null; ; ) {

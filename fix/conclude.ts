@@ -1,4 +1,4 @@
-import { fitted, type Cleaned } from "../shared/clean.js";
+import { BODY_LIMIT, fitted, type Cleaned } from "../shared/clean.js";
 import * as path from "node:path";
 import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
@@ -12,8 +12,9 @@ import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { choice, json, matching, object, optional, readDirectory, text, NO_TEXT } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
-import { BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
+import { BLOCKED_LABEL, FIX_LABEL, fixStagedRef, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { checkRescueRef, keepSetAside, rescueCompareUrl, rescueHowTo, savedOn, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
+import { stagedParser, stagedSection } from "../shared/staging.js";
 import { limitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 
@@ -70,7 +71,14 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   // What each producer left, read and checked before the first write.
   const published = readDirectory(COMMANDS["fix:conclude"].inputs.PUBLISH_DIR, inputs.PUBLISH_DIR, {
     "published.json": json(
-      object({ pushed: FLAG, head: optional(matching(/[0-9a-f]{40}/, "a full commit id")), notesPosted: FLAG, nothingToDo: FLAG, rescueNoted: FLAG }),
+      object({
+        pushed: FLAG,
+        head: optional(matching(/[0-9a-f]{40}/, "a full commit id")),
+        notesPosted: FLAG,
+        nothingToDo: FLAG,
+        rescueNoted: FLAG,
+        staged: stagedParser(fixStagedRef(pr)),
+      }),
     ),
     "failure_reason.txt": text,
   }, { server: inputs.GITHUB_SERVER_URL });
@@ -124,9 +132,20 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
     );
     return;
   }
+  // A protected change publish staged for approval (#903), shown under the
+  // reason with how to approve it and the marker the gate reads it from.
+  const staged = state?.staged;
+  const compare = staged === undefined ? undefined : rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, started, staged.sha);
+  const shown =
+    staged === undefined
+      ? ""
+      : `\n${stagedSection({ staged, trigger: FIX_LABEL, then: "asks for the re-review", ...(compare === undefined ? {} : { compare }) })}\n`;
   const comment =
     limited === undefined
-      ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_REF)))
+      ? fitted(
+          (part) => failureComment(inputs, part(reason as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_REF)),
+          BODY_LIMIT - shown.length,
+        ) + shown
       : USAGE_LIMIT.waits(FIX_LABEL, limited.until, workflowRunUrl(inputs));
 
   await tolerated(`Could not post the failure comment on PR #${pr}.`, () => workflow.comment(pr, comment));
@@ -199,22 +218,25 @@ const endingOf = (inputs: Inputs): Ending => {
       ? `It timed out after ${inputs.TIMEOUT_MINUTES} minutes. The repository variable \`AGENT_TIMEOUT_MINUTES\` raises the limit.`
       : otherwise;
   const stopped = (reason: (reasons: Reasons) => string): Ending => ({ kind: "stopped", reason });
-  const steps = [inputs.MINT_OUTCOME, inputs.DOWNLOAD_OUTCOME, inputs.PUBLISH_OUTCOME];
+  // An approval (#903) runs no agent and fetches no hand-over: its agent's
+  // job and its download are skipped, which is how it goes well.
+  const approving = inputs.APPROVED !== "";
+  const checked: readonly (readonly [string, (reasons: Reasons) => string])[] = [
+    [inputs.MINT_OUTCOME, () => MINT_FAILED],
+    ...(approving ? [] : [[inputs.DOWNLOAD_OUTCOME, () => DOWNLOAD_FAILED] as const]),
+    [inputs.PUBLISH_OUTCOME, ({ publish }) => publish?.trim() || NO_REASON],
+  ];
+  const steps = checked.map(([outcome]) => outcome);
 
-  if (inputs.AGENT_RESULT === "success") {
+  if (inputs.AGENT_RESULT === (approving ? "skipped" : "success")) {
     // The agent finished; what stopped is the first of this job's steps that
     // did not succeed. A step a cancel skipped did not fail. The mint wrote
     // its reason where only a step in its own job could read it, so the
     // sentence is said here, word for word as `.github/actions/loop-token`
     // writes it, and a test holds the two equal.
-    const reasons: readonly ((reasons: Reasons) => string)[] = [
-      () => MINT_FAILED,
-      () => DOWNLOAD_FAILED,
-      ({ publish }) => publish?.trim() || NO_REASON,
-    ];
-    for (const [i, outcome] of steps.entries()) {
+    for (const [outcome, reason] of checked) {
       if (outcome === "success") continue;
-      return stopped(outcome === "failure" ? (reasons[i] ?? (() => NO_REASON)) : () => CANCELLED);
+      return stopped(outcome === "failure" ? reason : () => CANCELLED);
     }
     return { kind: "finished" };
   }

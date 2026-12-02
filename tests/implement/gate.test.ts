@@ -314,8 +314,8 @@ describe("implement:gate claims an issue it goes ahead on", () => {
     expect(decided).toEqual({ proceed: "true", allowProtected: "false", branch: BRANCH, base: BASE, tip: "" });
   });
 
-  /** #891: the issue's permission for protected paths, read off the shape the pre-flight already holds. */
-  it("hands on that the issue carries agent:allow-protected, with no read more", async () => {
+  /** #891: the issue's permission for protected paths, read off the shape the pre-flight already holds; with nothing staged (#903), a pre-grant. */
+  it("hands on that the issue carries agent:allow-protected, where nothing is staged", async () => {
     github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
 
     await run();
@@ -415,5 +415,98 @@ describe("implement:gate names the branch as the shell step did", () => {
     await run(INPUTS({ ISSUE_TITLE: title }));
 
     expect(decided).toMatchObject({ branch: `agent/issue-${ISSUE}-${slug}` });
+  });
+});
+
+/**
+ * #903: the grant on an issue with a protected change staged is an approval
+ * of it, where a person with write access added it and the last stop comment
+ * showed the commit the staged ref still holds. The run then pushes that
+ * commit with no agent; anything short of that is a refusal, never an agent
+ * run.
+ */
+describe("implement:gate on a staged protected change", () => {
+  const STAGED = `refs/agent-staged/issue-${ISSUE}`;
+  const SHOWN = "d".repeat(40);
+  const stopComment = (sha: string) => ({ body: `**\`agent:implement\` stopped:** ...\n\n<!-- agent:staged ${sha} -->`, author: "github-actions[bot]", association: "NONE" });
+
+  beforeEach(() => {
+    github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
+    github.branches.set(STAGED, SHOWN);
+    github.labelled.set(ISSUE, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "maintainer" }]);
+    github.permissions.set("maintainer", "admin");
+    github.discussion.set(ISSUE, [stopComment(SHOWN)]);
+  });
+
+  it("hands on the approved commit, claiming the run as any other", async () => {
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true", approved: SHOWN, branch: BRANCH, base: BASE, tip: "" });
+    expect(comments()).toEqual([`**\`agent:implement\` started:** [Workflow run](${RUN_URL})`]);
+  });
+
+  it("approves the newest change shown, never an older one the ref no longer holds", async () => {
+    github.discussion.set(ISSUE, [stopComment(TIP), stopComment(SHOWN)]);
+
+    await run();
+
+    expect(decided).toMatchObject({ approved: SHOWN });
+  });
+
+  it("refuses, and blocks, where the staged ref holds another commit than the one shown", async () => {
+    github.branches.set(STAGED, TIP);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]).toContain(`The protected change the last stop comment showed, commit \`${SHOWN.slice(0, 7)}\`, is no longer what \`${STAGED}\` holds, so nothing was pushed.`);
+    expect(labels()).toEqual([ALLOW_PROTECTED_LABEL, BLOCKED_LABEL]);
+  });
+
+  it("refuses where only a person's comment, not the loop's, shows the commit", async () => {
+    github.discussion.set(ISSUE, [{ ...stopComment(SHOWN), author: "someone" }]);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]).toContain("no stop comment here shows it");
+  });
+
+  it("refuses an approval the loop's own App gave", async () => {
+    github.labelled.set(ISSUE, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "agent-loop[bot]" }]);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]).toContain("was added by `agent-loop[bot]`, not by a person, so it was not taken as an approval");
+  });
+
+  it.each(["triage", "read"] as const)("refuses an approval by an account with %s access", async (permission) => {
+    github.permissions.set("maintainer", permission);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]).toContain("can write to this repository is not so, so it was not taken as an approval");
+  });
+
+  it("reads the last person to add the grant, not the first", async () => {
+    github.labelled.set(ISSUE, [
+      { label: ALLOW_PROTECTED_LABEL, at: "2026-12-01T10:00:00Z", by: "maintainer" },
+      { label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "drive-by" },
+    ]);
+    github.permissions.set("drive-by", "triage");
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+  });
+
+  it("without the grant, runs the agent as usual, whatever is staged", async () => {
+    github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL]);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false", branch: BRANCH, base: BASE, tip: "" });
   });
 });

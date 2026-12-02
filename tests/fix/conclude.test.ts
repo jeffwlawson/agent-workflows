@@ -105,6 +105,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   BRANCH,
   HEAD_SHA: HEAD,
   RESCUE_REF: RESCUE,
+  APPROVED: "",
   CHECKOUT: "/checkout",
   REFUSED: "false",
   GATE_RESULT: "success",
@@ -950,5 +951,48 @@ describe("fix:conclude ends a run the plan's usage limit stopped (#635)", () => 
 
     expect(comment()).toMatch(STOPPED);
     expect(labels()).toEqual([BLOCKED_LABEL]);
+  });
+});
+
+/** #903: a protected change `fix:publish` staged is shown under the reason, with the compare link from the head it builds on and the marker. */
+describe("fix:conclude shows a staged protected change", () => {
+  it("lists the file, shows the diff, links the compare view from the PR's head, says how to approve, and ends in the marker", async () => {
+    bundled();
+    put("publish", "published.json", {
+      pushed: false,
+      notesPosted: false,
+      nothingToDo: false,
+      rescueNoted: false,
+      staged: { sha: TIP, ref: `refs/agent-staged/fix-${PR}`, files: [{ path: ".claude/settings.json", added: 2, removed: 0 }], diff: "+a\n+b\n" },
+    });
+    put("publish", "failure_reason.txt", "The agent's commits change protected paths, `.claude/settings.json`, so nothing was pushed. The change is staged for approval, as said below.");
+
+    await run(INPUTS({ PUBLISH_OUTCOME: "failure" }));
+
+    const body = comment();
+    expect(body).toContain(`([compare](https://github.com/o/r/compare/${HEAD}...${TIP}))`);
+    expect(body).toContain("| `.claude/settings.json` | +2 | -0 |");
+    expect(body).toContain("```diff\n+a\n+b\n```");
+    expect(body).toContain("add `agent:allow-protected`, then `agent:fix`. That pushes exactly commit `bbbbbbb` and runs no agent, then asks for the re-review");
+    expect(body.trimEnd().endsWith(`<!-- agent:staged ${TIP} -->`)).toBe(true);
+  });
+});
+
+/** #903: an approval's agent's job and download are skipped, which is how it goes well. */
+describe("fix:conclude after an approval", () => {
+  it("ends a finished approval as finished, posting nothing", async () => {
+    published({ pushed: true, head: TIP });
+
+    await run(INPUTS({ APPROVED: TIP, AGENT_RESULT: "skipped", DOWNLOAD_OUTCOME: "skipped" }));
+
+    expect(comments()).toEqual([]);
+  });
+
+  it("ends an approval publish refused as stopped, with publish's reason", async () => {
+    put("publish", "failure_reason.txt", "PR #7's head moved since the protected change was staged, so the approved commit `bbbbbbb` was not pushed over it.");
+
+    await run(INPUTS({ APPROVED: TIP, AGENT_RESULT: "skipped", DOWNLOAD_OUTCOME: "skipped", PUBLISH_OUTCOME: "failure" }));
+
+    expect(comment()).toMatch(/^\*\*`agent:fix` stopped:\*\* PR #7's head moved since the protected change was staged/);
   });
 });

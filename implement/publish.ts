@@ -2,7 +2,8 @@ import * as path from "node:path";
 import { GitError } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
 import { ReadBackFailed, WriteFailed, type Lease, type Limits, type Writer } from "../engine/writer.js";
-import { checkBundle } from "../shared/bundle.js";
+import type { GitFetcher } from "../engine/git.js";
+import { checkBundle, checkStaged, ProtectedChange } from "../shared/bundle.js";
 import { describe, inWriteLog, issueNumber, seconds, tolerated } from "../shared/command-helpers.js";
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
@@ -10,12 +11,14 @@ import type { InputValues } from "../shared/env.js";
 import { NO_TEXT, readDirectory, type Parser } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
 import { renderPullRequestFrame } from "../shared/pr-frame.js";
-import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL } from "../shared/record.js";
+import { IMPLEMENT_LABEL, issueStagedRef, REVIEW_LABEL } from "../shared/record.js";
 import { checkRescueRef } from "../shared/rescue.js";
+import { deleteStaged, fetchStaged, refusedSentence, stageChange, useUpGrant, type Staged } from "../shared/staging.js";
 
 type Declared = (typeof COMMANDS)["implement:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
-type Io = CheckoutIo<Declared["outputs"]>;
+/** With a fetcher, which fetches an approved staged change into the checkout (#903). */
+type Io = CheckoutIo<Declared["outputs"]> & { readonly fetcher: GitFetcher };
 
 /** What `published.json` holds, written as each becomes true, so a later failure still leaves it. */
 interface Published {
@@ -26,6 +29,8 @@ interface Published {
   pr?: number;
   /** Whether `agent:review` went on. */
   requested: boolean;
+  /** The protected change staged for approval, where publish refused it (#903). */
+  staged?: Staged;
 }
 
 /**
@@ -44,9 +49,22 @@ interface Published {
  * after the push: a secret (#890), a protected path the issue did not allow
  * through `agent:allow-protected`, and an unconditional test skip (#891).
  *
- * **The issue's `agent:allow-protected` goes onto the pull request it opens**
- * (#891), `ALLOW_PROTECTED` being the gate's reading of it, so that pull
- * request's fix rounds may change what the issue allowed.
+ * **A protected change without `agent:allow-protected` is staged** (#903):
+ * the bundle passed every other check, so its tip is pushed to
+ * `refs/agent-staged/issue-<n>` instead of `BRANCH`, recorded in
+ * `published.json` for `implement:conclude`'s stop comment to show, and the
+ * run stops, having opened nothing.
+ *
+ * **An approval pushes the staged commit, and the agent ran for nothing**
+ * (#903): where the gate found one, `APPROVED` is the commit the stop comment
+ * showed, which is fetched from the staged ref, must still be there, and is
+ * checked as a bundle is but for the protected paths, then pushed and carried
+ * on with as the run that staged it would have been. The staged ref is deleted
+ * once it is pushed.
+ *
+ * **`agent:allow-protected` is used up by the push it allowed** (#903), an
+ * approval's or a pre-granted run's: taken off the issue once the push lands,
+ * and never copied onto the pull request it opens.
  *
  * **The push is leased on the gate's tip**, `BRANCH_TIP`, or on the branch
  * not existing where the gate found none: a retry still replaces what an
@@ -83,20 +101,42 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   // first write, rather than being deleted once the pull request is open.
   const rescueRef = checkRescueRef(inputs.RESCUE_REF);
 
-  const bundled = readDirectory(COMMANDS["implement:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
-  if (bundled["branch.bundle"] === undefined) {
-    throw new Error("The agent's job finished without handing over its commits, so nothing was pushed.");
+  const closes = { repository: inputs.GH_REPO, issues: new Set([issue]) };
+  const stagedRef = issueStagedRef(issue);
+  const approved = inputs.APPROVED;
+  let tip: string;
+  if (approved !== "") {
+    // An approval (#903): the staged commit the gate found, and nothing the
+    // agent's job handed over, since none ran. A branch something else made
+    // since staging is not pushed over.
+    tip = await fetchStaged(io.fetcher, stagedRef, approved);
+    if (inputs.BRANCH_TIP !== "" && inputs.BRANCH_TIP !== tip) {
+      throw new Error(
+        `\`${branch}\` was pushed to since the protected change was staged, so the approved commit \`${tip.slice(0, 7)}\` was not pushed over it. Delete \`${branch}\` and add \`${IMPLEMENT_LABEL}\` again to approve it, or remove \`agent:allow-protected\` and add \`${IMPLEMENT_LABEL}\` to have the agent build it again.`,
+      );
+    }
+    await checkStaged(io.git, tip, [base], closes);
+  } else {
+    const bundled = readDirectory(COMMANDS["implement:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
+    if (bundled["branch.bundle"] === undefined) {
+      throw new Error("The agent's job finished without handing over its commits, so nothing was pushed.");
+    }
+    try {
+      tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, base, {
+        unless: "pushed",
+        on: `\`${inputs.BASE_REF}\``,
+        allowProtected,
+        labelOn: `#${issue}`,
+        // The body this opens closes the issue, and nothing else.
+        closes,
+      });
+    } catch (error) {
+      if (!(error instanceof ProtectedChange)) throw error;
+      return await stage(io, error, stagedRef, base);
+    }
   }
-  const tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, base, {
-    unless: "pushed",
-    on: `\`${inputs.BASE_REF}\``,
-    allowProtected,
-    labelOn: `#${issue}`,
-    // The body this opens closes the issue, and nothing else.
-    closes: { repository: inputs.GH_REPO, issues: new Set([issue]) },
-  });
 
-  const { loop, workflow } = io.writers(allowProtected ? { ...LIMITS, addLabel: LIMITS.addLabel + 1 } : LIMITS);
+  const { loop, workflow } = io.writers(LIMITS);
   const state: Published = { pushed: false, requested: false };
   const record = (): void => io.outputs.writeJson("published.json", state);
   record();
@@ -128,25 +168,18 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   state.pr = pr;
   record();
 
-  // The maintainer's permission for protected paths, carried from the issue
-  // onto its pull request (#891), so the review and fix rounds there may
-  // change what the issue allowed. Carried only onto the pull request this run
-  // opened: one that merely says `Closes #N` could be anyone's. Before the
-  // review is asked for, so the rounds it starts read it; tolerated, since a
-  // pull request without it only refuses a later push of a protected path,
-  // naming the label.
-  if (allowProtected) {
-    await tolerated(
-      inWriteLog(`Could not add \`${ALLOW_PROTECTED_LABEL}\` to PR #${pr}; add it by hand for its fix rounds to change protected paths.`),
-      () => workflow.addLabel(pr, ALLOW_PROTECTED_LABEL),
-    );
-  }
+  // The grant, used up by the push it allowed (#903), and never carried onto
+  // the pull request: a protected change a fix round there makes is staged
+  // and shown like any other.
+  if (allowProtected || approved !== "") await useUpGrant(workflow, issue, `#${issue}`);
 
   // The rescue, only once the pull request holds what it resumed from: a
   // failed open leaves `published.json` with no `pr`, the retry cuts `BRANCH`
   // afresh at the base and pushes over it, and the rescue is then the one
-  // copy of those commits (#270).
-  await deleteRescue(io, loop, rescueRef);
+  // copy of those commits (#270). On an approval, only a rescue holding the
+  // approved commit: a later run's is its own work, not this push's.
+  await deleteRescue(io, loop, rescueRef, approved === "" ? undefined : tip);
+  if (approved !== "") await deleteStaged(loop, stagedRef, tip);
 
   // Step 3: the success outcome, said on the issue with the run link (#205),
   // before the review is asked for. A warning where it cannot be posted: the
@@ -244,7 +277,7 @@ const requestReview = async (inputs: Inputs, io: Io, issue: number, pr: number, 
  * rewritten during the run is not removed. Never stops the command: a rescue
  * left behind is set aside by the next run, whose base has moved past it.
  */
-const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void> => {
+const deleteRescue = async (io: Io, loop: Writer, rescue: string, only?: string): Promise<void> => {
   let tip: string;
   try {
     tip = await io.github.refTip(rescue);
@@ -256,6 +289,10 @@ const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void>
     }
     return;
   }
+  if (only !== undefined && tip !== only) {
+    console.log(`${rescue} holds ${tip}, not the approved commit, so it was left for the run it belongs to.`);
+    return;
+  }
   const deleted = await tolerated(
     inWriteLog(`Could not delete ${rescue}. The next run sets it aside; delete it by hand.`),
     () => loop.deleteRef({ ref: rescue, lease: { tip } }),
@@ -264,15 +301,30 @@ const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void>
 };
 
 /**
- * What `implement:publish` may write, and how many of each (ADR 0005): one
- * push, the rescue ref's deletion, one pull request and one
- * `agent:review`, with the loop's token; the link on the issue; and two
- * label removals, `agent:implement` off the issue and `agent:review` off the
- * pull request before it goes on. Anything else is refused and stops it.
- * Where the issue carried `agent:allow-protected`, one label more: that one,
- * on the pull request it opened.
+ * A refused protected change, staged (#903), recorded for the stop comment,
+ * and the refusal thrown: nothing else is written.
  */
-const LIMITS = { pushRef: 1, deleteRef: 1, openPullRequest: 1, addLabel: 1, comment: 1, removeLabel: 2 } as const satisfies Limits;
+const stage = async (io: Io, refused: ProtectedChange, ref: string, from: string): Promise<never> => {
+  const { loop } = io.writers(STAGING_LIMITS);
+  const state: Published = { pushed: false, requested: false };
+  io.outputs.writeJson("published.json", state);
+  state.staged = await stageChange({ git: io.git, github: io.github, loop, ref, from, refused });
+  io.outputs.writeJson("published.json", state);
+  throw new Error(`${refusedSentence(refused)} The change is staged for approval, as said below.`, { cause: refused });
+};
+
+/**
+ * What `implement:publish` may write, and how many of each (ADR 0005): one
+ * push, the rescue ref's and the staged ref's deletions, one pull request and
+ * one `agent:review`, with the loop's token; the link on the issue; and three
+ * label removals, `agent:implement` off the issue, `agent:allow-protected` off
+ * it once used, and `agent:review` off the pull request before it goes on.
+ * Anything else is refused and stops it.
+ */
+const LIMITS = { pushRef: 1, deleteRef: 2, openPullRequest: 1, addLabel: 1, comment: 1, removeLabel: 3 } as const satisfies Limits;
+
+/** What staging a refused protected change may write: the one push to the staged ref. */
+const STAGING_LIMITS = { pushRef: 1 } as const satisfies Limits;
 
 /** A file read for being there, and nothing more: the bundle's bytes are git's to check. */
 const present: Parser<true> = () => true;

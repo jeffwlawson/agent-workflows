@@ -5,7 +5,8 @@ import { describe, issueNumber, tolerated } from "../shared/command-helpers.js";
 import type { CommandIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, closingReference, IMPLEMENT_LABEL, issueBranch } from "../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, closingReference, IMPLEMENT_LABEL, issueBranch, issueStagedRef } from "../shared/record.js";
+import { stagedApproval } from "../shared/staging.js";
 
 type Declared = (typeof COMMANDS)["implement:gate"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -20,6 +21,8 @@ interface Decided {
   /** `true` where it deferred to `implement-prd` because the issue has sub-issues, which the service's worker hands over on (#902). */
   deferred?: "true";
   allowProtected?: "true" | "false";
+  /** The staged commit a person approved (#903), which publish pushes with no agent run; absent otherwise. */
+  approved?: string;
   branch?: string;
   base?: string;
   tip?: string;
@@ -76,7 +79,11 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
     // Read with the decision, from the issue as the pre-flight read it, so the
     // permission publish holds the push to (#891) is the issue's when the run
     // was claimed, never one the agent's job could add.
-    record({ proceed: "true", allowProtected: outcome.allowProtected ? "true" : "false" });
+    record({
+      proceed: "true",
+      allowProtected: outcome.allowProtected ? "true" : "false",
+      ...(outcome.approved === undefined ? {} : { approved: outcome.approved }),
+    });
 
     // **The permission probe**: the label write a short token feels first,
     // ahead of the agent pass it would otherwise spend. It adds the label
@@ -118,7 +125,7 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
 
 /** What the pre-flight came to: go ahead, defer to `implement-prd` silently, or refuse on the issue. */
 type Preflight =
-  | { readonly kind: "proceed"; readonly blocked: boolean; readonly allowProtected: boolean }
+  | { readonly kind: "proceed"; readonly blocked: boolean; readonly allowProtected: boolean; readonly approved?: string }
   | { readonly kind: "defer"; readonly line: string }
   | ({ readonly kind: "refuse" } & Refusal);
 
@@ -129,7 +136,9 @@ interface Refusal {
 }
 
 /**
- * **The pre-flight**: one deferral and five refusals, in order.
+ * **The pre-flight**: one deferral and five refusals, in order, then, on an
+ * issue carrying `agent:allow-protected`, whether that approves a staged
+ * protected change (#903), which refuses where it cannot be one.
  *
  * The **partition** comes first.
  * `implement-prd` shares this trigger label and owns every issue that has
@@ -214,7 +223,16 @@ const preflight = async (issue: number, state: string, github: GitHubReader): Pr
       blocked: false,
     };
   }
-  return { kind: "proceed", blocked: shape.labels.includes(BLOCKED_LABEL), allowProtected: shape.labels.includes(ALLOW_PROTECTED_LABEL) };
+  const blocked = shape.labels.includes(BLOCKED_LABEL);
+  if (!shape.labels.includes(ALLOW_PROTECTED_LABEL)) return { kind: "proceed", blocked, allowProtected: false };
+
+  // **An approval** (#903): the grant, with a protected change staged on this
+  // issue, approves that change, and the run pushes it with no agent. With
+  // nothing staged it is the pre-grant it always was; with a change staged
+  // that it cannot approve, a refusal saying why, never an agent run.
+  const approval = await stagedApproval(github, issue, issueStagedRef(issue), IMPLEMENT_LABEL);
+  if (approval.kind === "refused") return { kind: "refuse", sentence: approval.sentence, blocked: true };
+  return { kind: "proceed", blocked, allowProtected: true, ...(approval.kind === "approved" ? { approved: approval.sha } : {}) };
 };
 
 /**

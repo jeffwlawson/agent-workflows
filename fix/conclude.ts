@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import * as path from "node:path";
 import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
@@ -72,15 +73,15 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
       object({ pushed: FLAG, head: optional(matching(/[0-9a-f]{40}/, "a full commit id")), notesPosted: FLAG, nothingToDo: FLAG, rescueNoted: FLAG }),
     ),
     "failure_reason.txt": text,
-  });
+  }, { server: inputs.GITHUB_SERVER_URL });
   const prepared = readDirectory(COMMANDS["fix:conclude"].inputs.PREPARE_DIR, inputs.PREPARE_DIR, {
     "failure_reason.txt": text,
-  });
+  }, { server: inputs.GITHUB_SERVER_URL });
   const handOver = readRunner(inputs);
   const bundled = readDirectory(COMMANDS["fix:conclude"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, {
     "branch.bundle": present,
     "failure_reason.txt": text,
-  });
+  }, { server: inputs.GITHUB_SERVER_URL });
 
   const { workflow, loop } = io.writers(LIMITS);
 
@@ -125,7 +126,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   }
   const comment =
     limited === undefined
-      ? failureComment(inputs, reason, retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_BRANCH))
+      ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_BRANCH)))
       : USAGE_LIMIT.waits(FIX_LABEL, limited.until, workflowRunUrl(inputs));
 
   await tolerated(`Could not post the failure comment on PR #${pr}.`, () => workflow.comment(pr, comment));
@@ -147,7 +148,7 @@ const readRunner = (
 ): { readonly "failure_reason.txt"?: string | undefined; readonly "rescue_ignored.json"?: { readonly branch: string; readonly movedPast: string } | undefined } => {
   const declared = COMMANDS["fix:conclude"].inputs.FIX_DIR;
   const skipped = () => undefined;
-  const reason = readDirectory(declared, inputs.FIX_DIR, { "failure_reason.txt": text, "rescue_ignored.json": skipped })[
+  const reason = readDirectory(declared, inputs.FIX_DIR, { "failure_reason.txt": text, "rescue_ignored.json": skipped }, { server: inputs.GITHUB_SERVER_URL })[
     "failure_reason.txt"
   ];
   try {

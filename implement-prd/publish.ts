@@ -132,6 +132,8 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
       on: `\`${branch}\``,
       allowProtected: inputs.ALLOW_PROTECTED === "true",
       labelOn: `sub-issue #${sub} or the PRD #${parent}`,
+      // The PRD PR's body closes the PRD and every sub-issue of it.
+      closes: { repository: inputs.GH_REPO, issues: new Set([parent, ...snapshot.subIssues.nodes.map(({ number }) => number)]) },
     });
     fetched = await fetchBase(io, base, "to tell the agent's commits from its, so nothing was pushed");
     let marked;

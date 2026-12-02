@@ -2,7 +2,8 @@ import * as path from "node:path";
 import { GitHubError } from "../engine/github.js";
 import { GitError } from "../engine/git.js";
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
-import { checkBundle } from "../shared/bundle.js";
+import { checkBundle, closedBy } from "../shared/bundle.js";
+import { fitted } from "../shared/clean.js";
 import { describe, inWriteLog, pullRequestNumber, seconds, tolerated } from "../shared/command-helpers.js";
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
@@ -86,6 +87,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
           unless: "pushed",
           allowProtected: inputs.ALLOW_PROTECTED === "true",
           labelOn: `PR #${pr}`,
+          closes: closedBy((await read(`PR #${pr}'s body`, () => io.github.issueBody(pr))).body, inputs.GH_REPO),
         })
       : undefined;
 
@@ -162,7 +164,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     await tolerated(
       inWriteLog(`Could not reply to review thread ${outcome.threadId}.`),
       async () => {
-        await workflow.reply({ threadId: outcome.threadId, body: outcome.reply });
+        await workflow.reply({ threadId: outcome.threadId, body: fitted((part) => part(outcome.reply)) });
         console.log(`Replied to ${outcome.threadId} (${outcome.status}).`);
       },
     );
@@ -171,16 +173,22 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   // Step 6: what the run did with the **conversation** comments (#104), as one
   // record, under its own marker. Each comment's author and link are GitHub's.
   const header = handOver["round_header.txt"];
-  const conversation = renderConversationOutcomes(
-    handOver["conversation_outcomes.json"] ?? [],
-    comments.map((comment) => ({ commentId: comment.id, author: comment.author, url: comment.url })),
+  // Each body within GitHub's limit (#391), cut in the agent's text and never in the loop's.
+  const conversation = fitted((part) =>
+    headed(
+      header,
+      renderConversationOutcomes(
+        (handOver["conversation_outcomes.json"] ?? []).map((outcome) => ({ ...outcome, reply: part(outcome.reply) })),
+        comments.map((comment) => ({ commentId: comment.id, author: comment.author, url: comment.url })),
+      ),
+    ),
   );
   if (conversation === "") {
     console.log("No conversation comment outcomes, so there is nothing to record.");
   } else {
     await tolerated(
       inWriteLog(`Could not post the conversation comment outcomes on PR #${pr}.`),
-      () => workflow.comment(pr, headed(header, conversation)),
+      () => workflow.comment(pr, conversation),
     );
   }
 
@@ -190,7 +198,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   for (const [i, comment] of (handOver["top_level_comments.json"] ?? []).entries()) {
     await tolerated(
       inWriteLog(`Could not post top-level comment ${i} on PR #${pr}.`),
-      () => workflow.comment(pr, headed(header, renderTopLevelComment(comment.body))),
+      () => workflow.comment(pr, fitted((part) => headed(header, renderTopLevelComment(part(comment.body))))),
     );
   }
 
@@ -201,7 +209,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   for (const [i, note] of (handOver["out_of_scope_notes.json"] ?? []).entries()) {
     const posted = await tolerated(
       inWriteLog(`Could not post out-of-scope note ${i} on PR #${pr}.`),
-      () => workflow.comment(pr, headed(header, renderOutOfScopeNote(note))),
+      () => workflow.comment(pr, fitted((part) => headed(header, renderOutOfScopeNote({ ...note, body: part(note.body) })))),
     );
     if (posted && !state.notesPosted) {
       state.notesPosted = true;
@@ -258,7 +266,7 @@ const handOverParsers = (known: {
 }) => ({
   "nothing_to_do.txt": present,
   "rescue_ignored.json": rescueIgnored(known.rescueBranch),
-  "round_header.txt": ((value, at) => matching(ROUND_HEADER, "a round header")(String(value).trim(), at)) satisfies Parser<string>,
+  "round_header.txt": ((value, at, context) => matching(ROUND_HEADER, "a round header")(String(value).trim(), at, context)) satisfies Parser<string>,
   "thread_outcomes.json": json(
     list(
       object({ threadId: target(known.threads, "a review thread on this pull request"), status: choice(STATUSES), reply: text }),

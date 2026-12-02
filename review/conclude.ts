@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import type { PullRequest } from "../engine/read.js";
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
 import { describe, pullRequestNumber, tolerated } from "../shared/command-helpers.js";
@@ -73,7 +74,7 @@ export const conclude = async (
   const published = readDirectory(COMMANDS["review:conclude"].inputs.PUBLISH_DIR, inputs.PUBLISH_DIR, {
     "published.json": json(object({ reviewUrl: LINK, header: optional(roundHeaderData) })),
     "failure_reason.txt": text,
-  });
+  }, { server: inputs.GITHUB_SERVER_URL });
   const ending = endingOf(inputs, published["failure_reason.txt"]);
   const { workflow, loop } = io.writers(LIMITS);
   const say = { pr, workflow };
@@ -167,7 +168,12 @@ type Inputs = InputValues<(typeof COMMANDS)["review:conclude"]["inputs"]>;
 const endingOf = (inputs: Inputs, publishReason: string | undefined): Ending => {
   if (inputs.PROCEED === "false") return { kind: "refused" };
   const runUrl = workflowRunUrl(inputs);
-  const stoppedWith = (reason: string): Ending => ({ kind: "stopped", comment: stoppedComment(reason, runUrl), reason });
+  // Within GitHub's limit (#391), cut in the reason and never in the loop's lines.
+  const stoppedWith = (reason: string): Ending => ({
+    kind: "stopped",
+    comment: fitted((part) => stoppedComment(part(reason as Cleaned), runUrl)),
+    reason,
+  });
   // A gate that failed before it decided (#420), as a package that would not
   // install does, is a run that stopped, said with what reason it gave and
   // with no verdict, since no commit was settled. Only a cancel that early

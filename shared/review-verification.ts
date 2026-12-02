@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "./clean.js";
 import { asRecord, asString } from "./common.js";
 import { withSeverityBadgesAsText, type Severity } from "./review-findings.js";
 import { RESOLUTION_MARKER } from "./record.js";
@@ -581,11 +582,14 @@ export const minorReply = (threshold: Severity): string =>
 
 /** The reply a resolution closes its thread with, written from what the runner handed over. */
 export const closingReply = (resolution: ThreadResolution): string =>
-  resolution.reason === "WONT_FIX"
-    ? declineReply(resolution.maintainerReply)
-    : resolution.reason === "MINOR"
-      ? minorReply(resolution.threshold)
-      : resolutionReply(resolution.note);
+  // Within GitHub's limit on a reply (#391), cut in the handed-over text and never in the loop's lines or marker.
+  fitted((part) =>
+    resolution.reason === "WONT_FIX"
+      ? declineReply({ ...resolution.maintainerReply, body: part(resolution.maintainerReply.body as Cleaned) })
+      : resolution.reason === "MINOR"
+        ? minorReply(resolution.threshold)
+        : resolutionReply(resolution.note === undefined ? undefined : part(resolution.note as Cleaned)),
+  );
 
 /**
  * What the review's verification means for each carried finding: the threads to

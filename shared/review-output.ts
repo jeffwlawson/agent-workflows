@@ -1778,6 +1778,11 @@ export const reviewBodyHandOver = (decisions: ReviewDecisions): ReviewBodyHandOv
   };
 };
 
+/** A review body over `REVIEW_BODY_BUDGET` after shedding everything it can: what a caller cutting the agent's prose to fit reads as "over" (#391). */
+export class ReviewBodyTooLarge extends Error {
+  override name = "ReviewBodyTooLarge";
+}
+
 /** What `renderReviewBody` is handed: the hand-over, and what only publish knows. */
 export interface ReviewBodyParts extends ReviewBodyHandOver {
   /**
@@ -1966,7 +1971,7 @@ const renderBody = (
   // something the verdict or the filing run was told is there.
   const size = reviewBodySize(body);
   if (size > REVIEW_BODY_BUDGET) {
-    throw new Error(
+    throw new ReviewBodyTooLarge(
       `The review body is ${size} bytes after shedding everything it can, over the ${REVIEW_BODY_BUDGET} this holds it to beneath GitHub's ${REVIEW_BODY_LIMIT}-character limit. Posting it would be refused with a 422 that loses the review's threads as well, so nothing was posted.`,
     );
   }

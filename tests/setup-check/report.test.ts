@@ -226,7 +226,8 @@ describe("setup-check:report says how each step of a setup check ended", () => {
 
     const body = posted();
     expect(body).not.toContain("<!--");
-    expect(body).toContain("  ````\n  ```\n  @someone\n  ````");
+    // Cleaned as prose too (#391): a fence is no exemption.
+    expect(body).toContain("  ````\n  ```\n  @\u200dsomeone\n  ````");
   });
 
   it("caps a run of backticks in a step's output at 200, says it was shortened, and keeps the fence under 256", async () => {
@@ -238,7 +239,7 @@ describe("setup-check:report says how each step of a setup check ended", () => {
     expect(Math.max(...runs)).toBeLessThan(256);
     expect(body).not.toContain(long);
     const fence = "`".repeat(201);
-    expect(body).toContain(`  ${fence}\n  before\n  ${"`".repeat(200)} (100 more backticks removed)\n  @someone [x](https://example.com)\n  ${fence}`);
+    expect(body).toContain(`  ${fence}\n  before\n  ${"`".repeat(200)} (100 more backticks removed)\n  @\u200dsomeone x (example\u200d.com)\n  ${fence}`);
   });
 
   it("fences the checkout's failure reason, so a mention or a link in it does not render", async () => {
@@ -254,7 +255,7 @@ describe("setup-check:report says how each step of a setup check ended", () => {
 
     const body = posted();
     expect(body).not.toContain("<!--");
-    expect(body).toContain("- **Checkout** of `main`: failed. Why:\n\n  ````\n  `main` could not be checked out: fatal: ask @someone at https://example.com/x ```\n  ````");
+    expect(body).toContain("- **Checkout** of `main`: failed. Why:\n\n  ````\n  `main` could not be checked out: fatal: ask @\u200dsomeone at example\u200d.com ```\n  ````");
   });
 
   it("says a checkout that failed with no reason gave none", async () => {

@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
 import { pullRequestNumber, tolerated } from "../shared/command-helpers.js";
 import type { CommandIo } from "../shared/command-io.js";
@@ -56,7 +57,7 @@ export const advance = async (inputs: Inputs, io: CommandIo<(typeof COMMANDS)["r
   // What the runner handed over, read and checked before the first write.
   // Either may be missing, where the review stopped before it wrote them, and
   // each use below says so in its own words.
-  const handed = readDirectory(COMMANDS["review:advance"].inputs.PARK_DIR, inputs.PARK_DIR, PARK_PARSERS);
+  const handed = readDirectory(COMMANDS["review:advance"].inputs.PARK_DIR, inputs.PARK_DIR, PARK_PARSERS, { server: inputs.GITHUB_SERVER_URL });
   const { workflow, loop } = io.writers(LIMITS);
 
   // The review of the new head decides, and its own advance follows it.
@@ -244,19 +245,26 @@ const park = async (
   }
   const runUrl = workflowRunUrl(inputs);
   const reviewUrl = inputs.REVIEW_URL;
+  // Within GitHub's limit (#391), cut in the findings' titles and anchors, never in the loop's lines.
   const comment = (reason: ParkInputs["reason"], review: ParkReview | undefined, extra: Partial<ParkInputs>): string | undefined =>
     handed === undefined
       ? undefined
-      : renderParkComment({
-          round: handed.round,
-          prNumber: String(pr),
-          reason,
-          findings:
-            review === undefined
+      : fitted((part) =>
+          renderParkComment({
+            round: handed.round,
+            prNumber: String(pr),
+            reason,
+            findings: (review === undefined
               ? handed.carried
-              : [...review.stillOpen, ...review.raised.map((f) => ({ ...f, ...(reviewUrl === "" ? {} : { url: reviewUrl }) }))],
-          ...extra,
-        });
+              : [...review.stillOpen, ...review.raised.map((f) => ({ ...f, ...(reviewUrl === "" ? {} : { url: reviewUrl }) }))]
+            ).map(({ title, anchor, ...rest }) => ({
+              ...rest,
+              title: part(title as Cleaned),
+              ...(anchor === undefined ? {} : { anchor: part(anchor as Cleaned) }),
+            })),
+            ...extra,
+          }),
+        );
   const review = handed?.review;
   const chosen = (): string | undefined => {
     if (ended) {

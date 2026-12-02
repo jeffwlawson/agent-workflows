@@ -88,6 +88,8 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     on: `\`${inputs.BASE_REF}\``,
     allowProtected,
     labelOn: `#${issue}`,
+    // The body this opens closes the issue, and nothing else.
+    closes: { repository: inputs.GH_REPO, issues: new Set([issue]) },
   });
 
   const { loop, workflow } = io.writers(allowProtected ? { ...LIMITS, addLabel: LIMITS.addLabel + 1 } : LIMITS);

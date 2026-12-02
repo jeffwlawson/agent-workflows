@@ -2,8 +2,8 @@ import * as path from "node:path";
 import { BaseMoved, FetchFailed, GitError } from "../engine/git.js";
 import type { CommitStatus } from "../engine/read.js";
 import { WriteFailed, type CommitStatusWrite, type Limits, type Writer } from "../engine/writer.js";
-import { checkBundle } from "../shared/bundle.js";
-import type { Cleaned } from "../shared/clean.js";
+import { checkBundle, closedBy } from "../shared/bundle.js";
+import { fitted, type Cleaned } from "../shared/clean.js";
 import { describe, inWriteLog, pullRequestNumber, seconds, tolerated } from "../shared/command-helpers.js";
 import type { MergingCheckoutIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
@@ -105,7 +105,11 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
       ? `\`${UPDATE_BRANCH_LABEL}\`: already up to date with \`${inputs.BASE_REF}\`, so no merge was needed.`
       : status === "clean"
         ? `\`${UPDATE_BRANCH_LABEL}\`: merged \`${inputs.BASE_REF}\` (\`${base.slice(0, 7)}\`) cleanly, with no conflicts.`
-        : resolutionComment(ran["update_comment.md"], inputs.BASE_REF);
+        : // Within GitHub's limit (#391), cut in the agent's text and never in the loop's.
+          fitted((part) => {
+            const written = ran["update_comment.md"];
+            return resolutionComment(written === undefined ? undefined : part(written), inputs.BASE_REF);
+          });
   try {
     await workflow.comment(pr, body);
   } catch (error) {
@@ -139,6 +143,15 @@ interface Published {
 const present: Parser<true> = () => true;
 
 const UNTOUCHED = "so the branch was left untouched";
+
+/** The pull request's body, read for what it closes (#391): a commit may close only those. */
+const closingBody = async (io: Io, pr: number): Promise<string> => {
+  try {
+    return (await io.github.issueBody(pr)).body;
+  } catch (error) {
+    throw new Error(`Couldn't read PR #${pr}'s body to check the agent's commits against what it closes, ${UNTOUCHED}: ${describe(error)}`, { cause: error });
+  }
+};
 
 /**
  * The clean merge, made again in the checkout, of the base commit the gate
@@ -198,6 +211,7 @@ const checkResolution = async (inputs: Inputs, io: Io, started: string, base: st
     merged: base,
     allowProtected: inputs.ALLOW_PROTECTED === "true",
     labelOn: `PR #${pullRequestNumber(inputs.PR_NUMBER)}`,
+    closes: closedBy(await closingBody(io, pullRequestNumber(inputs.PR_NUMBER)), inputs.GH_REPO),
   });
   let merges: boolean;
   try {

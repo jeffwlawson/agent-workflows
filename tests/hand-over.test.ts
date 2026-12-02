@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Cleaned } from "../shared/clean.js";
 import { readsFrom } from "../shared/contract.js";
 import {
@@ -155,8 +155,39 @@ describe("readDirectory", () => {
     put("failure_reason.txt", "It\u2062 stopped. ![x](https://e.example/?d=1) <img src=x>");
 
     expect(readDirectory(failure, dir, { "failure_reason.txt": text })["failure_reason.txt"]).toBe(
-      "It stopped. !\\[x](https://e.example/?d=1) &lt;img src=x>",
+      "It stopped. !\\[x](e\u200d.example) &lt;img src=x>",
     );
+  });
+
+  /** The prose rules (#391), given the server's host, and each change logged by field. */
+  describe("clean's prose rules", () => {
+    const failure = readsFrom("review", { "failure_reason.txt": "sometimes" });
+    const reason = (options?: Parameters<typeof readDirectory>[3]) =>
+      readDirectory(failure, dir, { "failure_reason.txt": text }, options)["failure_reason.txt"];
+
+    it("keeps the links GITHUB_SERVER_URL's host is given, and github.com's, and no others", () => {
+      put("failure_reason.txt", "See https://ghe.example.com/o/r, https://github.com/o/r and https://evil.example/x.");
+
+      expect(reason({ server: "https://ghe.example.com" })).toBe("See https://ghe.example.com/o/r, https://github.com/o/r and evil\u200d.example.");
+      expect(reason({ server: "" })).toBe("See ghe\u200d.example\u200d.com, https://github.com/o/r and evil\u200d.example.");
+    });
+
+    it("logs each change, naming the file, the field and the rule, and never the rest of the text", () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put("verdict.json", { ...VERDICT, note: "Ask @octocat. Fixes #12. See https://evil.example/private-path" });
+      put("pr_summary.json", { summary: "Moved." });
+
+      read();
+
+      const lines = log.mock.calls.map(([line]) => String(line));
+      expect(lines).toEqual([
+        "Cleaned review's verdict.json `note`: replaced a link to evil.example with its host.",
+        "Cleaned review's verdict.json `note`: neutralised the closing reference #12.",
+        "Cleaned review's verdict.json `note`: neutralised the mention @octocat.",
+      ]);
+      expect(lines.join("\n")).not.toContain("private-path");
+      log.mockRestore();
+    });
   });
 });
 

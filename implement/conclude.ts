@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import * as path from "node:path";
 import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
@@ -142,7 +143,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   }
   const comment =
     limited === undefined
-      ? failureComment(inputs, reason, retryOf(ending.kind === "undecided", state?.pr, saved, inputs.RESCUE_BRANCH))
+      ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(ending.kind === "undecided", state?.pr, saved, inputs.RESCUE_BRANCH)))
       : USAGE_LIMIT.waits(IMPLEMENT_LABEL, limited.until, inputs.RUN_URL);
   await tolerated(`Could not post the failure comment on #${issue}.`, () => workflow.comment(issue, comment));
   if (ending.kind === "stopped") await removeTrigger(issue, workflow);

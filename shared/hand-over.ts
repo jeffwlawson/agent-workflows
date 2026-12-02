@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { clean, code as asCode, type Cleaned, type Code } from "./clean.js";
+import { cleaning, code as asCode, describeChange, type Change, type Cleaned, type Code } from "./clean.js";
 import type { DirectoryFiles, DirectoryInput } from "./contract.js";
 import { findSecrets, foundIn, NOT_REPEATED, SecretFound } from "./secrets.js";
 
@@ -35,9 +35,24 @@ import { findSecrets, foundIn, NOT_REPEATED, SecretFound } from "./secrets.js";
 /**
  * A value read from a file, at `at` (`findings[2].line`, or `""` for the
  * whole file), to what the command reads it as. Throws `Malformed` where it
- * is not that.
+ * is not that. `context` is what `readDirectory` hands every parser it runs:
+ * what `text` cleans with, and where it says what it changed (#391). A parser
+ * that reads a value through another passes it on.
  */
-export type Parser<T> = (value: unknown, at: string) => T;
+export type Parser<T> = (value: unknown, at: string, context: ReadContext) => T;
+
+/** One change `clean`'s prose rules made, and the field it made it in (`review's findings.json \`findings[0].body\``). */
+export type FieldChange = Change & { readonly field: string };
+
+/** What `readDirectory` hands its parsers. */
+export interface ReadContext {
+  /** The hosts whose links `text` keeps, beside `github.com` and its subdomains. */
+  readonly hosts: readonly string[];
+  /** Where `text` records what it changed, by field. */
+  readonly changes: FieldChange[];
+  /** The file being read, as a change names it: `review's findings.json`. */
+  readonly file: string;
+}
 
 /** A value that is not what its parser reads. Rewrapped with the file it was in. */
 class Malformed extends Error {
@@ -72,9 +87,16 @@ const scanned = (value: unknown, at: string): string => {
 /**
  * Free text, cleaned (`shared/clean.ts`). The only way prose leaves a reader,
  * so a formatter handed a reader's output is handed cleaned text. Scanned for
- * secrets first, as written, so one a comment hides is refused too.
+ * secrets first, as written, so one a comment hides is refused too, and never
+ * cleaned or reported. What cleaning changed is added to the context's
+ * changes, under this field.
  */
-export const text: Parser<Cleaned> = (value, at) => clean(scanned(value, at));
+export const text: Parser<Cleaned> = (value, at, context) => {
+  const cleaned = cleaning(scanned(value, at), { hosts: context.hosts });
+  const field = `${context.file}${at === "" ? "" : ` \`${at}\``}`;
+  context.changes.push(...cleaned.changes.map((change) => ({ ...change, field })));
+  return cleaned.text;
+};
 
 /**
  * Code the loop posts inside a fence it writes (`shared/clean.ts`, #917): a
@@ -154,14 +176,14 @@ export const target =
 /** A field that may be left out, read as `undefined` where it is. Present, it is read by `parser`. */
 export const optional =
   <T>(parser: Parser<T>): Parser<T | undefined> =>
-  (value, at) =>
-    value === undefined ? undefined : parser(value, at);
+  (value, at, context) =>
+    value === undefined ? undefined : parser(value, at, context);
 
 /** A field that may be `null`, read as `null` where it is. Otherwise, it is read by `parser`. */
 export const nullable =
   <T>(parser: Parser<T>): Parser<T | null> =>
-  (value, at) =>
-    value === null ? null : parser(value, at);
+  (value, at, context) =>
+    value === null ? null : parser(value, at, context);
 
 /**
  * A value read by `parser`, then by `read`, for a rule between its fields that
@@ -171,8 +193,8 @@ export const nullable =
  */
 export const refine =
   <T, U>(parser: Parser<T>, read: (value: T, wrong: (what: string) => never) => U): Parser<U> =>
-  (value, at) =>
-    read(parser(value, at), (what) => {
+  (value, at, context) =>
+    read(parser(value, at, context), (what) => {
       throw new Malformed(at, what);
     });
 
@@ -199,7 +221,7 @@ export type Parsed<S extends Shape> = {
  */
 export const object =
   <S extends Shape>(shape: S): Parser<Parsed<S>> =>
-  (value, at) => {
+  (value, at, context) => {
     if (!isRecord(value)) throw new Malformed(at, `is ${shown(value)}, where an object was expected`);
     const undeclared = Object.keys(value).filter((key) => !Object.hasOwn(shape, key));
     if (undeclared.length > 0) {
@@ -207,7 +229,7 @@ export const object =
     }
     return Object.fromEntries(
       Object.entries(shape).flatMap(([key, parser]) => {
-        const read = parser(value[key], fieldOf(at, key));
+        const read = parser(value[key], fieldOf(at, key), context);
         return read === undefined ? [] : [[key, read]];
       }),
     ) as Parsed<S>;
@@ -216,10 +238,10 @@ export const object =
 /** A JSON array of at most `max` items, each read by `item`. */
 export const list =
   <T>(item: Parser<T>, range: { readonly max: number }): Parser<readonly T[]> =>
-  (value, at) => {
+  (value, at, context) => {
     if (!Array.isArray(value)) throw new Malformed(at, `is ${shown(value)}, where a list was expected`);
     if (value.length > range.max) throw new Malformed(at, `has ${value.length} items, more than ${range.max}`);
-    return value.map((entry, index) => item(entry, `${at}[${index}]`));
+    return value.map((entry, index) => item(entry, `${at}[${index}]`, context));
   };
 
 /**
@@ -228,14 +250,14 @@ export const list =
  */
 export const json =
   <T>(parser: Parser<T>): Parser<T> =>
-  (value, at) => {
+  (value, at, context) => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(String(value));
     } catch {
       throw new Malformed(at, "is not JSON");
     }
-    return parser(parsed, at);
+    return parser(parsed, at, context);
   };
 
 /** A parser for each file a directory input declares, and for no other name. */
@@ -249,18 +271,34 @@ export type HandOver<F extends DirectoryFiles, P extends FileParsers<F>> = {
   readonly [K in keyof F]: P[K] extends Parser<infer T> ? (F[K] extends "sometimes" ? T | undefined : T) : never;
 };
 
+/** What a command tells `readDirectory` about where it writes. */
+export interface ReadOptions {
+  /**
+   * `GITHUB_SERVER_URL`, whose host's links `text` keeps beside `github.com`'s
+   * (#391). Empty or left out keeps `github.com`'s alone.
+   */
+  readonly server?: string;
+}
+
 /**
  * Every file `declared` names, read from `dir` and parsed, at once. A file the
  * producer always writes that is not there, or any file its parser refuses,
  * throws a sentence naming it. Call it before the first write, so that no
  * write is reachable from an unchecked file.
+ *
+ * What cleaning changed in the free text is logged, a line per change naming
+ * the field, the rule and the mention, reference or host (#391), beside the
+ * writes the command goes on to make (ADR 0005).
  */
 export const readDirectory = <F extends DirectoryFiles, const P extends FileParsers<F>>(
   declared: DirectoryInput<F>,
   dir: string,
   parsers: P & Readonly<Record<Exclude<keyof P, keyof F>, never>>,
-): HandOver<F, P> =>
-  Object.fromEntries(
+  options: ReadOptions = {},
+): HandOver<F, P> => {
+  const changes: FieldChange[] = [];
+  const hosts = serverHosts(options.server);
+  const read = Object.fromEntries(
     Object.entries(declared.files).map(([name, presence]) => {
       const where = `${declared.producer}'s ${name}`;
       const file = path.join(dir, name);
@@ -273,7 +311,7 @@ export const readDirectory = <F extends DirectoryFiles, const P extends FilePars
       }
       const parser = parsers[name as keyof F] as Parser<unknown>;
       try {
-        return [name, parser(fs.readFileSync(file, "utf8"), "")];
+        return [name, parser(fs.readFileSync(file, "utf8"), "", { hosts, changes, file: where })];
       } catch (error) {
         if (!(error instanceof Malformed)) throw error;
         const field = `${where}${error.at === "" ? "" : ` \`${error.at}\``}`;
@@ -282,3 +320,16 @@ export const readDirectory = <F extends DirectoryFiles, const P extends FilePars
       }
     }),
   ) as HandOver<F, P>;
+  for (const change of changes) console.log(`Cleaned ${change.field}: ${describeChange(change)}.`);
+  return read;
+};
+
+/** `server`'s host, where it is an address with one. */
+const serverHosts = (server: string | undefined): readonly string[] => {
+  if (server === undefined || server === "") return [];
+  try {
+    return [new URL(server).hostname];
+  } catch {
+    return [];
+  }
+};

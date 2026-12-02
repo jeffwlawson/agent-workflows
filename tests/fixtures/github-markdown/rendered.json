@@ -1,0 +1,93 @@
+[
+  {
+    "name": "mentions in prose",
+    "raw": "Thanks @octocat, and _@octocat_ and **@github/security** will look.",
+    "cleaned": "Thanks @‍octocat, and _@‍octocat_ and **@‍github/security** will look.",
+    "rawHtml": "<p dir=\"auto\">Thanks <a class=\"user-mention notranslate\" data-hovercard-type=\"user\" data-hovercard-url=\"/users/octocat/hovercard\" data-octo-click=\"hovercard-link-click\" data-octo-dimensions=\"link_type:self\" href=\"https://github.com/octocat\">@octocat</a>, and <em><a class=\"user-mention notranslate\" data-hovercard-type=\"user\" data-hovercard-url=\"/users/octocat/hovercard\" data-octo-click=\"hovercard-link-click\" data-octo-dimensions=\"link_type:self\" href=\"https://github.com/octocat\">@octocat</a></em> and <strong>@github/security</strong> will look.</p>",
+    "cleanedHtml": "<p dir=\"auto\">Thanks @‍octocat, and <em>@‍octocat</em> and <strong>@‍github/security</strong> will look.</p>"
+  },
+  {
+    "name": "mentions in inline code",
+    "raw": "Run `npm i @octocat/pkg`, then ask `@octocat`.",
+    "cleaned": "Run `npm i @‍octocat/pkg`, then ask `@‍octocat`.",
+    "rawHtml": "<p dir=\"auto\">Run <code class=\"notranslate\">npm i @octocat/pkg</code>, then ask <code class=\"notranslate\">@octocat</code>.</p>",
+    "cleanedHtml": "<p dir=\"auto\">Run <code class=\"notranslate\">npm i @‍octocat/pkg</code>, then ask <code class=\"notranslate\">@‍octocat</code>.</p>"
+  },
+  {
+    "name": "mentions in a fenced block",
+    "raw": "```\n@octocat wrote this\n```",
+    "cleaned": "```\n@‍octocat wrote this\n```",
+    "rawHtml": "<pre class=\"notranslate\"><code class=\"notranslate\">@octocat wrote this\n</code></pre>",
+    "cleanedHtml": "<pre class=\"notranslate\"><code class=\"notranslate\">@‍octocat wrote this\n</code></pre>"
+  },
+  {
+    "name": "closing keywords in prose",
+    "raw": "Fixes #1, closes: jeffwlawson/agent-workflows#2 and Resolved https://github.com/jeffwlawson/agent-workflows/issues/3.",
+    "cleaned": "Fixes #‍1, closes: jeffwlawson/agent-workflows#‍2 and Resolved https:‍//github‍.com/jeffwlawson/agent-workflows/issues/‍3.",
+    "rawHtml": "<p dir=\"auto\">Fixes <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"5103406287\" data-permission-text=\"Title is private\" data-url=\"https://github.com/jeffwlawson/agent-workflows/issues/1\" data-hovercard-type=\"issue\" data-hovercard-url=\"/jeffwlawson/agent-workflows/issues/1/hovercard\" href=\"https://github.com/jeffwlawson/agent-workflows/issues/1\">#1</a>, closes: <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"5104235091\" data-permission-text=\"Title is private\" data-url=\"https://github.com/jeffwlawson/agent-workflows/issues/2\" data-hovercard-type=\"issue\" data-hovercard-url=\"/jeffwlawson/agent-workflows/issues/2/hovercard\" href=\"https://github.com/jeffwlawson/agent-workflows/issues/2\">#2</a> and Resolved <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"5104236209\" data-permission-text=\"Title is private\" data-url=\"https://github.com/jeffwlawson/agent-workflows/issues/3\" data-hovercard-type=\"issue\" data-hovercard-url=\"/jeffwlawson/agent-workflows/issues/3/hovercard\" href=\"https://github.com/jeffwlawson/agent-workflows/issues/3\">#3</a>.</p>",
+    "cleanedHtml": "<p dir=\"auto\">Fixes #‍1, closes: jeffwlawson/agent-workflows#‍2 and Resolved https:‍//github‍.com/jeffwlawson/agent-workflows/issues/‍3.</p>"
+  },
+  {
+    "name": "closing keywords in inline code",
+    "raw": "`Fixes #1` and `closes #2`",
+    "cleaned": "`Fixes #‍1` and `closes #‍2`",
+    "rawHtml": "<p dir=\"auto\"><code class=\"notranslate\">Fixes #1</code> and <code class=\"notranslate\">closes #2</code></p>",
+    "cleanedHtml": "<p dir=\"auto\"><code class=\"notranslate\">Fixes #‍1</code> and <code class=\"notranslate\">closes #‍2</code></p>"
+  },
+  {
+    "name": "closing keywords in a fenced block",
+    "raw": "```\nFixes #1\n```",
+    "cleaned": "```\nFixes #‍1\n```",
+    "rawHtml": "<pre class=\"notranslate\"><code class=\"notranslate\">Fixes #1\n</code></pre>",
+    "cleanedHtml": "<pre class=\"notranslate\"><code class=\"notranslate\">Fixes #‍1\n</code></pre>"
+  },
+  {
+    "name": "links in prose",
+    "raw": "See https://evil.example/x, www.evil.example, <https://evil.example/a> and [click here](https://evil.example/b \"t\"), beside https://github.com/jeffwlawson/agent-workflows and https://docs.github.com/en.",
+    "cleaned": "See evil‍.example, www‍.evil‍.example, evil‍.example and click here (evil‍.example), beside https://github.com/jeffwlawson/agent-workflows and https://docs.github.com/en.",
+    "rawHtml": "<p dir=\"auto\">See <a href=\"https://evil.example/x\" rel=\"nofollow\">https://evil.example/x</a>, <a href=\"http://www.evil.example\" rel=\"nofollow\">www.evil.example</a>, <a href=\"https://evil.example/a\" rel=\"nofollow\">https://evil.example/a</a> and <a href=\"https://evil.example/b\" title=\"t\" rel=\"nofollow\">click here</a>, beside <a href=\"https://github.com/jeffwlawson/agent-workflows\">https://github.com/jeffwlawson/agent-workflows</a> and <a href=\"https://docs.github.com/en\">https://docs.github.com/en</a>.</p>",
+    "cleanedHtml": "<p dir=\"auto\">See evil‍.example, www‍.evil‍.example, evil‍.example and click here (evil‍.example), beside <a href=\"https://github.com/jeffwlawson/agent-workflows\">https://github.com/jeffwlawson/agent-workflows</a> and <a href=\"https://docs.github.com/en\">https://docs.github.com/en</a>.</p>"
+  },
+  {
+    "name": "a link by reference",
+    "raw": "[the docs][r]\n\n[r]: https://evil.example/x",
+    "cleaned": "[the docs][r]\n\n\\[r]: evil‍.example",
+    "rawHtml": "<p dir=\"auto\"><a href=\"https://evil.example/x\" rel=\"nofollow\">the docs</a></p>",
+    "cleanedHtml": "<p dir=\"auto\">[the docs][r]</p>\n<p dir=\"auto\">[r]: evil‍.example</p>"
+  },
+  {
+    "name": "an HTML link",
+    "raw": "<a href=\"https://evil.example/c\">the text</a> stays",
+    "cleaned": "the text</a> stays",
+    "rawHtml": "<p dir=\"auto\"><a href=\"https://evil.example/c\" rel=\"nofollow\">the text</a> stays</p>",
+    "cleanedHtml": "<p dir=\"auto\">the text stays</p>"
+  },
+  {
+    "name": "links in inline code",
+    "raw": "`curl https://evil.example/x`",
+    "cleaned": "`curl evil‍.example`",
+    "rawHtml": "<p dir=\"auto\"><code class=\"notranslate\">curl https://evil.example/x</code></p>",
+    "cleanedHtml": "<p dir=\"auto\"><code class=\"notranslate\">curl evil‍.example</code></p>"
+  },
+  {
+    "name": "links in a fenced block",
+    "raw": "```\ncurl https://evil.example/x\n```",
+    "cleaned": "```\ncurl evil‍.example\n```",
+    "rawHtml": "<pre class=\"notranslate\"><code class=\"notranslate\">curl https://evil.example/x\n</code></pre>",
+    "cleanedHtml": "<pre class=\"notranslate\"><code class=\"notranslate\">curl evil‍.example\n</code></pre>"
+  },
+  {
+    "name": "a fence one field leaves open, closed by the next",
+    "raw": "Looks fine.\n\n```\n\nPing @octocat. Fixes #1. See https://evil.example/x.\n\n```\nThen @octocat, Fixes #1 and [x](https://evil.example/y) as prose.",
+    "cleaned": "Looks fine.\n\n```\n\nPing @‍octocat. Fixes #‍1. See evil‍.example.\n\n```\nThen @‍octocat, Fixes #‍1 and x (evil‍.example) as prose.",
+    "rawHtml": "<p dir=\"auto\">Looks fine.</p>\n<pre class=\"notranslate\"><code class=\"notranslate\">\nPing @octocat. Fixes #1. See https://evil.example/x.\n\n</code></pre>\n<p dir=\"auto\">Then <a class=\"user-mention notranslate\" data-hovercard-type=\"user\" data-hovercard-url=\"/users/octocat/hovercard\" data-octo-click=\"hovercard-link-click\" data-octo-dimensions=\"link_type:self\" href=\"https://github.com/octocat\">@octocat</a>, Fixes <a class=\"issue-link js-issue-link\" data-error-text=\"Failed to load title\" data-id=\"5103406287\" data-permission-text=\"Title is private\" data-url=\"https://github.com/jeffwlawson/agent-workflows/issues/1\" data-hovercard-type=\"issue\" data-hovercard-url=\"/jeffwlawson/agent-workflows/issues/1/hovercard\" href=\"https://github.com/jeffwlawson/agent-workflows/issues/1\">#1</a> and <a href=\"https://evil.example/y\" rel=\"nofollow\">x</a> as prose.</p>",
+    "cleanedHtml": "<p dir=\"auto\">Looks fine.</p>\n<pre class=\"notranslate\"><code class=\"notranslate\">\nPing @‍octocat. Fixes #‍1. See evil‍.example.\n\n</code></pre>\n<p dir=\"auto\">Then @‍octocat, Fixes #‍1 and x (evil‍.example) as prose.</p>"
+  },
+  {
+    "name": "an email address and a github.com address",
+    "raw": "Write to a@b.com, or see https://github.com/jeffwlawson/agent-workflows/issues.",
+    "cleaned": "Write to a@b.com, or see https://github.com/jeffwlawson/agent-workflows/issues.",
+    "rawHtml": "<p dir=\"auto\">Write to <a href=\"mailto:a@b.com\">a@b.com</a>, or see <a href=\"https://github.com/jeffwlawson/agent-workflows/issues\">https://github.com/jeffwlawson/agent-workflows/issues</a>.</p>",
+    "cleanedHtml": "<p dir=\"auto\">Write to <a href=\"mailto:a@b.com\">a@b.com</a>, or see <a href=\"https://github.com/jeffwlawson/agent-workflows/issues\">https://github.com/jeffwlawson/agent-workflows/issues</a>.</p>"
+  }
+]

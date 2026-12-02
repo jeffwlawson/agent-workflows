@@ -7,6 +7,7 @@
  */
 import { execFileSync } from "node:child_process";
 import type { GitReader, NewCommit } from "../engine/git.js";
+import { closingReferences } from "./clean.js";
 import { ALLOW_PROTECTED_LABEL } from "./record.js";
 import { protectedIn } from "./protected-paths.js";
 import { findSecrets, foundIn, NOT_REPEATED, SecretFound } from "./secrets.js";
@@ -84,7 +85,30 @@ export interface Push {
   readonly allowProtected: boolean;
   /** Where a maintainer adds it, as the refusal names it: `this issue`, `this PR`. */
   readonly labelOn: string;
+  /**
+   * The issues the loop's own pull-request body closes (#391): the one
+   * `implement` writes, or the existing pull request's closing references.
+   * A commit message's closing keyword may name only these, since merging
+   * the pull request closes them anyway, in `repository` or with no
+   * repository named.
+   */
+  readonly closes: { readonly repository: string; readonly issues: ReadonlySet<number> };
 }
+
+/**
+ * What a pull request's body closes, as `Push`'s `closes` reads it: the
+ * issues its closing keywords name in `repository`, or with no repository
+ * named. For `fix` and `update-branch`, which push to a pull request whose
+ * body the loop wrote when it opened it.
+ */
+export const closedBy = (body: string, repository: string): Push["closes"] => ({
+  repository,
+  issues: new Set(
+    closingReferences(body)
+      .filter((reference) => reference.repository === undefined || reference.repository.toLowerCase() === repository.toLowerCase())
+      .map(({ number }) => number),
+  ),
+});
 
 /**
  * The bundle's one tip, where it is intact, holds exactly the pull request's
@@ -101,10 +125,14 @@ export interface Push {
  * builds on the wrong commit, and names the detector and where, never the
  * value.
  *
- * A push is checked for two things more (#891), from the same commits: that
- * it changes no protected path (`shared/protected-paths.ts`) unless
- * `allowProtected`, and that no line it adds to a test file skips a test
- * unconditionally (`shared/test-skips.ts`), which nothing allows.
+ * A push is checked for three things more, from the same commits: that it
+ * changes no protected path (`shared/protected-paths.ts`) unless
+ * `allowProtected`, that no line it adds to a test file skips a test
+ * unconditionally (`shared/test-skips.ts`), which nothing allows (#891); and
+ * that no commit message closes an issue the pull request does not (#391).
+ * A rescue is not held to the last: a closing keyword acts only when the
+ * pull request merges into the default branch, and a rescue branch is never
+ * merged.
  */
 export const checkBundle = async (git: GitReader, bundle: string, branch: string, started: string, check: Rescue | Push): Promise<string> => {
   const { unless } = check;
@@ -135,6 +163,7 @@ export const checkBundle = async (git: GitReader, bundle: string, branch: string
   if (check.unless === "pushed") {
     if (!check.allowProtected) await refuseProtected(git, started, head.commit, check);
     await refuseSkips(git, commits);
+    refuseClosing(commits, check.closes);
   }
   return head.commit;
 };
@@ -225,5 +254,25 @@ const refuseSkips = async (git: GitReader, commits: readonly NewCommit[]): Promi
   const skips = listed(found.map(({ pattern, path, line, commit }) => `\`${pattern}\` at ${named(path)} line ${line} (commit ${commit})`));
   throw new Error(
     `The agent's commits skip tests unconditionally, ${skips}, so nothing was pushed. A test that cannot pass is to be fixed or reported, not turned off; a skip that names its condition, such as \`it.skipIf(cond)\` or \`@pytest.mark.skipif(...)\`, is allowed.`,
+  );
+};
+
+/**
+ * The closing-keyword guard (#391): every closing reference in the commits'
+ * messages that names an issue outside `closes`. The pull request squash-
+ * merges with the repository's message setting, so a commit's `Fixes #12`
+ * can reach the default branch and close #12. A message is never rewritten:
+ * the push is refused, naming each commit and reference.
+ */
+const refuseClosing = (commits: readonly NewCommit[], closes: Push["closes"]): void => {
+  const outside = commits.flatMap(({ sha, message }) =>
+    closingReferences(message)
+      .filter(({ repository, number }) => !closes.issues.has(number) || (repository !== undefined && repository.toLowerCase() !== closes.repository.toLowerCase()))
+      .map(({ written }) => `\`${written.replaceAll("`", "'")}\` in commit ${sha.slice(0, 7)}`),
+  );
+  if (outside.length === 0) return;
+  const allowed = [...closes.issues].sort((a, b) => a - b).map((issue) => `#${issue}`);
+  throw new Error(
+    `The agent's commit messages close issues this pull request does not, ${listed(outside)}, so nothing was pushed. A closing keyword in a commit message closes its issue when the pull request merges, so a commit may name only ${allowed.length === 0 ? "no issue" : listed(allowed)} that way. Reword the commits without it and run again.`,
   );
 };

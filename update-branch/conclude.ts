@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import { GitHubError } from "../engine/github.js";
 import type { PullRequest } from "../engine/read.js";
 import type { Limits, Writer } from "../engine/writer.js";
@@ -6,7 +7,7 @@ import type { CommandIo } from "../shared/command-io.js";
 import { workflowRunUrl } from "../shared/common.js";
 import { COMMANDS, type DirectoryFiles, type DirectoryInput } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { choice, json, matching, object, optional, readDirectory, text, type FileParsers, type HandOver } from "../shared/hand-over.js";
+import { choice, json, matching, object, optional, readDirectory, text, type FileParsers, type HandOver, type ReadOptions } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, FIX_LABEL, MERGE_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { limitEnding } from "../shared/usage-limit.js";
@@ -66,10 +67,10 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   const published = readEach(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, {
     "published.json": json(object({ pushed: FLAG, head: optional(matching(/[0-9a-f]{40}/, "a full commit id")), requested: FLAG })),
     "failure_reason.txt": text,
-  });
-  const prepared = readEach(declared.PREPARE_DIR, inputs.PREPARE_DIR, { "failure_reason.txt": text });
-  const ran = readEach(declared.UPDATE_BRANCH_DIR, inputs.UPDATE_BRANCH_DIR, { "failure_reason.txt": text });
-  const bundled = readEach(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, { "failure_reason.txt": text });
+  }, { server: inputs.GITHUB_SERVER_URL });
+  const prepared = readEach(declared.PREPARE_DIR, inputs.PREPARE_DIR, { "failure_reason.txt": text }, { server: inputs.GITHUB_SERVER_URL });
+  const ran = readEach(declared.UPDATE_BRANCH_DIR, inputs.UPDATE_BRANCH_DIR, { "failure_reason.txt": text }, { server: inputs.GITHUB_SERVER_URL });
+  const bundled = readEach(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, { "failure_reason.txt": text }, { server: inputs.GITHUB_SERVER_URL });
 
   const { workflow, loop } = io.writers(LIMITS);
 
@@ -100,7 +101,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
     }
     const comment =
       limited === undefined
-        ? failureComment(inputs, reason, retryOf(state?.pushed === true))
+        ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(state?.pushed === true)))
         : USAGE_LIMIT.waits(UPDATE_BRANCH_LABEL, limited.until, workflowRunUrl(inputs));
     await tolerated(`Could not post the failure comment on PR #${pr}.`, () => workflow.comment(pr, comment));
     await removeTrigger(pr, workflow);
@@ -270,9 +271,10 @@ const readEach = <F extends DirectoryFiles, const P extends FileParsers<F>>(
   declared: DirectoryInput<F>,
   dir: string,
   parsers: P & Readonly<Record<Exclude<keyof P, keyof F>, never>>,
+  options: ReadOptions = {},
 ): Partial<HandOver<F, P>> & { readonly unread: boolean } => {
   try {
-    return { ...readDirectory(declared, dir, parsers), unread: false };
+    return { ...readDirectory(declared, dir, parsers, options), unread: false };
   } catch (error) {
     console.log(`::warning::${describe(error)} So it is read as not written.`);
     // Every file read as not written: each is one a producer writes only sometimes.

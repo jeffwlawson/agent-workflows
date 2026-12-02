@@ -876,6 +876,20 @@ condition (`it.skipIf(cond)`, `@pytest.mark.skipif(...)`, Playwright's `test.ski
 and `test.fixme(cond)`) is the review's to judge, and no comment beside a
 skip lets it through, since the agent would write that too. A skip you want, you push yourself.
 
+**A commit that would close another issue is refused too** (#391). A closing keyword in a commit
+message (`Fixes #12`) closes that issue when the pull request squash-merges into your default
+branch, so a push whose new commits name an issue the pull request's own body does not close stops,
+naming the commit and the reference. One the pull request closes anyway passes. A rescue is pushed
+whatever its messages say, since nothing merges a rescue branch.
+
+**What the agent writes is cleaned before it is posted** (#391). In every review, reply, comment and
+summary, a mention (`@name`, `@org/team`) is posted so it notifies no one, a closing keyword's
+reference so it links and closes nothing, and a link to a host other than `github.com`, its
+subdomains and your `GITHUB_SERVER_URL`'s as its host alone, each with an invisible zero-width
+joiner, so it reads as written. A text longer than GitHub's 65,536-character limit is cut, ending with
+a line that says so, rather than failing the write. The loop's own mentions, `Closes #N` and links are
+added after, untouched, and the run's log lists each change.
+
 ---
 
 ## 3b. Reading the verdict

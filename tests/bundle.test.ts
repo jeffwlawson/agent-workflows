@@ -45,14 +45,19 @@ const move = (from: string, to: string): void => {
   git("mv", from, to);
 };
 
-/** The branch `agent` bundled on top of `started`, and checked as a push. */
-const pushing = async (started: string): Promise<string> => {
+/** What the pull request the tests push to closes: #7, in `o/r`. */
+const CLOSES = { repository: "o/r", issues: new Set([7]) };
+
+/** The branch `agent` bundled on top of `started`, and checked as a push, or as `check` says. */
+const pushing = async (started: string, check: Parameters<typeof checkBundle>[4] = PUSH): Promise<string> => {
   const bundled = bundleBranch(repo, "agent", [started]);
   if (bundled.kind !== "bundled") throw new Error(`no bundle: ${bundled.kind}`);
   const bundle = path.join(scratch, "agent.bundle");
   fs.writeFileSync(bundle, bundled.bytes);
-  return await checkBundle(gitReader({ dir: repo, env }), bundle, "agent", started, { unless: "pushed", allowProtected: false, labelOn: "this PR" });
+  return await checkBundle(gitReader({ dir: repo, env }), bundle, "agent", started, check);
 };
+
+const PUSH = { unless: "pushed", allowProtected: false, labelOn: "this PR", closes: CLOSES } as const;
 
 beforeEach(() => {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bundle-"));
@@ -164,7 +169,7 @@ describe("checkBundle reads every skip a commit brings into a test file, by a re
     const bundle = path.join(scratch, "agent.bundle");
     fs.writeFileSync(bundle, bundled.bytes);
     expect(
-      await checkBundle(gitReader({ dir: repo, env }), bundle, "agent", started, { unless: "pushed", allowProtected: false, labelOn: "this PR", merged: base }),
+      await checkBundle(gitReader({ dir: repo, env }), bundle, "agent", started, { ...PUSH, merged: base }),
     ).toBe(merge);
   });
 
@@ -238,7 +243,7 @@ describe("checkBundle names a path the agent chose as code nothing in it can clo
     const found = (refused as SecretFound).found;
     expect(found).toContain("a'![x](https:evil.example/s?d=1) @someone '");
     expect(found).toMatch(/^GitHub token \(`a'!\[x\]\(https:evil\.example\/s\?d=1\) @someone '` line 1, commit [0-9a-f]{7}\)$/);
-    expect(unsavedForSecret(refused as SecretFound)).not.toContain("![");
+    expect(unsavedForSecret(refused as SecretFound, "")).not.toContain("![");
   });
 
   it("in a protected path and in a skip, on a push", async () => {
@@ -255,5 +260,75 @@ describe("checkBundle names a path the agent chose as code nothing in it can clo
     commitAll("skip");
     const skipReason = await reason(pushing(started));
     expect(skipReason).toContain("`tests/a'![x](https:evil.example/s?d=1) @someone '.test.ts`");
+  });
+});
+
+/**
+ * A closing keyword in a commit message closes its issue when the pull
+ * request merges (#391), so a push may name only what the pull request closes
+ * already. A rescue is never merged, and is pushed whatever it says.
+ */
+describe("checkBundle holds commit messages to what the pull request closes", { timeout: 20 * SUBPROCESS_TIMEOUT }, () => {
+  const agentCommit = (message: string): { started: string; tip: string } => {
+    const started = commitAll("start");
+    git("checkout", "--quiet", "-b", "agent");
+    write("a.txt", "a\n");
+    return { started, tip: commitAll(message) };
+  };
+
+  it("refuses a commit that closes an issue the pull request does not, naming the commit and the reference", async () => {
+    const { started, tip } = agentCommit("Tidy the reader\n\nFixes #12");
+
+    const refused = await pushing(started).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(SecretFound);
+    expect((refused as Error).message).toBe(
+      `The agent's commit messages close issues this pull request does not, \`#12\` in commit ${tip.slice(0, 7)}, so nothing was pushed. A closing keyword in a commit message closes its issue when the pull request merges, so a commit may name only #7 that way. Reword the commits without it and run again.`,
+    );
+  });
+
+  it.each([
+    ["in another repository", "closes other/repo#7"],
+    ["by address in another repository", "Resolves https://github.com/other/repo/issues/7"],
+    ["in capitals, with a colon", "FIXED: #8"],
+  ])("refuses one %s", async (_case, message) => {
+    const { started } = agentCommit(`Work\n\n${message}`);
+
+    await expect(pushing(started)).rejects.toThrow("close issues this pull request does not");
+  });
+
+  it.each([
+    ["by number", "Closes #7"],
+    ["in its own repository", "fixes o/r#7"],
+    ["by address", "Resolves https://github.com/o/r/issues/7"],
+    ["with no keyword", "See #12"],
+  ])("passes one naming what the pull request closes, or closing nothing, %s", async (_case, message) => {
+    const { started, tip } = agentCommit(`Work\n\n${message}`);
+
+    expect(await pushing(started)).toBe(tip);
+  });
+
+  it("rescues the same commit, which is never merged", async () => {
+    const { started, tip } = agentCommit("Tidy the reader\n\nFixes #12");
+
+    expect(await pushing(started, { unless: "rescued" })).toBe(tip);
+  });
+
+  it("does not read the commits a merge brings from the base", async () => {
+    const started = commitAll("start");
+    write("base.txt", "base\n");
+    const base = commitAll("On the base\n\nFixes #12");
+    git("checkout", "--quiet", "-b", "agent", started);
+    write("other.txt", "other\n");
+    commitAll("other");
+    git("merge", "--quiet", "--no-edit", "main");
+    const merge = git("rev-parse", "HEAD");
+
+    const bundled = bundleBranch(repo, "agent", [started, base]);
+    if (bundled.kind !== "bundled") throw new Error(`no bundle: ${bundled.kind}`);
+    const bundle = path.join(scratch, "agent.bundle");
+    fs.writeFileSync(bundle, bundled.bytes);
+    expect(await checkBundle(gitReader({ dir: repo, env }), bundle, "agent", started, { ...PUSH, merged: base })).toBe(merge);
   });
 });

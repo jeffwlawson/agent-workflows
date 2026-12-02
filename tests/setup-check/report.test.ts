@@ -63,6 +63,7 @@ type Inputs = Parameters<typeof report>[0];
 
 /** A check where every step passed. */
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  GITHUB_SERVER_URL: "",
   OUTPUT_DIR: path.join(root, "report"),
   GH_REPO: "owner/repo",
   GH_TOKEN: "write-token",
@@ -226,7 +227,8 @@ describe("setup-check:report says how each step of a setup check ended", () => {
 
     const body = posted();
     expect(body).not.toContain("<!--");
-    expect(body).toContain("  ````\n  ```\n  @someone\n  ````");
+    // Cleaned as prose too (#391): a fence is no exemption.
+    expect(body).toContain("  ````\n  ```\n  @\u200dsomeone\n  ````");
   });
 
   it("caps a run of backticks in a step's output at 200, says it was shortened, and keeps the fence under 256", async () => {
@@ -238,7 +240,7 @@ describe("setup-check:report says how each step of a setup check ended", () => {
     expect(Math.max(...runs)).toBeLessThan(256);
     expect(body).not.toContain(long);
     const fence = "`".repeat(201);
-    expect(body).toContain(`  ${fence}\n  before\n  ${"`".repeat(200)} (100 more backticks removed)\n  @someone [x](https://example.com)\n  ${fence}`);
+    expect(body).toContain(`  ${fence}\n  before\n  ${"`".repeat(200)} (100 more backticks removed)\n  @\u200dsomeone x (example\u200d.com)\n  ${fence}`);
   });
 
   it("fences the checkout's failure reason, so a mention or a link in it does not render", async () => {
@@ -254,7 +256,23 @@ describe("setup-check:report says how each step of a setup check ended", () => {
 
     const body = posted();
     expect(body).not.toContain("<!--");
-    expect(body).toContain("- **Checkout** of `main`: failed. Why:\n\n  ````\n  `main` could not be checked out: fatal: ask @someone at https://example.com/x ```\n  ````");
+    expect(body).toContain("- **Checkout** of `main`: failed. Why:\n\n  ````\n  `main` could not be checked out: fatal: ask @\u200dsomeone at example\u200d.com ```\n  ````");
+  });
+
+  /** #391: on GitHub Enterprise Server the server's own links are kept, as every other command that cleans keeps them. */
+  it("keeps a link to GITHUB_SERVER_URL's host in a step's output, and cuts one to another host", async () => {
+    await run(
+      INPUTS({
+        GITHUB_SERVER_URL: "https://ghe.example.com",
+        CHECKOUT: "",
+        CHECKOUT_RESULT: "failed",
+        CHECKOUT_REASON: "fatal: see https://ghe.example.com/o/r and https://evil.example/x",
+        SETUP_RESULT: "not-run",
+        VERIFY_RESULT: "not-run",
+      }),
+    );
+
+    expect(posted()).toContain("fatal: see https://ghe.example.com/o/r and evil\u200d.example\n");
   });
 
   it("says a checkout that failed with no reason gave none", async () => {

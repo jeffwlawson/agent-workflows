@@ -75,6 +75,7 @@ afterEach(() => {
 type Inputs = Parameters<typeof file>[0];
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  GITHUB_SERVER_URL: "",
   OUTPUT_DIR: "/out",
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",

@@ -1,6 +1,6 @@
 import type { AuthoredText } from "../engine/read.js";
 import { briefItems, readBrief } from "../review/acceptance-criteria.js";
-import { clean } from "../shared/clean.js";
+import { clean, onServer } from "../shared/clean.js";
 import { isTrustedAuthor } from "../shared/common.js";
 import { isWorkflowBot, type LoopAccounts } from "../shared/loop-accounts.js";
 import { POST_MERGE_CHECKLIST_MARK } from "../shared/record.js";
@@ -48,7 +48,8 @@ export type ChecklistPlan =
 export const OPENING =
   "**After merge, by a human.** The linked briefs left these checks for a person to make now that this pull request has merged.";
 
-export const planChecklist = (input: ChecklistInput, accounts: LoopAccounts): ChecklistPlan => {
+export const planChecklist = (input: ChecklistInput, accounts: LoopAccounts, server: string): ChecklistPlan => {
+  const allowed = onServer(server);
   const trusted = (text: AuthoredText): boolean => isTrustedAuthor(text.association, text.author, accounts);
   const groups = input.issues.flatMap((issue) => {
     const brief = readBrief(
@@ -56,7 +57,7 @@ export const planChecklist = (input: ChecklistInput, accounts: LoopAccounts): Ch
       issue.comments.filter(trusted).map((comment) => comment.body),
     );
     const items = briefItems(brief, AFTER_MERGE)
-      .map((item) => clean(item).trim())
+      .map((item) => clean(item, allowed).trim())
       .filter((item) => item !== "");
     return items.length === 0 ? [] : [{ number: issue.number, items }];
   });

@@ -975,10 +975,11 @@ holds the write scope and runs no agent (#312), rather than from the runner, who
 ### What publish refuses to push
 
 The bundle check (`shared/bundle.ts`) is what stands between the agent's commits and the branch,
-and three of its refusals are about what the commits say rather than whether they are the branch:
-a secret (#890), a **protected path** and an **unconditional test skip** (#891). The last two are a
-push's alone; a stopped run's rescue is never refused for them, since nothing runs from a rescue
-branch and its commits are worth a human's look.
+and four of its refusals are about what the commits say rather than whether they are the branch:
+a secret (#890), a **protected path** and an **unconditional test skip** (#891), and a **closing
+keyword** (#391). The last three are a push's alone; a stopped run's rescue is never refused for
+them, since nothing runs from a rescue branch, nothing merges it, and its commits are worth a human's
+look.
 
 A protected path is one whose change runs outside the agent's sandbox: `.github/workflows/` and
 `.github/actions/` run with the repository's secrets on the next event, and `.claude/` holds the
@@ -998,6 +999,23 @@ outside any condition, `skipIf(true)`) on a line the commits add to a test file 
 the labels; a skip that names its condition (`skipIf(cond)`, Playwright's `test.skip(cond, "why")`)
 is the review's to judge. Neither guard reads an inline
 ignore comment: the agent would write that too.
+
+A closing keyword (`Fixes #12`) in a commit message closes its issue once the pull request
+squash-merges into the default branch, so a push is refused where a new commit's message names an
+issue the pull request's own body does not close: the issue `implement` opens it for, the PRD and its
+sub-issues for `implement-prd`, and the closing references of the body already there for `fix` and
+`update-branch`. One it closes anyway is harmless and passes. The message is never rewritten.
+
+The agent's prose is held to the same line where it is posted rather than pushed: `clean`
+(`shared/clean.ts`) neutralises every mention, every closing keyword's reference and every link to a
+host other than `github.com`, its subdomains and `GITHUB_SERVER_URL`'s with a zero-width joiner, so
+it reads as written and GitHub acts on none of it, and the command logs each change by field (#391).
+A link is judged by where it goes, not by how it is spelled: decoded as GitHub decodes it (a
+backslash escape, `https\://`) and resolved with the WHATWG `URL` as a browser resolves it
+(`http:evil.com`), refused where it does not resolve. A character reference (`&#64;`, `&commat;`)
+is decoded before anything is linked, so each is made the characters it is written with. Every
+command that reads the agent's text declares `GITHUB_SERVER_URL`, and `readDirectory` will not read
+without it.
 
 ### The loop's identity
 

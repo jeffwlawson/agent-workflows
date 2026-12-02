@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import * as path from "node:path";
 import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
@@ -8,7 +9,7 @@ import { describe, inWriteLog, issueNumber, tolerated } from "../shared/command-
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS, type DirectoryFiles, type DirectoryInput } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { choice, count, json, matching, object, optional, readDirectory, text, type FileParsers, type HandOver, type Parser } from "../shared/hand-over.js";
+import { choice, count, json, matching, object, optional, readDirectory, text, type FileParsers, type HandOver, type Parser, type ReadOptions, NO_TEXT } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { keepSetAside, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
@@ -87,17 +88,17 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
       }),
     ),
     "failure_reason.txt": text,
-  });
-  const prepared = readEach(declared.PREPARE_DIR, inputs.PREPARE_DIR, { "failure_reason.txt": text });
+  }, { server: inputs.GITHUB_SERVER_URL });
+  const prepared = readEach(declared.PREPARE_DIR, inputs.PREPARE_DIR, { "failure_reason.txt": text }, { server: inputs.GITHUB_SERVER_URL });
   // The runner's two files each on their own, since the agent's runner can
   // write anything into either: a set-aside note that does not read must not
   // cost the comment the reason beside it.
-  const ran = readEach(declared.IMPLEMENT_DIR, inputs.IMPLEMENT_DIR, { "failure_reason.txt": text, "rescue_ignored.json": SKIPPED });
+  const ran = readEach(declared.IMPLEMENT_DIR, inputs.IMPLEMENT_DIR, { "failure_reason.txt": text, "rescue_ignored.json": SKIPPED }, { server: inputs.GITHUB_SERVER_URL });
   const setAside = readEach(declared.IMPLEMENT_DIR, inputs.IMPLEMENT_DIR, {
     "failure_reason.txt": SKIPPED,
     "rescue_ignored.json": rescueIgnored(inputs.RESCUE_BRANCH),
-  })["rescue_ignored.json"];
-  const bundled = readEach(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present, "failure_reason.txt": text });
+  }, NO_TEXT)["rescue_ignored.json"];
+  const bundled = readEach(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present, "failure_reason.txt": text }, { server: inputs.GITHUB_SERVER_URL });
 
   const { workflow, loop } = io.writers(LIMITS);
   const state = published["published.json"];
@@ -142,7 +143,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   }
   const comment =
     limited === undefined
-      ? failureComment(inputs, reason, retryOf(ending.kind === "undecided", state?.pr, saved, inputs.RESCUE_BRANCH))
+      ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(ending.kind === "undecided", state?.pr, saved, inputs.RESCUE_BRANCH)))
       : USAGE_LIMIT.waits(IMPLEMENT_LABEL, limited.until, inputs.RUN_URL);
   await tolerated(`Could not post the failure comment on #${issue}.`, () => workflow.comment(issue, comment));
   if (ending.kind === "stopped") await removeTrigger(issue, workflow);
@@ -229,9 +230,10 @@ const readEach = <F extends DirectoryFiles, const P extends FileParsers<F>>(
   declared: DirectoryInput<F>,
   dir: string,
   parsers: P & Readonly<Record<Exclude<keyof P, keyof F>, never>>,
+  options: ReadOptions,
 ): Partial<HandOver<F, P>> => {
   try {
-    return readDirectory(declared, dir, parsers);
+    return readDirectory(declared, dir, parsers, options);
   } catch (error) {
     console.log(`::warning::${describe(error)} So it is read as not written.`);
     // Every file read as not written: each is one a producer writes only sometimes.
@@ -325,7 +327,7 @@ const rescueCommits = async (
     tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.BRANCH, inputs.BASE_SHA, { unless: "rescued", on: `\`${inputs.BASE_REF}\`` });
   } catch (error) {
     console.log(`::warning::${describe(error)}`);
-    return { kind: "unsaved", why: error instanceof SecretFound ? unsavedForSecret(error) : UNCHECKED(inputs.BASE_REF) };
+    return { kind: "unsaved", why: error instanceof SecretFound ? unsavedForSecret(error, inputs.GITHUB_SERVER_URL) : UNCHECKED(inputs.BASE_REF) };
   }
 
   let lease: Lease;

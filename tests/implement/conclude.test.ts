@@ -97,6 +97,7 @@ const bundled = (): void => put("bundle", "branch.bundle", "a bundle");
 
 /** A run that finished, implement:publish included. */
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  GITHUB_SERVER_URL: "",
   OUTPUT_DIR: path.join(root, "out"),
   GH_REPO: "acme/widgets",
   GH_TOKEN: "workflow-token",

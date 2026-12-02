@@ -78,7 +78,7 @@ export const classify = (inputs: Inputs, outputs: Outputs): void => {
         source: optional(list(CHANGED, FILES)),
       }),
     ),
-  });
+  }, { server: inputs.GITHUB_SERVER_URL });
 
   const status = placed?.status ?? "failed";
   let report: Mutable<RedCheckReport> = {

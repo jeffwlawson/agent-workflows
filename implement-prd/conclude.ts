@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import * as path from "node:path";
 import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
@@ -8,7 +9,7 @@ import { describe, inWriteLog, issueNumber, tolerated } from "../shared/command-
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS, type DirectoryFiles, type DirectoryInput } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { choice, count, json, matching, object, optional, readDirectory, text, type FileParsers, type Parser } from "../shared/hand-over.js";
+import { choice, count, json, matching, object, optional, readDirectory, text, type FileParsers, type Parser, type ReadOptions, NO_TEXT } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { readBranchLog } from "../shared/prd-round.js";
 import { renderPrdStatus, renderProgressList, spliceProgressList, spliceStatus, statusBlock, type ProgressInputs } from "../shared/progress-list.js";
@@ -88,16 +89,16 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   // Every file, each on its own, before the first write.
   const declared = COMMANDS["implement-prd:conclude"].inputs;
   const reasons: Reasons = {
-    catchUp: readFile(declared.CATCH_UP_DIR, inputs.CATCH_UP_DIR, "failure_reason.txt", text),
-    runner: readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "failure_reason.txt", text),
-    publish: readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "failure_reason.txt", text),
-    prepare: readFile(declared.PREPARE_DIR, inputs.PREPARE_DIR, "failure_reason.txt", text),
-    bundle: readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "failure_reason.txt", text),
+    catchUp: readFile(declared.CATCH_UP_DIR, inputs.CATCH_UP_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
+    runner: readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
+    publish: readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
+    prepare: readFile(declared.PREPARE_DIR, inputs.PREPARE_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
+    bundle: readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
   };
-  const setAside = readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "rescue_ignored.json", rescueIgnored(inputs.RESCUE_BRANCH));
-  const state = readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "published.json", PUBLISHED);
-  const bundled = readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "branch.bundle", present) === true;
-  const snapshot = readFile(declared.GATE_DIR, inputs.GATE_DIR, "prd-issue.json", SNAPSHOT);
+  const setAside = readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "rescue_ignored.json", rescueIgnored(inputs.RESCUE_BRANCH), NO_TEXT);
+  const state = readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "published.json", PUBLISHED, NO_TEXT);
+  const bundled = readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "branch.bundle", present, NO_TEXT) === true;
+  const snapshot = readFile(declared.GATE_DIR, inputs.GATE_DIR, "prd-issue.json", SNAPSHOT, NO_TEXT);
 
   const { workflow, loop } = io.writers(LIMITS);
 
@@ -133,7 +134,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
           });
     const comment =
       limited === undefined
-        ? failureComment(inputs, reason, retryOf(inputs, ending.kind === "undecided", pushed, state?.pr ?? prdPr(inputs), saved))
+        ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(inputs, ending.kind === "undecided", pushed, state?.pr ?? prdPr(inputs), saved)))
         : limited.kind === "resumes"
           ? USAGE_LIMIT.resumes(IMPLEMENT_LABEL, limited.until, limited.stopped)
           : USAGE_LIMIT.waits(IMPLEMENT_LABEL, limited.until, inputs.RUN_URL);
@@ -238,10 +239,16 @@ const DOWNLOAD_FAILED = "The agent finished, but what it handed over could not b
  * `name` in `declared`'s directory, read on its own: one that does not read
  * is said and read as not written, so it costs nothing another file gave.
  */
-const readFile = <F extends DirectoryFiles, T>(declared: DirectoryInput<F>, dir: string, name: keyof F & string, parser: Parser<T>): T | undefined => {
+const readFile = <F extends DirectoryFiles, T>(
+  declared: DirectoryInput<F>,
+  dir: string,
+  name: keyof F & string,
+  parser: Parser<T>,
+  options: ReadOptions,
+): T | undefined => {
   const parsers: FileParsers<DirectoryFiles> = Object.fromEntries(Object.keys(declared.files).map((file) => [file, file === name ? parser : SKIPPED]));
   try {
-    return readDirectory<DirectoryFiles, FileParsers<DirectoryFiles>>(declared, dir, parsers)[name] as T | undefined;
+    return readDirectory<DirectoryFiles, FileParsers<DirectoryFiles>>(declared, dir, parsers, options)[name] as T | undefined;
   } catch (error) {
     console.log(`::warning::${describe(error)} So it is read as not written.`);
     return undefined;
@@ -304,7 +311,7 @@ const rescueCommits = async (inputs: Inputs, io: Io, loop: Writer, bundled: bool
   } catch (error) {
     console.log(`::warning::${describe(error)}`);
     // A secret is said in the comment, so its commits are not taken for none (#890).
-    return error instanceof SecretFound ? { kind: "unsaved", why: unsavedForSecret(error) } : { kind: "none" };
+    return error instanceof SecretFound ? { kind: "unsaved", why: unsavedForSecret(error, inputs.GITHUB_SERVER_URL) } : { kind: "none" };
   }
 
   let lease: Lease;

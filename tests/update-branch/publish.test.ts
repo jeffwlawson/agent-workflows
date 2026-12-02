@@ -110,6 +110,7 @@ const status = (over: Partial<CommitStatus> = {}): CommitStatus => ({
 type Inputs = Parameters<typeof publish>[0];
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  GITHUB_SERVER_URL: "",
   ALLOW_PROTECTED: "false",
   OUTPUT_DIR: path.join(root, "out"),
   GH_REPO: "o/r",

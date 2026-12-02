@@ -8,6 +8,7 @@ import { publish } from "../../review/publish.js";
 import type { CommandIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { readSummaryBlock } from "../../review/pr-summary.js";
+import { BODY_LIMIT, TRUNCATED } from "../../shared/clean.js";
 import { renderMergeDanger } from "../../shared/merge-danger.js";
 import { renderPrdSummary } from "../../shared/prd-round.js";
 import { renderPrStatus, spliceStatus, statusBlock } from "../../shared/progress-list.js";
@@ -484,7 +485,8 @@ describe("review:publish writes every string it posts", () => {
       await run();
 
       expect(thread()).not.toContain("```suggestion");
-      expect(thread()).toContain("```text\n@Component\n```");
+      // Prose, so cleaned as prose (#391): its mention is neutralised too.
+      expect(thread()).toContain("```text\n@\u200dComponent\n```");
     });
   });
 
@@ -557,6 +559,38 @@ describe("review:publish writes every string it posts", () => {
     expect(body).toContain("Fine.");
   });
 
+  /**
+   * #391: the agent's mentions, closing keywords and links to other hosts are
+   * neutralised, each logged beside the writes, while the loop's own markers
+   * and its link to the run, on `GITHUB_SERVER_URL`'s host, are posted whole.
+   */
+  it("neutralises the agent's mentions, closing keywords and other hosts' links, logs each, and keeps its own", async () => {
+    handOver(
+      decide({
+        output: output({
+          assessment: "Ask @octocat. Fixes #12. See https://evil.example/x and https://ghe.example.com/o/r/pull/7.",
+        }),
+      }),
+    );
+
+    await run({ ...INPUTS(), GITHUB_SERVER_URL: "https://ghe.example.com" });
+
+    const body = posted()?.body ?? "";
+    expect(body).toContain("Ask @\u200doctocat. Fixes #\u200d12. See evil\u200d.example and https://ghe.example.com/o/r/pull/7.");
+    expect(body).toContain("[Workflow run](https://ghe.example.com/o/r/actions/runs/42)");
+    expect(body.split(`<!-- ${FOLLOW_UPS_MARKER} `)).toHaveLength(2);
+    const logged = vi.mocked(console.log).mock.calls.map(([line]) => String(line));
+    expect(logged).toEqual(
+      expect.arrayContaining([
+        "Cleaned review's review_body.json `assessment`: neutralised the mention @octocat.",
+        "Cleaned review's review_body.json `assessment`: neutralised the closing reference #12.",
+        "Cleaned review's review_body.json `assessment`: replaced a link to evil.example with its host.",
+      ]),
+    );
+    // Said before the first write, beside the writes the log goes on to list.
+    expect(logged.findIndex((line) => line.startsWith("Cleaned "))).toBeLessThan(logged.findIndex((line) => line.startsWith("Posted the review")));
+  });
+
   it("holds no marker, status context or commit in any hand-over file", () => {
     handOver(decide(), { header: { scope: { kind: "final" }, number: 2 } });
 
@@ -618,11 +652,21 @@ describe("review:publish adds agent:follow-ups only for follow-ups left after sh
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("::warning::Could not add `agent:follow-ups`"));
   });
 
-  it("refuses a body that cannot be made to fit, before it resolves anything", async () => {
+  /**
+   * #391: an assessment that alone cannot be made to fit, which shedding
+   * cannot cut, is cut itself, ending with the loop's truncation line, and the
+   * loop's own text is posted whole, where it once refused the whole review.
+   */
+  it("cuts an assessment that alone cannot be made to fit, and posts the rest whole", async () => {
     handOver(decide({ output: output({ assessment: "y".repeat(REVIEW_BODY_BUDGET) }) }));
 
-    await expect(run()).rejects.toThrow(/after shedding everything it can.*so nothing was posted/);
-    expect(writes()).toEqual([]);
+    await run();
+
+    const body = posted()?.body ?? "";
+    expect(body.length).toBeLessThanOrEqual(REVIEW_BODY_BUDGET);
+    expect(body.split(TRUNCATED)).toHaveLength(2);
+    expect(body.split(`<!-- ${FOLLOW_UPS_MARKER} `)).toHaveLength(2);
+    expect(body).toContain(`[Workflow run](${RUN_URL})`);
   });
 });
 
@@ -1095,6 +1139,33 @@ describe("review:publish writes the title and the summary block", () => {
    * of the same data before the formatting moved here, the agent's summary,
    * then the Evidence, then the Merge Danger naming the follow-ups.
    */
+  /**
+   * #391: a summary over GitHub's limit is cut in the agent's text, ending
+   * with the loop's truncation line, and every byte the loop owns survives:
+   * `Closes #N`, the status line, the block's markers and the maintainer's
+   * own note.
+   */
+  it("cuts a summary that alone exceeds GitHub's limit, and keeps Closes, the status line and the markers byte for byte", async () => {
+    const before = FRAME.replace("> [!NOTE]\r\n", `${statusBlock("old")}> [!NOTE]\r\n`);
+    setPr({ body: before });
+    handOver();
+    put("pr_summary.json", prSummary({ summary: `Long. ${"word ".repeat(BODY_LIMIT / 4)}` }));
+
+    await run();
+
+    const posted = body();
+    const line = statusBlock(
+      renderPrStatus({ verdict: "changes recommended", startsFixRound: false, open: 2, review: github.reviews[0]?.url ?? "" }),
+    );
+    expect(posted.length).toBeLessThanOrEqual(BODY_LIMIT);
+    expect(posted.split(TRUNCATED)).toHaveLength(2);
+    expect(outside(posted)).toEqual(outside(spliceStatus(before, line) ?? ""));
+    expect(posted.startsWith("Closes #123\r\n")).toBe(true);
+    expect(posted).toContain(line);
+    expect(readSummaryBlock(posted)).toMatchObject({ head: SHA, final: false });
+    expect(readSummaryBlock(posted)?.text.endsWith(renderMergeDanger(prSummary().danger, [FOLLOW_UP]))).toBe(true);
+  });
+
   it("lays the summary out as the agent's text, the Evidence and the Merge Danger", async () => {
     setPr({ body: FRAME });
     handOver();

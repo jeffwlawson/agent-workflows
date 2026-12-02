@@ -7,7 +7,7 @@ import { describe, inWriteLog, issueNumber, seconds, tolerated } from "../shared
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { readDirectory, type Parser } from "../shared/hand-over.js";
+import { NO_TEXT, readDirectory, type Parser } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
 import { renderPullRequestFrame } from "../shared/pr-frame.js";
 import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL } from "../shared/record.js";
@@ -79,7 +79,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const branch = inputs.BRANCH;
   const allowProtected = inputs.ALLOW_PROTECTED === "true";
 
-  const bundled = readDirectory(COMMANDS["implement:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present });
+  const bundled = readDirectory(COMMANDS["implement:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
   if (bundled["branch.bundle"] === undefined) {
     throw new Error("The agent's job finished without handing over its commits, so nothing was pushed.");
   }
@@ -88,6 +88,8 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     on: `\`${inputs.BASE_REF}\``,
     allowProtected,
     labelOn: `#${issue}`,
+    // The body this opens closes the issue, and nothing else.
+    closes: { repository: inputs.GH_REPO, issues: new Set([issue]) },
   });
 
   const { loop, workflow } = io.writers(allowProtected ? { ...LIMITS, addLabel: LIMITS.addLabel + 1 } : LIMITS);

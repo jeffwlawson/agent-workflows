@@ -117,6 +117,7 @@ const handOver = (over: Partial<Record<string, unknown>> = {}): void => {
 type Inputs = Parameters<typeof publish>[0];
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  GITHUB_SERVER_URL: "",
   ALLOW_PROTECTED: "false",
   OUTPUT_DIR: path.join(fixDir, "out"),
   GH_REPO: "o/r",
@@ -230,6 +231,19 @@ describe("fix:publish writes in today's order", () => {
     expect(writeTypes()).not.toContain("replyAndResolve");
     expect(asked).not.toHaveProperty("replyAndResolve");
     expect(asked?.reply).toBe(2);
+  });
+
+  /** #391: on GitHub Enterprise Server the server's own links are the loop's record, and are kept; another host's are not. */
+  it("keeps a link to GITHUB_SERVER_URL's host in a reply, and cuts one to another host", async () => {
+    handOver({
+      "thread_outcomes.json": [
+        { threadId: "PRRT_one", status: "addressed", reply: "See https://ghe.example.com/o/r/pull/7 and https://evil.example/x." },
+      ],
+    });
+
+    await run({ ...INPUTS(), GITHUB_SERVER_URL: "https://ghe.example.com" });
+
+    expect(github.threads.get(PR)?.get("PRRT_one")).toEqual({ replies: ["See https://ghe.example.com/o/r/pull/7 and evil‍.example."] });
   });
 
   /**
@@ -439,6 +453,39 @@ describe("fix:publish refuses a hand-over it cannot trust, before its first writ
 
       await expect(run()).rejects.toThrow(`GitHub token (the message of commit ${TIP.slice(0, 7)})`);
       expect(made).toBeUndefined();
+    });
+
+    /** #391: a commit's closing keyword closes its issue on merge, so it may name only what the PR's body closes. */
+    it.each([
+      ["refuses", "Fixes #12", false],
+      ["passes", "Closes #7", true],
+    ] as const)("%s a commit message saying %s on a PR whose body closes #7", async (_verb, closing, pushed) => {
+      bundle();
+      handOver();
+      const pullRequest = github.pullRequests.get(PR);
+      if (pullRequest === undefined) throw new Error("no PR");
+      github.pullRequests.set(PR, { ...pullRequest, body: "The frame.\n\nCloses #7" });
+      git = fakeGit({
+        bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+        history: { [TIP]: [HEAD, TIP] },
+        commits: { [TIP]: [{ sha: TIP, message: `fix: the reader\n\n${closing}\n`, added: [] }] },
+      });
+
+      if (pushed) {
+        await run();
+        expect(github.branches.get(BRANCH)).toBe(TIP);
+        return;
+      }
+      const refused = await run().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(refused).not.toBeInstanceOf(SecretFound);
+      expect(String(refused)).toContain(
+        `The agent's commit messages close issues this pull request does not, \`#12\` in commit ${TIP.slice(0, 7)}, so nothing was pushed.`,
+      );
+      expect(made).toBeUndefined();
+      expect(github.branches.get(BRANCH)).toBe(HEAD);
     });
 
     /** #891: a change that runs outside the agent's sandbox is pushed only where a maintainer allowed it on the PR. */

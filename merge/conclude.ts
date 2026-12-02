@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import type { Limits } from "../engine/writer.js";
 import { describe, pullRequestNumber, tolerated } from "../shared/command-helpers.js";
 import type { CommandIo } from "../shared/command-io.js";
@@ -47,7 +48,8 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
         ? CANCELLED
         : inputs.MINT_OUTCOME === "failure"
           ? MINT_FAILED
-          : readReason(declared.PUBLISH_DIR, inputs.PUBLISH_DIR)?.trim() || readReason(declared.GATE_DIR, inputs.GATE_DIR)?.trim() || NO_REASON;
+          : readReason(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, inputs.GITHUB_SERVER_URL)?.trim() ||
+            readReason(declared.GATE_DIR, inputs.GATE_DIR, inputs.GITHUB_SERVER_URL)?.trim() || NO_REASON;
 
   try {
     if ((await io.github.pullRequest(pr)).merged) {
@@ -60,7 +62,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
 
   const { workflow } = io.writers(LIMITS);
   await tolerated(`Could not post the failure comment on PR #${pr}.`, () =>
-    workflow.comment(pr, mergeStoppedComment(sentenceOf(reason), workflowRunUrl(inputs))),
+    workflow.comment(pr, fitted((part) => mergeStoppedComment(sentenceOf(part(reason as Cleaned)), workflowRunUrl(inputs)))),
   );
   await tolerated(undefined, () => workflow.removeLabel(pr, MERGE_LABEL));
   await tolerated(undefined, () => workflow.addLabel(pr, BLOCKED_LABEL));
@@ -77,9 +79,9 @@ export const MINT_FAILED =
  * is said and read as not written, so it costs the comment its reason and
  * never the comment.
  */
-const readReason = (input: DirectoryInput<{ readonly "failure_reason.txt": "sometimes" } & DirectoryFiles>, dir: string): string | undefined => {
+const readReason = (input: DirectoryInput<{ readonly "failure_reason.txt": "sometimes" } & DirectoryFiles>, dir: string, server: string): string | undefined => {
   try {
-    return readDirectory(input, dir, { "failure_reason.txt": text })["failure_reason.txt"];
+    return readDirectory(input, dir, { "failure_reason.txt": text }, { server })["failure_reason.txt"];
   } catch (error) {
     console.log(`::warning::${describe(error)} So it is read as not written.`);
     return undefined;

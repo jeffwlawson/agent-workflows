@@ -7,4 +7,8 @@ import type { HandedFinding } from "../../shared/review-findings.js";
  * as they are where the threads are written (#917).
  */
 export const published = (handed: readonly HandedFinding[]): Findings =>
-  handOverParsers({ pr: 1, threads: new Set() })["findings.json"](JSON.stringify(handed), "");
+  handOverParsers({ pr: 1, threads: new Set() })["findings.json"](JSON.stringify(handed), "", {
+    hosts: [],
+    changes: [],
+    file: "review's findings.json",
+  });

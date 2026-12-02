@@ -7,7 +7,7 @@ import { describe, inWriteLog, issueNumber, seconds, tolerated } from "../shared
 import type { RewritingCheckoutIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { readDirectory } from "../shared/hand-over.js";
+import { NO_TEXT, readDirectory } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { renderPullRequestFrame } from "../shared/pr-frame.js";
@@ -111,7 +111,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   // Every hand-over read before the first write.
   const { "prd-issue.json": snapshot } = readDirectory(COMMANDS["implement-prd:publish"].inputs.GATE_DIR, inputs.GATE_DIR, {
     "prd-issue.json": SNAPSHOT,
-  });
+  }, NO_TEXT);
   if (inputs.FINISHING === "true") {
     await handOver(inputs, io, parent, snapshot.subIssues.nodes);
     return;
@@ -123,7 +123,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   if (build) {
     const sub = numbered(inputs.SUB, "SUB", "a sub-issue number");
     const started = commit(inputs.BASE_SHA, "BASE_SHA");
-    const bundled = readDirectory(COMMANDS["implement-prd:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present });
+    const bundled = readDirectory(COMMANDS["implement-prd:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
     if (bundled["branch.bundle"] === undefined) {
       throw new Error("The agent's job finished without handing over its commits, so nothing was pushed.");
     }
@@ -132,6 +132,8 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
       on: `\`${branch}\``,
       allowProtected: inputs.ALLOW_PROTECTED === "true",
       labelOn: `sub-issue #${sub} or the PRD #${parent}`,
+      // The PRD PR's body closes the PRD and every sub-issue of it.
+      closes: { repository: inputs.GH_REPO, issues: new Set([parent, ...snapshot.subIssues.nodes.map(({ number }) => number)]) },
     });
     fetched = await fetchBase(io, base, "to tell the agent's commits from its, so nothing was pushed");
     let marked;

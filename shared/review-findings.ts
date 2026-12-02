@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Code } from "./clean.js";
+import { fitted, type Cleaned, type Code } from "./clean.js";
 import { asRecord, asString } from "./common.js";
 import { unquotePath } from "./diff-lines.js";
 import { PACKAGE_NAME, VERSION } from "./manifest.js";
@@ -1163,9 +1163,11 @@ const threadBody = (finding: PublishedFinding): string => {
   // read back, an unrated finding meets it, so the mark is carried with it.
   const marked = findingMarker(finding.id, finding.alwaysMeets === true ? undefined : finding.severity, finding.title);
   const suggested = finding.suggestion === undefined ? "" : suggestionBlock({ ...finding, suggestion: finding.suggestion });
-  return [opening, withoutOpeningLabel(finding.body), suggested, marked]
-    .filter((part) => part !== "")
-    .join("\n\n");
+  // Within GitHub's limit on a review comment (#391), cut in the agent's prose
+  // and never in the badge, the suggestion's fence or the marker.
+  return fitted((part) =>
+    [opening, part(withoutOpeningLabel(finding.body) as Cleaned), suggested, marked].filter((text) => text !== "").join("\n\n"),
+  );
 };
 
 /**

@@ -4,7 +4,7 @@ import { describe, pullRequestNumber, tolerated } from "../shared/command-helper
 import type { CommandIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { choice, json, matching, object, optional, readDirectory } from "../shared/hand-over.js";
+import { choice, json, matching, object, optional, readDirectory, NO_TEXT } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { MERGE_LABEL } from "../shared/record.js";
 import { NEXT_TRIES, refreshNext } from "./queue.js";
@@ -46,7 +46,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   // Read and checked before the first write.
   const gate = readDirectory(COMMANDS["merge:publish"].inputs.GATE_DIR, inputs.GATE_DIR, {
     "gate.json": json(object({ decision: choice(DECISIONS), head: optional(matching(/[0-9a-f]{40}/, "a full commit id")) })),
-  })["gate.json"];
+  }, NO_TEXT)["gate.json"];
   if (gate.decision !== "merge") {
     console.log(`The gate decided \`${gate.decision}\`, so there is nothing to merge.`);
     return;

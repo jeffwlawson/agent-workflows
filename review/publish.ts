@@ -6,6 +6,7 @@ import type { CommandIo } from "../shared/command-io.js";
 import { workflowRunUrl } from "../shared/common.js";
 import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
+import { BODY_LIMIT, fitted, fitting, type Cleaned } from "../shared/clean.js";
 import { readDirectory } from "../shared/hand-over.js";
 import { renderMergeDanger } from "../shared/merge-danger.js";
 import { renderPrdSummary } from "../shared/prd-round.js";
@@ -22,7 +23,7 @@ import {
   VERDICT_CONTEXT,
 } from "../shared/record.js";
 import { reviewThreads } from "../shared/review-findings.js";
-import { renderReviewPost, verdictRow, type FollowUp, type ReviewBodyParts } from "../shared/review-output.js";
+import { REVIEW_BODY_LIMIT, renderReviewPost, ReviewBodyTooLarge, verdictRow, type FollowUp, type ReviewBodyParts } from "../shared/review-output.js";
 import { closingReply, githubReason } from "../shared/review-verification.js";
 import { roundHeader } from "../shared/round-header.js";
 import { handOverParsers, MAX_RESOLUTIONS, type PrSummary, type VerdictHandOver } from "./hand-over.js";
@@ -76,6 +77,7 @@ export const publish = async (
     COMMANDS["review:publish"].inputs.REVIEW_DIR,
     inputs.REVIEW_DIR,
     handOverParsers({ pr, threads: threadIds }),
+    { server: inputs.GITHUB_SERVER_URL },
   );
   const findings = handOver["findings.json"];
   const resolutions = handOver["thread_resolutions.json"];
@@ -90,7 +92,7 @@ export const publish = async (
   }
 
   const runUrl = workflowRunUrl(inputs);
-  const parts: Omit<ReviewBodyParts, "closed"> = {
+  const uncut: Omit<ReviewBodyParts, "closed"> = {
     ...body,
     ...(header === undefined ? {} : { header: roundHeader(header.scope, "review", header.number) }),
     ...(historyUnreadable === undefined
@@ -104,6 +106,17 @@ export const publish = async (
   const threads: readonly ReviewThread[] = reviewThreads(findings);
   // The body as it reads where every closure holds, rendered now so that one
   // which cannot be made to fit stops the command before it resolves a thread.
+  // Its prose is cut first where it alone is what does not fit (#391), the
+  // same way for both renders, so the loop's own text is never what is cut.
+  const { part } = fitting((cut) => {
+    try {
+      return renderReviewPost({ ...withProse(uncut, cut), closed: threadIds, log: undefined }).body;
+    } catch (error) {
+      if (error instanceof ReviewBodyTooLarge) return " ".repeat(REVIEW_BODY_LIMIT + 1);
+      throw error;
+    }
+  }, REVIEW_BODY_LIMIT);
+  const parts = withProse(uncut, part);
   renderReviewPost({ ...parts, closed: threadIds, log: undefined });
 
   const { workflow } = io.writers(LIMITS);
@@ -220,6 +233,23 @@ export const publish = async (
   await postVerdict(workflow, reviewed, { ...verdict, fixRound }, verdictRow(verdict.verdict, body.cause), url);
 };
 
+/** `parts` with the agent's three prose fields passed through `part`: what the review body cuts to fit (#391). */
+const withProse = <P extends Pick<ReviewBodyParts, "assessment" | "needsYou" | "howChecked">>(parts: P, part: (text: Cleaned) => Cleaned): P => ({
+  ...parts,
+  ...(parts.assessment === undefined ? {} : { assessment: part(parts.assessment as Cleaned) }),
+  ...(parts.needsYou === undefined ? {} : { needsYou: part(parts.needsYou as Cleaned) }),
+  ...(parts.howChecked === undefined ? {} : { howChecked: part(parts.howChecked as Cleaned) }),
+});
+
+/**
+ * What the summary leaves of GitHub's limit on a body for the loop's own lines
+ * written after it (#391): the status line this command writes next, and on a
+ * PRD PR the progress list the advance rewrites. Both are the loop's, so they
+ * are never cut, and a summary that took the whole limit would leave them a
+ * write GitHub refuses.
+ */
+const LOOP_LINES_RESERVE = 8_192;
+
 /**
  * The title and the summary block, in one edit against the body as it stands
  * now, not as the review read it. A review spends minutes waiting on CI, and
@@ -248,30 +278,39 @@ const writeSummary = async (
   followUps: readonly FollowUp[],
 ): Promise<void> => {
   const evidence = { ci: summary.ci, head, testSketches: summary.testSketches };
-  const text = summary.final
-    ? renderPrdSummary({
-        outcome: summary.summary,
-        danger: summary.danger,
-        slices: summary.prd.criteria,
-        followUps,
-        ...(summary.prd.redTests === undefined ? {} : { redTests: { slices: summary.prd.redTests.slices } }),
-        evidence,
-      })
-    : summary.summary === undefined
-      ? undefined
-      : `${withEvidence(summary.summary, summary.redCheck, evidence)}\n\n${renderMergeDanger(summary.danger, followUps)}`;
-  const block = text === undefined ? undefined : summaryBlock(text, head, summary.final);
+  // The block with the agent's summary passed through `part`, which the body
+  // it is spliced into cuts to fit GitHub's limit (#391).
+  const whole = summary;
+  const blockWith = (part: (text: Cleaned) => Cleaned): string | undefined => {
+    const summary: PrSummary = whole.summary === undefined ? whole : { ...whole, summary: part(whole.summary as Cleaned) };
+    const text = summary.final
+      ? renderPrdSummary({
+          outcome: summary.summary,
+          danger: summary.danger,
+          slices: summary.prd.criteria,
+          followUps,
+          ...(summary.prd.redTests === undefined ? {} : { redTests: { slices: summary.prd.redTests.slices } }),
+          evidence,
+        })
+      : summary.summary === undefined
+        ? undefined
+        : `${withEvidence(summary.summary, summary.redCheck, evidence)}\n\n${renderMergeDanger(summary.danger, followUps)}`;
+    return text === undefined ? undefined : summaryBlock(text, head, summary.final);
+  };
+  const block = blockWith((text) => text);
 
   let broken = false;
   const body = (live: string): string | undefined => {
     let written = live;
     if (block !== undefined) {
-      const spliced = spliceBlock(live, { start: SUMMARY_START, end: SUMMARY_END }, block, "append");
-      if (spliced === undefined) {
+      const markers = { start: SUMMARY_START, end: SUMMARY_END };
+      if (spliceBlock(live, markers, block, "append") === undefined) {
         broken = true;
         return undefined;
       }
-      written = spliced;
+      // Every byte outside the block is kept, so only the summary is cut, and
+      // to leave room for the loop's own lines written into the body after it.
+      written = fitted((part) => spliceBlock(live, markers, blockWith(part) ?? "", "append") ?? live, BODY_LIMIT - LOOP_LINES_RESERVE);
     }
     return summary.final ? (dropBlock(written, { start: DRAFT_NOTE_START, end: DRAFT_NOTE_END }) ?? written) : written;
   };

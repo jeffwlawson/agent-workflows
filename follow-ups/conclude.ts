@@ -1,3 +1,4 @@
+import { fitted, type Cleaned } from "../shared/clean.js";
 import type { Limits } from "../engine/writer.js";
 import { describe, pullRequestNumber, tolerated } from "../shared/command-helpers.js";
 import type { CommandIo } from "../shared/command-io.js";
@@ -50,7 +51,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
 
   const { workflow } = io.writers(LIMITS);
   await tolerated(`Could not post the failure comment on #${pr}.`, () =>
-    workflow.comment(pr, followUpsStoppedComment(sentenceOf(reason), inputs.RUN_URL)),
+    workflow.comment(pr, fitted((part) => followUpsStoppedComment(sentenceOf(part(reason as Cleaned)), inputs.RUN_URL))),
   );
 };
 
@@ -61,7 +62,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
  */
 const readReason = (inputs: Inputs): string | undefined => {
   try {
-    return readDirectory(COMMANDS["follow-ups:conclude"].inputs.FILE_DIR, inputs.FILE_DIR, { "failure_reason.txt": text })[
+    return readDirectory(COMMANDS["follow-ups:conclude"].inputs.FILE_DIR, inputs.FILE_DIR, { "failure_reason.txt": text }, { server: inputs.GITHUB_SERVER_URL })[
       "failure_reason.txt"
     ];
   } catch (error) {

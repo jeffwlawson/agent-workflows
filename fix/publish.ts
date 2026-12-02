@@ -65,7 +65,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const handOver = readDirectory(
     COMMANDS["fix:publish"].inputs.FIX_DIR,
     inputs.FIX_DIR,
-    handOverParsers({ threads, comments: new Set(comments.map((comment) => comment.id)), rescueBranch: inputs.RESCUE_REF }),
+    handOverParsers({ threads, comments: new Set(comments.map((comment) => comment.id)), rescueRef: inputs.RESCUE_REF }),
     { server: inputs.GITHUB_SERVER_URL },
   );
   const bundled = readDirectory(COMMANDS["fix:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
@@ -263,10 +263,10 @@ const STATUSES = ["addressed", "declined"] as const;
 const handOverParsers = (known: {
   readonly threads: ReadonlySet<string>;
   readonly comments: ReadonlySet<string>;
-  readonly rescueBranch: string;
+  readonly rescueRef: string;
 }) => ({
   "nothing_to_do.txt": present,
-  "rescue_ignored.json": rescueIgnored(known.rescueBranch),
+  "rescue_ignored.json": rescueIgnored(known.rescueRef),
   "round_header.txt": ((value, at, context) => matching(ROUND_HEADER, "a round header")(String(value).trim(), at, context)) satisfies Parser<string>,
   "thread_outcomes.json": json(
     list(

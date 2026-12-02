@@ -36,10 +36,10 @@ export const SNAPSHOT = json(
  * PRD branch moved since it was saved (#303), which has to be this PRD's,
  * and the commit it moved past.
  */
-export const rescueIgnored = (rescueBranch: string) =>
+export const rescueIgnored = (rescueRef: string) =>
   json(
     object({
-      branch: target(new Set([rescueBranch]), `this PRD's rescue ref, \`${rescueBranch}\``),
+      branch: target(new Set([rescueRef]), `this PRD's rescue ref, \`${rescueRef}\``),
       movedPast: matching(/[0-9a-f]{40}/, "a full commit id"),
     }),
   );

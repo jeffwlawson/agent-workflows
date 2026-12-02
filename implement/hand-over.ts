@@ -16,10 +16,10 @@ export const present: Parser<true> = () => true;
  * base moved since it was saved (#270), which has to be this issue's, and the
  * commit it moved past.
  */
-export const rescueIgnored = (rescueBranch: string) =>
+export const rescueIgnored = (rescueRef: string) =>
   json(
     object({
-      branch: target(new Set([rescueBranch]), `this issue's rescue ref, \`${rescueBranch}\``),
+      branch: target(new Set([rescueRef]), `this issue's rescue ref, \`${rescueRef}\``),
       movedPast: matching(/[0-9a-f]{40}/, "a full commit id"),
     }),
   );

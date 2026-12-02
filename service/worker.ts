@@ -1516,7 +1516,7 @@ type JobResult = "success" | "failure" | "cancelled" | "skipped";
 const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> => {
   const { note, limit, outputDir, checkout, ask, run, runAgent, setup, notStarted, done } = startRun(job, edges);
   const publishCheckout = path.join(edges.runDir, "publish-checkout");
-  const rescueBranch = fixRescueRef(job.pr);
+  const rescueRef = fixRescueRef(job.pr);
 
   /** What every phase of this job is told: the pull request, and the loop's account, the App's login (spec §4.1). */
   const common = {
@@ -1596,7 +1596,7 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
     if (going() && read !== undefined) {
       const prepared = await run(
         "fix:prepare",
-        { ...common, GH_TOKEN: read, CHECKOUT: checkout, RESCUE_REF: rescueBranch },
+        { ...common, GH_TOKEN: read, CHECKOUT: checkout, RESCUE_REF: rescueRef },
         edges.runDir,
         agentLimit.signal,
       );
@@ -1626,7 +1626,7 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
           GH_TOKEN: runnerToken,
           ...job.variables,
           BASE_REF: job.baseRef,
-          RESCUE_REF: rescueBranch,
+          RESCUE_REF: rescueRef,
         },
         checkout,
         agentLimit.signal,
@@ -1691,7 +1691,7 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
         LOOP_TOKEN: push,
         LOOP_TOKEN_SOURCE: TOKEN_SOURCE,
         HEAD_SHA: job.headSha,
-        RESCUE_REF: rescueBranch,
+        RESCUE_REF: rescueRef,
         AGENT_RESULT: agent.result,
         CHECKOUT: publishCheckout,
         // The gate job's `allow-protected` (#891), as its glue copies it.
@@ -1726,7 +1726,7 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
       LOOP_TOKEN: concluding,
       LOOP_TOKEN_SOURCE: TOKEN_SOURCE,
       HEAD_SHA: job.headSha,
-      RESCUE_REF: rescueBranch,
+      RESCUE_REF: rescueRef,
       CHECKOUT: publishCheckout,
       REFUSED: refused,
       GATE_RESULT: gateResult,
@@ -2101,7 +2101,7 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
   const { note, limit, outputDir, checkout, ask, run, runAgent, setup, notStarted, done } = started;
   const publishCheckout = path.join(edges.runDir, "publish-checkout");
   const runUrl = serviceRunUrl(job.appLogin, job.id);
-  const rescueBranch = issueRescueRef(job.issue);
+  const rescueRef = issueRescueRef(job.issue);
   /**
    * The base branch by its name, as each of the reusable's jobs checks it
    * out, into `dir`, with `token`: `implement:prepare` and
@@ -2196,7 +2196,7 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
       // rescue ref.
       const prepared = await run(
         "implement:prepare",
-        { ...common, GH_TOKEN: read, CHECKOUT: checkout, BRANCH: branch, BASE_SHA: base, RESCUE_REF: rescueBranch },
+        { ...common, GH_TOKEN: read, CHECKOUT: checkout, BRANCH: branch, BASE_SHA: base, RESCUE_REF: rescueRef },
         edges.runDir,
         agentLimit.signal,
       );
@@ -2226,7 +2226,7 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
           GH_TOKEN: runnerToken,
           ...job.variables,
           BRANCH: branch,
-          RESCUE_REF: rescueBranch,
+          RESCUE_REF: rescueRef,
         },
         checkout,
         agentLimit.signal,
@@ -2297,7 +2297,7 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
           BRANCH_TIP: gate["tip"],
           // The gate job's `allow-protected` (#891), as its glue copies it.
           ALLOW_PROTECTED: gate["allowProtected"],
-          RESCUE_REF: rescueBranch,
+          RESCUE_REF: rescueRef,
           CHECKOUT: publishCheckout,
           BUNDLE_DIR: bundleDir,
         },
@@ -2331,7 +2331,7 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
       LOOP_TOKEN: push,
       LOOP_TOKEN_SOURCE: push === undefined ? undefined : TOKEN_SOURCE,
       CHECKOUT: publishCheckout,
-      RESCUE_REF: rescueBranch,
+      RESCUE_REF: rescueRef,
       BRANCH: branch,
       BASE_SHA: base,
       REFUSED: refused,
@@ -2421,7 +2421,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
   const { note, limit, outputDir, checkout, ask, run, runAgent, setup, notStarted, done } = started ?? startRun(job, edges);
   const catchUpCheckout = path.join(edges.runDir, "catch-up-checkout");
   const publishCheckout = path.join(edges.runDir, "publish-checkout");
-  const rescueBranch = prdRescueRef(job.issue);
+  const rescueRef = prdRescueRef(job.issue);
 
   /** What every phase of this job is told: the parent, its base, the run's link, and the loop's account, the App's login (spec §4.1). */
   const common = {
@@ -2598,7 +2598,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
       // branch and the rescue ref.
       const prepared = await run(
         "implement-prd:prepare",
-        { ...common, GH_TOKEN: read, CHECKOUT: checkout, PRD_BRANCH: prdBranch, PRD_TIP: prdTip, BASE_SHA: head, SUB: sub, RESCUE_REF: rescueBranch },
+        { ...common, GH_TOKEN: read, CHECKOUT: checkout, PRD_BRANCH: prdBranch, PRD_TIP: prdTip, BASE_SHA: head, SUB: sub, RESCUE_REF: rescueRef },
         edges.runDir,
         agentLimit.signal,
       );
@@ -2630,7 +2630,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
           BRANCH: prdBranch,
           SUB_NUMBER: sub,
           SUB_TITLE: slice.title,
-          RESCUE_REF: rescueBranch,
+          RESCUE_REF: rescueRef,
         },
         checkout,
         agentLimit.signal,
@@ -2712,7 +2712,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
         LANDED: gate["landed"],
         BASE_SHA: head,
         SUB: sub,
-        RESCUE_REF: rescueBranch,
+        RESCUE_REF: rescueRef,
         // The gate job's `allow-protected` (#891), as its glue copies it.
         ALLOW_PROTECTED: gate["allowProtected"],
       },
@@ -2745,7 +2745,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
       LOOP_TOKEN: push,
       LOOP_TOKEN_SOURCE: push === undefined ? undefined : TOKEN_SOURCE,
       CHECKOUT: publishCheckout,
-      RESCUE_REF: rescueBranch,
+      RESCUE_REF: rescueRef,
       REFUSED: refused,
       BUILD: build,
       FINISHING: finishing,

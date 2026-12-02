@@ -52,7 +52,7 @@ interface Published {
  * earlier failed run left, and a push someone else made during the run is
  * refused rather than overwritten.
  *
- * **The rescue branch is deleted once the pull request is open** (#270),
+ * **The rescue ref is deleted once the pull request is open** (#270),
  * leased on its tip as read: the commits a run resumed from are in what it
  * pushed, and a rescue left behind is one the next run would set aside. Not
  * between the push and the open: an open that fails sends the retry back to
@@ -142,7 +142,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   // failed open leaves `published.json` with no `pr`, the retry cuts `BRANCH`
   // afresh at the base and pushes over it, and the rescue is then the one
   // copy of those commits (#270).
-  await deleteRescue(io, loop, inputs.RESCUE_BRANCH);
+  await deleteRescue(io, loop, inputs.RESCUE_REF);
 
   // Step 3: the success outcome, said on the issue with the run link (#205),
   // before the review is asked for. A warning where it cannot be posted: the
@@ -236,14 +236,14 @@ const requestReview = async (inputs: Inputs, io: Io, issue: number, pr: number, 
 };
 
 /**
- * The rescue branch, deleted under a lease on its tip as read here, so one
+ * The rescue ref, deleted under a lease on its tip as read here, so one
  * rewritten during the run is not removed. Never stops the command: a branch
  * left behind is set aside by the next run, whose base has moved past it.
  */
 const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void> => {
   let tip: string;
   try {
-    tip = await io.github.branchTip(rescue);
+    tip = await io.github.refTip(rescue);
   } catch (error) {
     if (error instanceof GitHubError && error.status === 404) {
       console.log(`No ${rescue} to delete.`);
@@ -254,14 +254,14 @@ const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void>
   }
   const deleted = await tolerated(
     inWriteLog(`Could not delete ${rescue}. The next run sets it aside; delete it by hand.`),
-    () => loop.deleteRef({ ref: `refs/heads/${rescue}`, lease: { tip } }),
+    () => loop.deleteRef({ ref: rescue, lease: { tip } }),
   );
   if (deleted) console.log(`Deleted ${rescue}: this run succeeded.`);
 };
 
 /**
  * What `implement:publish` may write, and how many of each (ADR 0005): one
- * push, the rescue branch's deletion, one pull request and one
+ * push, the rescue ref's deletion, one pull request and one
  * `agent:review`, with the loop's token; the link on the issue; and two
  * label removals, `agent:implement` off the issue and `agent:review` off the
  * pull request before it goes on. Anything else is refused and stops it.

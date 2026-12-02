@@ -747,6 +747,15 @@ describe("githubReader", () => {
     expect(sent).toEqual([{ rest: { method: "GET", path: "/repos/o/r/git/ref/heads/agent/issue-1-a%23b" } }]);
   });
 
+  /** A ref outside `refs/heads/` (#924), which the branches API does not list, read by its full name. */
+  it("reads any full ref's tip from the repository's refs", async () => {
+    const { transport, sent } = recording(() => ({ ref: "refs/agent-rescue/fix-7", object: { sha: SHA } }));
+
+    expect(await githubReader(REPO, transport).refTip("refs/agent-rescue/fix-7#b")).toBe(SHA);
+    expect(sent).toEqual([{ rest: { method: "GET", path: "/repos/o/r/git/ref/agent-rescue/fix-7%23b" } }]);
+    await expect(githubReader(REPO, transport).refTip("agent-rescue/fix-7")).rejects.toThrow("not a full ref name");
+  });
+
   it("reads an issue's parent, sub-issue count and labels in one query", async () => {
     const { transport, sent } = recording(() => ({
       repository: { issue: { parent: { number: 3 }, subIssues: { totalCount: 2 }, labels: { nodes: [{ name: "bug" }, { name: "wayfinder:map" }] } } },

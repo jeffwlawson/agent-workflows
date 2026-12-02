@@ -4,14 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitFetcher } from "../engine/git.js";
-import { ignoredNote, keepSetAside, rescueRef, resumeFromRescue, resumeSection, setAsideBranch } from "../shared/rescue.js";
+import { checkRescueRef, ignoredNote, keepSetAside, rescueCompareUrl, rescueHowTo, rescueRef, resumeFromRescue, resumeSection, setAsideRef } from "../shared/rescue.js";
 import { fakeGitHub, fakeWriters, type FakeGitHub } from "./engine/fakes.js";
 import { SUBPROCESS_TIMEOUT } from "../vitest.config.js";
 
 /**
  * The runner's half of rescue and resume (#303), against real git: a
  * repository standing in for the agent's checkout, at the head the run
- * started from, with the rescue branch fetched where the workflow fetches it.
+ * started from, with the rescue ref fetched where the workflow fetches it.
  *
  * Skipped where `git` is not on PATH.
  */
@@ -21,7 +21,7 @@ const CAN_RUN = spawnSync("git", ["--version"], { timeout: SUBPROCESS_TIMEOUT })
 /** A few git spawns to build the repository, and the helper's own. */
 const CEILING = 12 * SUBPROCESS_TIMEOUT;
 
-const BRANCH = "agent/rescue/fix-12";
+const BRANCH = "refs/agent-rescue/fix-12";
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "test",
@@ -98,7 +98,7 @@ describe.skipIf(!CAN_RUN)("resumeFromRescue", () => {
   );
 
   it(
-    "does nothing where there is no rescue branch",
+    "does nothing where there is no rescue ref",
     () => {
       const { dir, head } = checkout();
       process.chdir(dir);
@@ -175,17 +175,17 @@ describe.each([
 
   it("has a place for the resume section, which its runner fills", () => {
     expect(text).toContain("{{RESUME}}");
-    expect(fs.readFileSync(runner, "utf8")).toContain("RESUME: resumeSection(resume, RESCUE_BRANCH)");
+    expect(fs.readFileSync(runner, "utf8")).toContain("RESUME: resumeSection(resume, RESCUE_REF)");
   });
 });
 
 /**
- * A set-aside rescue kept on a branch of its own (#578) before a stopped run
+ * A set-aside rescue kept on a ref of its own (#578) before a stopped run
  * pushes over it: fetched from the remote into a ref of the job's own, then
- * pushed to the side branch under `{ absent: true }`, with the loop's token.
+ * pushed to the side ref under `{ absent: true }`, with the loop's token.
  */
 describe("keepSetAside", () => {
-  const RESCUE = "agent/rescue/issue-135";
+  const RESCUE = "refs/agent-rescue/issue-135";
   const TIP = "c".repeat(40);
   const SIDE = `${RESCUE}-set-aside-ccccccc`;
   let github: FakeGitHub;
@@ -218,17 +218,17 @@ describe("keepSetAside", () => {
     return { kept: await keepSetAside(fetcher, made.writers.loop, RESCUE, TIP), made };
   };
 
-  it("names the side branch after the rescue and the first 7 of the tip", () => {
-    expect(setAsideBranch(RESCUE, TIP)).toBe(SIDE);
-    expect(SIDE).toMatch(/^[a-z0-9/-]+$/);
+  it("names the side ref after the rescue and the first 7 of the tip, under refs/agent-rescue/ with it (#924)", () => {
+    expect(setAsideRef(RESCUE, TIP)).toBe(SIDE);
+    expect(SIDE).toMatch(/^refs\/agent-rescue\/[a-z0-9-]+$/);
   });
 
-  it("fetches the rescue into a ref of its own, then pushes it to the side branch, new", async () => {
+  it("fetches the rescue into a ref of its own, then pushes it to the side ref, new", async () => {
     const { kept, made } = await keep();
 
-    expect(kept).toEqual({ kind: "kept", branch: SIDE });
-    expect(fetched).toEqual([{ ref: `refs/heads/${RESCUE}`, into: `refs/set-aside/${RESCUE}` }]);
-    expect(made.writes.map((w) => w.args)).toEqual([[{ ref: `refs/heads/${SIDE}`, commit: TIP, lease: { absent: true } }]]);
+    expect(kept).toEqual({ kind: "kept", ref: SIDE });
+    expect(fetched).toEqual([{ ref: RESCUE, into: "refs/set-aside/issue-135" }]);
+    expect(made.writes.map((w) => w.args)).toEqual([[{ ref: SIDE, commit: TIP, lease: { absent: true } }]]);
     expect(github.branches.get(SIDE)).toBe(TIP);
     expect(github.branches.get(RESCUE)).toBe(TIP);
   });
@@ -236,7 +236,7 @@ describe("keepSetAside", () => {
   it("keeps it again on a rerun that finds the side branch already holding it", async () => {
     github.branches.set(SIDE, TIP);
 
-    expect((await keep()).kept).toEqual({ kind: "kept", branch: SIDE });
+    expect((await keep()).kept).toEqual({ kind: "kept", ref: SIDE });
   });
 
   it("does not clobber a side branch holding something else", async () => {
@@ -244,7 +244,7 @@ describe("keepSetAside", () => {
 
     const { kept } = await keep();
 
-    expect(kept).toEqual({ kind: "unkept", branch: SIDE, why: "GitHub refused the push, and the workflow run's log says why." });
+    expect(kept).toEqual({ kind: "unkept", ref: SIDE, why: "GitHub refused the push, and the workflow run's log says why." });
     expect(github.branches.get(SIDE)).toBe("e".repeat(40));
   });
 
@@ -253,7 +253,7 @@ describe("keepSetAside", () => {
 
     const { kept } = await keep();
 
-    expect(kept).toEqual({ kind: "unkept", branch: SIDE, why: "GitHub refused the push, and the workflow run's log says why." });
+    expect(kept).toEqual({ kind: "unkept", ref: SIDE, why: "GitHub refused the push, and the workflow run's log says why." });
     expect(github.branches.has(SIDE)).toBe(false);
   });
 
@@ -262,7 +262,7 @@ describe("keepSetAside", () => {
 
     const { kept, made } = await keep();
 
-    expect(kept).toEqual({ kind: "unkept", branch: SIDE, why: "it could not be fetched, and the workflow run's log says why." });
+    expect(kept).toEqual({ kind: "unkept", ref: SIDE, why: "it could not be fetched, and the workflow run's log says why." });
     expect(made.writes).toEqual([]);
     expect(logged.some((line) => line.startsWith(`::warning::Could not fetch ${RESCUE}`))).toBe(true);
   });
@@ -273,7 +273,44 @@ describe("keepSetAside", () => {
 
     const { kept, made } = await keep();
 
-    expect(kept).toEqual({ kind: "unkept", branch: SIDE, why: `the branch moved since this run set it aside, to ${moved}.` });
+    expect(kept).toEqual({ kind: "unkept", ref: SIDE, why: `the rescue moved since this run set it aside, to ${moved}.` });
     expect(made.writes).toEqual([]);
+  });
+});
+
+/**
+ * Where a rescue lives (#924): under `refs/agent-rescue/`, which no workflow
+ * runs on a push to, and never a branch; and what a stop comment tells a
+ * maintainer about it.
+ */
+describe("the rescue ref", () => {
+  it("takes a ref under refs/agent-rescue/ and fetches it to refs/rescue/", () => {
+    expect(checkRescueRef("refs/agent-rescue/fix-12")).toBe("refs/agent-rescue/fix-12");
+    expect(rescueRef("refs/agent-rescue/fix-12")).toBe("refs/rescue/fix-12");
+  });
+
+  it.each(["agent/rescue/fix-12", "refs/heads/agent/rescue/fix-12", "refs/agent-rescue/", "refs/agent-rescue/../heads/x", "refs/tags/fix-12"])(
+    "refuses %s, which a push could start a workflow run from",
+    (ref) => {
+      expect(() => checkRescueRef(ref)).toThrow("not a ref under `refs/agent-rescue/`");
+      expect(() => rescueRef(ref)).toThrow("not a ref under `refs/agent-rescue/`");
+    },
+  );
+
+  it("links the rescued commits' diff by sha, and nothing without a server and a repository", () => {
+    expect(rescueCompareUrl("https://github.com", "o/r", "a".repeat(40), "b".repeat(40))).toBe(`https://github.com/o/r/compare/${"a".repeat(40)}...${"b".repeat(40)}`);
+    expect(rescueCompareUrl("", "o/r", "a", "b")).toBeUndefined();
+    expect(rescueCompareUrl("https://github.com", "", "a", "b")).toBeUndefined();
+  });
+
+  it("says how to fetch, list and delete it, and that the branch list does not show it", () => {
+    const howTo = rescueHowTo("refs/agent-rescue/issue-5");
+
+    expect(howTo).toContain("no workflow runs from it");
+    expect(howTo).toContain("the branch list does not show it");
+    expect(howTo).toContain("`git fetch origin refs/agent-rescue/issue-5`");
+    expect(howTo).toContain("`git ls-remote origin 'refs/agent-rescue/*'`");
+    expect(howTo).toContain("`git push origin :refs/agent-rescue/issue-5`");
+    expect(howTo).not.toContain("\u2014");
   });
 });

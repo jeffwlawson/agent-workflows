@@ -569,8 +569,10 @@ jobs:
       BASE_REF: ${{ inputs.default-branch }}
       # Where a run of this PRD that stopped before it finished left its
       # commits, and where this one looks for them (#303). Fixed, so the retry
-      # finds it by name: the publish job names the same branch.
-      RESCUE_BRANCH: agent/rescue/prd-${{ github.event.issue.number }}
+      # finds it by name: the publish job names the same ref.
+      # A ref, never a branch (#924): a push to a branch would run the
+      # workflow files in the rescued commits, which publish may have refused.
+      RESCUE_REF: refs/agent-rescue/prd-${{ github.event.issue.number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
 
@@ -629,7 +631,7 @@ jobs:
       # The PRD branch again, as `catch_up` left it: checked out at the tip
       # that job left it at, with the default branch merged in where it had
       # moved, or cut from the base branch where there was none, and fetched
-      # with the job's read token where it exists. And the rescue branch an
+      # with the job's read token where it exists. And the rescue ref an
       # earlier run left (#303), where there is one, fetched to `refs/rescue/`
       # for the runner to resume from: outside `refs/remotes/`, so the agent's
       # git counts rescued commits as this run's. **An unreadable
@@ -887,7 +889,7 @@ jobs:
       # Unmarked: the `Agent-Slice` trailer is `implement-prd:publish`'s to
       # write, in the publish job, where the agent cannot reach it (#502).
       # `always()` (#303): a run that failed, was cancelled or timed out hands
-      # its commits over too, for `publish` to rescue to a side branch rather
+      # its commits over too, for `publish` to rescue to a ref rather
       # than push; the run that resumes from them pushes them, marked.
       # No commits is no bundle, which `publish` reads as nothing to push or
       # rescue. From the install above, by its path, run from `RUNNER_TEMP`
@@ -989,7 +991,9 @@ jobs:
       ISSUE_TITLE: ${{ github.event.issue.title }}
       BASE_REF: ${{ inputs.default-branch }}
       # The agent's job's, which it looks for to resume from (#303).
-      RESCUE_BRANCH: agent/rescue/prd-${{ github.event.issue.number }}
+      # A ref, never a branch (#924): a push to a branch would run the
+      # workflow files in the rescued commits, which publish may have refused.
+      RESCUE_REF: refs/agent-rescue/prd-${{ github.event.issue.number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1084,7 +1088,7 @@ jobs:
       # nor the default branch, so a default-branch commit the agent merged in
       # keeps its identity; the marked head pushed with the loop's token,
       # **leased** on that tip, so a push someone made to the PRD branch during
-      # the run is refused rather than overwritten; and the rescue branch
+      # the run is refused rather than overwritten; and the rescue ref
       # deleted, leased on its tip as read. Then, on a build and on a run that
       # only opens a missing PRD PR, the PRD PR: the one open from the PRD
       # branch reused, its progress list and status line rendered from data
@@ -1137,7 +1141,7 @@ jobs:
 
       # **Every ending, success included** (#505): the rescue the runner set
       # aside, said on the PRD (#303); a stopped build's commits rescued to
-      # the rescue branch, leased on its tip, where nothing was pushed to the
+      # the rescue ref, leased on its tip, where nothing was pushed to the
       # PRD branch; the failure comment with the reason and the retry the
       # ending calls for (#220, #253), naming the sub-issue or the hand-over;
       # `agent:implement` off wherever the gate decided the run was its own

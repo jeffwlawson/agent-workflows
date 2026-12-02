@@ -22,7 +22,7 @@ type Io = CheckoutIo<Declared["outputs"]>;
 
 /**
  * `fix:publish` (#468): the publish job's success arm, as a command. It
- * pushes the agent's commits, deletes the rescue branch, replies to the
+ * pushes the agent's commits, deletes the rescue ref, replies to the
  * threads, posts the conversation record, the top-level comments and the
  * out-of-scope notes, and then asks for the re-review or marks the pull
  * request ready, in that order and with the text the loop has always posted.
@@ -65,7 +65,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const handOver = readDirectory(
     COMMANDS["fix:publish"].inputs.FIX_DIR,
     inputs.FIX_DIR,
-    handOverParsers({ threads, comments: new Set(comments.map((comment) => comment.id)), rescueBranch: inputs.RESCUE_BRANCH }),
+    handOverParsers({ threads, comments: new Set(comments.map((comment) => comment.id)), rescueBranch: inputs.RESCUE_REF }),
     { server: inputs.GITHUB_SERVER_URL },
   );
   const bundled = readDirectory(COMMANDS["fix:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
@@ -97,7 +97,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const record = (): void => io.outputs.writeJson("published.json", state);
   record();
 
-  // Step 1: a rescue branch the runner set aside because the pull request's
+  // Step 1: a rescue ref the runner set aside because the pull request's
   // head moved since it was saved (#303), said however the run ended, so work
   // nobody built on is not dropped silently.
   // Recorded once it went up, so `fix:conclude` says it wherever this did not.
@@ -153,9 +153,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     console.log(`Pushed ${tip} to ${branch}.`);
   }
 
-  // Step 4: a run that succeeded leaves no rescue branch behind (#303),
+  // Step 4: a run that succeeded leaves no rescue ref behind (#303),
   // whether it resumed from it or set it aside.
-  await deleteRescue(io, workflow, inputs.RESCUE_BRANCH);
+  await deleteRescue(io, workflow, inputs.RESCUE_REF);
 
   // Step 5: a reply in every thread the agent reported on, resolving **none**
   // of them (#111, and #109 decision 1). A thread closes when a review has read
@@ -289,14 +289,14 @@ const handOverParsers = (known: {
 });
 
 /**
- * The rescue branch, deleted under a lease on its tip as read here, so one
+ * The rescue ref, deleted under a lease on its tip as read here, so one
  * rewritten during the run is not removed. Never stops the command: a branch
  * left behind is set aside by the next run, whose head has moved past it.
  */
 const deleteRescue = async (io: Io, workflow: Writer, rescue: string): Promise<void> => {
   let tip: string;
   try {
-    tip = await io.github.branchTip(rescue);
+    tip = await io.github.refTip(rescue);
   } catch (error) {
     if (error instanceof GitHubError && error.status === 404) {
       console.log(`No ${rescue} to delete.`);
@@ -307,7 +307,7 @@ const deleteRescue = async (io: Io, workflow: Writer, rescue: string): Promise<v
   }
   const deleted = await tolerated(
     inWriteLog(`Could not delete ${rescue}. The next run sets it aside; delete it by hand.`),
-    () => workflow.deleteRef({ ref: `refs/heads/${rescue}`, lease: { tip } }),
+    () => workflow.deleteRef({ ref: rescue, lease: { tip } }),
   );
   if (deleted) console.log(`Deleted ${rescue}: this run succeeded.`);
 };

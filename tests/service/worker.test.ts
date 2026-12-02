@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SANDBOX_WORKTREE } from "../../engine/bwrap-args.js";
 import { CI_WAIT_SECONDS } from "../../review/collect-checks.js";
-import { issueRescueBranch } from "../../shared/record.js";
+import { issueRescueRef } from "../../shared/record.js";
 import {
   DEFAULT_FIX_MINUTES,
   DEFAULT_REVIEW_MINUTES,
@@ -998,7 +998,7 @@ describe("the repository's setup, as a phase primitive", () => {
 });
 
 const FIX_JOB: FixJob = { ...JOB, workflow: "fix" };
-const RESCUE = "agent/rescue/fix-7";
+const RESCUE = "refs/agent-rescue/fix-7";
 
 /** The files each fix subcommand writes on a round that goes ahead and pushes. */
 const FIX_ORDINARY: Readonly<Partial<Record<Subcommand, Canned>>> = {
@@ -1090,19 +1090,19 @@ describe("the worker's fix job, on a round that goes ahead", () => {
     await runJob({ ...FIX_JOB, variables: { ...FIX_JOB.variables, AGENT_MODEL_FIX: "a-fix-model" } }, s.edges);
 
     expect(s.env("fix:gate")).toMatchObject({ GH_REPO: "owner/repo", PR_NUMBER: "7", BRANCH: "agent/issue-7-a-thing", HEAD_SHA: HEAD, PR_STATE: "open", PR_MERGED: "false" });
-    expect(s.env("fix:prepare")).toMatchObject({ GH_REPO: "owner/repo", RESCUE_BRANCH: RESCUE });
+    expect(s.env("fix:prepare")).toMatchObject({ GH_REPO: "owner/repo", RESCUE_REF: RESCUE });
     expect(s.env("fix")).toMatchObject({
       ...AGENT,
       PR_NUMBER: "7",
       BRANCH: "agent/issue-7-a-thing",
       BASE_REF: "main",
-      RESCUE_BRANCH: RESCUE,
+      RESCUE_REF: RESCUE,
       AGENT_MODEL: "a-model",
       AGENT_MODEL_FIX: "a-fix-model",
       AGENT_LOOP_LOGINS: "loop-app[bot]",
     });
     expect(s.env("fix:bundle")).toMatchObject({ BRANCH: "agent/issue-7-a-thing", HEAD_SHA: HEAD });
-    expect(s.env("fix:publish")).toMatchObject({ PR_NUMBER: "7", BRANCH: "agent/issue-7-a-thing", HEAD_SHA: HEAD, RESCUE_BRANCH: RESCUE, AGENT_RESULT: "success" });
+    expect(s.env("fix:publish")).toMatchObject({ PR_NUMBER: "7", BRANCH: "agent/issue-7-a-thing", HEAD_SHA: HEAD, RESCUE_REF: RESCUE, AGENT_RESULT: "success" });
     // The gate's permission for protected paths (#891), handed on as the reusable's glue does.
     expect(s.env("fix:publish")["ALLOW_PROTECTED"]).toBe("true");
     // No Actions run to link to.
@@ -1210,7 +1210,7 @@ describe("the worker's fix job, where its agent's job fails", () => {
   });
 
   it("starts no runner where prepare failed, and leaves its reason where conclude reads it", async () => {
-    const reason = "Couldn't check whether an earlier run left commits on `agent/rescue/fix-7`, so this run stopped rather than start over without them.";
+    const reason = "Couldn't check whether an earlier run left commits on `refs/agent-rescue/fix-7`, so this run stopped rather than start over without them.";
     const s = setup({ ...FIX_ORDINARY, "fix:prepare": { exit: 1, files: { "failure_reason.txt": reason } } });
     await runJob(FIX_JOB, s.edges);
 
@@ -1340,25 +1340,25 @@ describe("the worker's fix job, where its agent's job runs past its time limit",
 
 /**
  * Rescue (#303) runs unchanged on the worker's checkout: a stopped round's
- * bundle reaches `fix:conclude`, which pushes it to the rescue branch with the
+ * bundle reaches `fix:conclude`, which pushes it to the rescue ref with the
  * `push` token, and the next round's `fix:prepare` fetches that branch into
  * its own checkout before the runner starts.
  */
 describe("the worker's fix job, rescuing a stopped round", () => {
-  it("hands conclude the stopped round's bundle, the rescue branch and a token that pushes, and the next round's prepare the same branch", async () => {
+  it("hands conclude the stopped round's bundle, the rescue ref and a token that pushes, and the next round's prepare the same branch", async () => {
     const stopped = setup({ ...FIX_ORDINARY, fix: { hangs: true } }, { minuteMs: 5 });
     await runJob(FIX_JOB, stopped.edges);
 
     const concluded = stopped.env("fix:conclude");
     expect(fs.existsSync(path.join(concluded["BUNDLE_DIR"]!, "branch.bundle"))).toBe(true);
-    expect(concluded).toMatchObject({ RESCUE_BRANCH: RESCUE, LOOP_TOKEN: "push-token-4", MINT_OUTCOME: "success", AGENT_RESULT: "cancelled" });
+    expect(concluded).toMatchObject({ RESCUE_REF: RESCUE, LOOP_TOKEN: "push-token-4", MINT_OUTCOME: "success", AGENT_RESULT: "cancelled" });
 
     const next = setup(FIX_ORDINARY);
     await runJob({ ...FIX_JOB, id: "job-2" }, next.edges);
 
-    expect(next.env("fix:prepare")).toMatchObject({ RESCUE_BRANCH: RESCUE, CHECKOUT: path.join(next.runDir, "checkout") });
+    expect(next.env("fix:prepare")).toMatchObject({ RESCUE_REF: RESCUE, CHECKOUT: path.join(next.runDir, "checkout") });
     expect(next.events.indexOf("fix:prepare")).toBeLessThan(next.events.indexOf("fix"));
-    expect(next.env("fix")["RESCUE_BRANCH"]).toBe(RESCUE);
+    expect(next.env("fix")["RESCUE_REF"]).toBe(RESCUE);
   });
 });
 
@@ -1975,8 +1975,8 @@ describe("the worker's implement job, on a run that goes ahead", () => {
 
     const issue = { GH_REPO: "owner/repo", ISSUE_NUMBER: "12" };
     expect(s.env("implement:gate")).toMatchObject({ ...issue, ISSUE_TITLE: "Add a thing", ISSUE_STATE: "open", BASE_REF: "main", RUN_URL });
-    const rescue = { RESCUE_BRANCH: "agent/rescue/issue-12" };
-    expect(issueRescueBranch(12)).toBe(rescue.RESCUE_BRANCH);
+    const rescue = { RESCUE_REF: "refs/agent-rescue/issue-12" };
+    expect(issueRescueRef(12)).toBe(rescue.RESCUE_REF);
     expect(s.env("implement:prepare")).toMatchObject({ GH_REPO: "owner/repo", BRANCH, BASE_REF: "main", BASE_SHA: BASE, ...rescue });
     expect(s.env("implement")).toMatchObject({
       ...AGENT,
@@ -2215,7 +2215,7 @@ describe("the worker's implement job, where it stops", () => {
   });
 
   /** #270: as the bundle step's `always()`, so a stopped run's commits reach conclude's rescue. */
-  it("still bundles where the runner failed, and hands conclude the bundle, the rescue branch and the push token", async () => {
+  it("still bundles where the runner failed, and hands conclude the bundle, the rescue ref and the push token", async () => {
     const s = setup({ ...IMPLEMENT_ORDINARY, implement: { exit: 1 } });
     await runJob(IMPLEMENT_JOB, s.edges);
 
@@ -2223,7 +2223,7 @@ describe("the worker's implement job, where it stops", () => {
     expect(s.env("implement:conclude")).toMatchObject({
       AGENT_RESULT: "failure",
       BUNDLE_DIR: s.env("implement:bundle")["OUTPUT_DIR"],
-      RESCUE_BRANCH: "agent/rescue/issue-12",
+      RESCUE_REF: "refs/agent-rescue/issue-12",
       LOOP_TOKEN: "push-token-4",
       CHECKOUT: path.join(s.runDir, "publish-checkout"),
     });
@@ -2339,7 +2339,7 @@ const PRD_BRANCH = "agent/prd-12-build-the-chain";
 const PRD_TIP = "d".repeat(40);
 /** The tip the catch-up left the PRD branch at: its merge of the base. */
 const CAUGHT_UP = "9".repeat(40);
-const PRD_RESCUE = "agent/rescue/prd-12";
+const PRD_RESCUE = "refs/agent-rescue/prd-12";
 
 /** What `implement-prd:gate` writes where it claims the run and decides `decision`. */
 const prdGate = (decision: "build" | "open-only" | "finishing"): Canned => ({
@@ -2453,7 +2453,7 @@ describe("the worker's implement-prd job, on a build", () => {
     const gateDir = s.env("implement-prd:gate")["OUTPUT_DIR"];
     expect(s.env("implement-prd:gate")).toMatchObject({ ...parent, ISSUE_TITLE: "Build the chain", ISSUE_STATE: "open", BASE_REF: "main", RUN_URL });
     expect(s.env("implement-prd:catch-up")).toMatchObject({ ...parent, BASE_REF: "main", PRD_BRANCH, PRD_TIP, PRD_PR: "30", SUB: "21" });
-    expect(s.env("implement-prd:prepare")).toMatchObject({ PRD_BRANCH, PRD_TIP, BASE_SHA: CAUGHT_UP, SUB: "21", RESCUE_BRANCH: PRD_RESCUE });
+    expect(s.env("implement-prd:prepare")).toMatchObject({ PRD_BRANCH, PRD_TIP, BASE_SHA: CAUGHT_UP, SUB: "21", RESCUE_REF: PRD_RESCUE });
     expect(s.env("implement-prd")).toMatchObject({
       ...AGENT,
       ...parent,
@@ -2462,7 +2462,7 @@ describe("the worker's implement-prd job, on a build", () => {
       SUB_TITLE: "Second slice",
       BRANCH: PRD_BRANCH,
       BASE_REF: "main",
-      RESCUE_BRANCH: PRD_RESCUE,
+      RESCUE_REF: PRD_RESCUE,
       AGENT_MODEL: "a-model",
       AGENT_MODEL_IMPLEMENT_PRD: "a-chain-model",
       AGENT_LOOP_LOGINS: "loop-app[bot]",
@@ -2481,7 +2481,7 @@ describe("the worker's implement-prd job, on a build", () => {
       LANDED: "1",
       BASE_SHA: CAUGHT_UP,
       SUB: "21",
-      RESCUE_BRANCH: PRD_RESCUE,
+      RESCUE_REF: PRD_RESCUE,
       ALLOW_PROTECTED: "false",
       GATE_DIR: gateDir,
       BUNDLE_DIR: s.env("implement-prd:bundle")["OUTPUT_DIR"],
@@ -2496,7 +2496,7 @@ describe("the worker's implement-prd job, on a build", () => {
     expect(s.env("implement-prd:conclude")).toMatchObject({
       ISSUE_NUMBER: "12",
       RUN_URL,
-      RESCUE_BRANCH: PRD_RESCUE,
+      RESCUE_REF: PRD_RESCUE,
       REFUSED: "false",
       BUILD: "true",
       FINISHING: "false",

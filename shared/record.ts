@@ -516,27 +516,39 @@ export const ISSUE_BRANCH_PREFIX = "agent/issue-";
 export const issueBranch = (issue: number, title: string): string => `${ISSUE_BRANCH_PREFIX}${issue}-${slugOf(title)}`;
 
 /**
+ * The namespace every rescue is saved under (#924): a ref outside
+ * `refs/heads/` and `refs/tags/`, so saving one fires no workflow. A push to a
+ * branch runs the workflow files as they are in the pushed commit wherever a
+ * workflow runs `on: push` with no branch filter, and the loop's App token
+ * starts runs, so a rescue on a branch could run the very workflow change
+ * publish refused. A push here starts no `push`, `create` or `delete` run,
+ * shows in no branch list, and is still fetched, compared and deleted by name.
+ * A plain clone does not fetch it.
+ */
+export const RESCUE_REF_PREFIX = "refs/agent-rescue/";
+
+/**
  * Where a stopped fix run on pull request `pr` leaves its commits, its
- * `RESCUE_BRANCH`: `agent/rescue/fix-<pr>`, as `fix.yml` names it for its
+ * `RESCUE_REF`: `refs/agent-rescue/fix-<pr>`, as `fix.yml` names it for its
  * steps. The service's fix job names it from here.
  */
-export const fixRescueBranch = (pr: number): string => `agent/rescue/fix-${pr}`;
+export const fixRescueRef = (pr: number): string => `${RESCUE_REF_PREFIX}fix-${pr}`;
 
 /**
  * Where a stopped implement run on issue `issue` leaves its commits, its
- * `RESCUE_BRANCH`: `agent/rescue/issue-<issue>`, as `implement.yml` names it
+ * `RESCUE_REF`: `refs/agent-rescue/issue-<issue>`, as `implement.yml` names it
  * for its steps (#270). Keyed to the number alone, so a retitled issue, whose
  * own branch is named afresh, still finds it. The service's implement job
  * names it from here.
  */
-export const issueRescueBranch = (issue: number): string => `agent/rescue/issue-${issue}`;
+export const issueRescueRef = (issue: number): string => `${RESCUE_REF_PREFIX}issue-${issue}`;
 
 /**
  * Where a stopped implement-prd run on PRD parent `parent` leaves its commits,
- * its `RESCUE_BRANCH`: `agent/rescue/prd-<parent>`, as `implement-prd.yml`
+ * its `RESCUE_REF`: `refs/agent-rescue/prd-<parent>`, as `implement-prd.yml`
  * names it for its steps. The service's implement-prd job names it from here.
  */
-export const prdRescueBranch = (parent: number): string => `agent/rescue/prd-${parent}`;
+export const prdRescueRef = (parent: number): string => `${RESCUE_REF_PREFIX}prd-${parent}`;
 
 /**
  * The stable half of every PRD branch of parent `parent`, `agent/prd-<parent>-`,

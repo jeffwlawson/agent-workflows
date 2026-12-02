@@ -71,7 +71,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Loop's identity | Who the loop's writes are made as: its App, then `AGENT_PAT`, then the workflow token, chosen by the token resolver. | | [The loop's identity](#the-loops-identity) |
 | Base-controlled | `pull_request_target` reads workflow YAML from the default branch while checking out the PR head. | `@main` in a `uses:` | [Base-controlled](#base-controlled-and-what-that-now-depends-on) |
 | Pin | The version in the YAML that takes the reusable and the package from one release. | | [The version pin](#the-version-pin-keeps-two-halves-in-step) |
-| `self-check`, rescue branch | Two invariants nothing fails on: the job id the CI wait excludes, and the branch a stopped run's commits are kept on. | | [Invariants with no runtime symptom](#invariants-with-no-runtime-symptom) |
+| `self-check`, rescue ref | Two invariants nothing fails on: the job id the CI wait excludes, and the ref a stopped run's commits are kept on. | | [Invariants with no runtime symptom](#invariants-with-no-runtime-symptom) |
 | Domain model | This file, which every runner prompt reads by name; the prompts themselves name no domain. | `GLOSSARY.md` | [The prompts name no domain](#the-prompts-name-no-domain) |
 
 ## What this is
@@ -978,8 +978,10 @@ The bundle check (`shared/bundle.ts`) is what stands between the agent's commits
 and four of its refusals are about what the commits say rather than whether they are the branch:
 a secret (#890), a **protected path** and an **unconditional test skip** (#891), and a **closing
 keyword** (#391). The last three are a push's alone; a stopped run's rescue is never refused for
-them, since nothing runs from a rescue branch, nothing merges it, and its commits are worth a human's
-look.
+them, since nothing runs from a rescue ref, nothing merges it, and its commits are worth a human's
+look. Nothing runs from it because it is not a branch (#924): a push to a branch runs that commit's
+workflow files wherever a workflow runs `on: push` unfiltered, so a rescue lives under
+`refs/agent-rescue/`, where a push fires no workflow at all.
 
 A protected path is one whose change runs outside the agent's sandbox: `.github/workflows/` and
 `.github/actions/` run with the repository's secrets on the next event, and `.claude/` holds the
@@ -1092,10 +1094,17 @@ The ones worth knowing because nothing fails when they break:
   timeout from a hand cancel by how long the job ran, off a clock its first step starts. Before that
   a timed-out run posted nothing, while the `always()` cleanup still took the label marking the run
   off.
-- **A stopped fix, implement-prd or implement run keeps its commits on a rescue branch** (#303,
-  #270): `agent/rescue/fix-<pr>`, `agent/rescue/prd-<parent>` or `agent/rescue/issue-<n>`, never the
+- **A stopped fix, implement-prd or implement run keeps its commits on a rescue ref** (#303,
+  #270): `refs/agent-rescue/fix-<pr>`, `refs/agent-rescue/prd-<parent>` or `refs/agent-rescue/issue-<n>`, never the
   branch the pull request tracks, or will, since a commit there would stand on its head unverified
-  and with no verdict. Implement's is keyed to the issue's number, not its branch, so a retitled
+  and with no verdict. **It is a ref outside `refs/heads/`, not a branch** (#924, [ADR 0016](./docs/adr/0016-a-rescue-is-a-ref-not-a-branch.md)): a push to any
+  branch runs the workflow files in the pushed commit where a workflow runs `on: push` with no
+  filter, with the repository's secrets, so a refused workflow edit saved on a branch would run. A
+  push under `refs/agent-rescue/` fires no `push`, `create` or `delete` run (probed on #924), shows in
+  no branch list or plain clone, and is still fetched, compared by sha and deleted by name; the stop
+  comment says how. A set-aside rescue kept before it is overwritten (#578) is kept beside it, as
+  `<rescue>-set-aside-<sha7>`. Its tip is read with the git refs API, since the branches API does
+  not list it. Implement's is keyed to the issue's number, not its branch, so a retitled
   issue still resumes from it. The next run of the label resumes from it where it still builds on
   the head that run starts from (for implement, the base), sets it aside (and says so) where it
   does not, and a run that succeeds deletes it either way, except a fix run with

@@ -44,7 +44,7 @@ const BRANCH = INPUTS.BRANCH;
  * Where a run of this pull request that stopped before it finished left its
  * commits (#303), and where this one looks for them to resume from.
  */
-const RESCUE_BRANCH = INPUTS.RESCUE_BRANCH;
+const RESCUE_REF = INPUTS.RESCUE_REF;
 
 /**
  * The header this run's top-level comments open with (#298): which slice and
@@ -121,12 +121,12 @@ try {
   // head this run was started for. Set aside, and said so on the pull
   // request by `fix:publish`, where the head moved since they were saved:
   // handed over as the branch and its tip, the commit this run moved past.
-  const resume = resumeFromRescue(RESCUE_BRANCH);
+  const resume = resumeFromRescue(RESCUE_REF);
   if (resume.kind === "resumed") {
-    console.log(`Resuming from ${resume.commits} commit(s) an earlier run saved on ${RESCUE_BRANCH}.`);
+    console.log(`Resuming from ${resume.commits} commit(s) an earlier run saved on ${RESCUE_REF}.`);
   } else if (resume.kind === "ignored") {
-    console.log(`::warning::${RESCUE_BRANCH} was saved on an older head of ${BRANCH}, so this run starts fresh.`);
-    writeJson("rescue_ignored.json", { branch: RESCUE_BRANCH, movedPast: git(["rev-parse", rescueRef(RESCUE_BRANCH)]).trim() });
+    console.log(`::warning::${RESCUE_REF} was saved on an older head of ${BRANCH}, so this run starts fresh.`);
+    writeJson("rescue_ignored.json", { branch: RESCUE_REF, movedPast: git(["rev-parse", rescueRef(RESCUE_REF)]).trim() });
   }
 
   // The diff of the files the open findings name, and a stat of the rest
@@ -163,7 +163,7 @@ try {
       MINOR_FINDINGS: renderMinorFindingsForFix(feedback.minorFindings),
       DIFF_SCOPE: renderFixDiffScope(fixDiff, INPUTS.BASE_REF),
       PR_DIFF: fixDiff.diff,
-      RESUME: resumeSection(resume, RESCUE_BRANCH),
+      RESUME: resumeSection(resume, RESCUE_REF),
     },
     output: sandcastle.Output.object({ tag: "output", schema: fixOutputSchema }),
     extractionPrompt: fs.readFileSync(path.join(import.meta.dirname, "extraction.md"), "utf8"),

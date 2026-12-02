@@ -677,7 +677,7 @@ checkout is made with, to post the round's ending without a rescue. For update-b
 for `update-branch:bundle`; and `push` for `update-branch:publish` and `update-branch:conclude`, with
 `write` for conclude where `push` is refused, as fix's. For implement: `write` for
 `implement:gate`, which posts its refusals and the start comment and probes the label; `read` for
-the checkout of the base and `implement:prepare`, which fetches a stopped run's rescue branch, and
+the checkout of the base and `implement:prepare`, which fetches a stopped run's rescue ref, and
 a fresh `read` for the runner; none for `implement:bundle`; and `push` for the publish checkout,
 `implement:publish` and `implement:conclude`, with `write` for the checkout and conclude where
 `push` is refused, to post the run's ending without a rescue. For implement-prd: `write` for `implement-prd:gate`; `push` for
@@ -835,10 +835,10 @@ run and re-review on lows alone. Like every other variable, an organization one 
 repository is read where the repository sets none.
 
 A fix job runs `fix:gate`, then the agent's job: the checkout of the head the label's event named,
-with the base, `fix:prepare`, which fetches a stopped round's rescue branch into it, the setup, the
+with the base, `fix:prepare`, which fetches a stopped round's rescue ref into it, the setup, the
 runner, and `fix:bundle`, however those ended. Then, in a checkout of the head of its own, as
 `fix.yml`'s publish job makes, `fix:publish` pushes the agent's commits and asks for the re-review, and `fix:conclude` ends the round, pushing a stopped round's commits to
-`agent/rescue/fix-<n>` for the next round to resume from. The checkout keeps no token in its
+`refs/agent-rescue/fix-<n>` for the next round to resume from. The checkout keeps no token in its
 configuration: each command is handed its token in its environment. Every checkout the worker
 makes fetches the head, the base and every tag the repository has, the tags `fetch-depth: 0` gives
 on Actions, so a verify command that reads a release by its tag (a version check, `git describe`)
@@ -866,12 +866,12 @@ turn, so the board shows it once and no second job waits out its build to stand 
 the job ends failed, saying the sub-issues changed and to remove `agent:implement` and add it
 again; nothing was written. Where it claimed the run, the agent's job checks out the commit the gate read the
 default branch at, and runs `implement:prepare`, which creates the agent's branch there and fetches
-a stopped run's rescue branch, the setup, the runner, and `implement:bundle`, however those ended.
+a stopped run's rescue ref, the setup, the runner, and `implement:bundle`, however those ended.
 Where they succeeded, `implement:publish`, in a checkout of the base of its own, pushes the branch,
-opens the draft pull request as the App, deletes the rescue branch, links it on the issue and adds
+opens the draft pull request as the App, deletes the rescue ref, links it on the issue and adds
 `agent:review` as the App, which the dispatcher answers as the App's own label: the pull request
 then flows into review. `implement:conclude` ends every run, in the same checkout, pushing a stopped
-run's commits to `agent/rescue/issue-<n>` for the next run to resume from. The service
+run's commits to `refs/agent-rescue/issue-<n>` for the next run to resume from. The service
 has no run page, so the link the implement commands give where Actions links its workflow run (the
 start comment, the pull request's frame, the link on the issue and the failure comment) is the
 App's own page with the job's id in its fragment, `https://github.com/apps/<slug>#job-<id>`
@@ -886,13 +886,13 @@ build** runs the catch-up first, in a checkout of the default branch of its own:
 pushes it, or parks the chain on a conflict, naming `agent:update-branch`. Unless it parked or
 failed, the agent's job checks out the default branch, as `implement-prd.yml`'s does, and runs
 `implement-prd:prepare`, which checks the PRD branch out at the tip the catch-up left and fetches a
-stopped run's rescue branch, the setup, the runner, and
+stopped run's rescue ref, the setup, the runner, and
 `implement-prd:bundle`, however those ended. Where they succeeded, `implement-prd:publish` marks the
 slice's commits, pushes them to the PRD branch, opens or reuses the PRD PR and adds `agent:review`
 as the App. **A run that only opens a missing PRD PR**, and **the finishing run**, which hands the
 PRD PR over, run neither the catch-up nor the agent's job: publish does their work alone.
 `implement-prd:conclude` ends every run the gate did not refuse, pushing a stopped build's commits
-to `agent/rescue/prd-<parent>` for the next run to resume from.
+to `refs/agent-rescue/prd-<parent>` for the next run to resume from.
 
 A follow-ups job runs `follow-ups:file`, then `follow-ups:conclude` however it ended, told whether
 it failed or timed out, and nothing else: no checkout, no setup and no agent. `follow-ups:file`

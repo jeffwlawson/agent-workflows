@@ -5,30 +5,48 @@ import { WriteFailed, type Writer } from "../engine/writer.js";
 import { describe, inWriteLog } from "./command-helpers.js";
 import { clean, onServer } from "./clean.js";
 import { git } from "./common.js";
+import { RESCUE_REF_PREFIX } from "./record.js";
 import { NOT_REPEATED, type SecretFound } from "./secrets.js";
 
 /**
  * Rescue and resume (#303): a fix, implement-prd or implement (#270) run that
  * stops before it finishes (its time limit, a cancel, a failure) leaves the
- * commits it made on a side branch with a fixed name, and the next run of the
- * same label starts from them where they still build on the head it starts
- * from.
+ * commits it made on a ref with a fixed name, `RESCUE_REF`, and the next run
+ * of the same label starts from them where they still build on the head it
+ * starts from. The ref is under `refs/agent-rescue/`, never a branch (#924):
+ * a push there fires no workflow, so commits publish refused, a workflow edit
+ * among them, cannot run by being saved.
  *
  * The publish job pushes the rescue and deletes it; the agent's job fetches it
  * to `rescueRef(branch)`, and the runner decides here whether to build on it.
  */
 
 /**
- * Where the agent's job fetches the rescue branch to. Outside `refs/remotes/`
- * on purpose: a rescued commit was never pushed anywhere it counts, so it is
- * the resuming run's, and `implement-prd:publish` marks it as that run's
- * slice's (#502).
- * The workflows name the same ref, and a test holds them equal.
+ * `rescue` itself, where it is under `refs/agent-rescue/` (#924), and a
+ * sentence thrown otherwise: a rescue anywhere else, a branch above all, could
+ * fire a workflow when it is pushed, so none is fetched from or pushed there.
  */
-export const rescueRef = (branch: string): string => `refs/rescue/${branch}`;
+export const checkRescueRef = (rescue: string): string => {
+  const name = rescue.slice(RESCUE_REF_PREFIX.length);
+  if (!rescue.startsWith(RESCUE_REF_PREFIX) || name === "" || name.split("/").includes("..")) {
+    throw new Error(
+      `RESCUE_REF is ${JSON.stringify(rescue)}, which is not a ref under \`${RESCUE_REF_PREFIX}\`, so no rescue was read or saved there: a rescue anywhere else could start a workflow run when it is pushed.`,
+    );
+  }
+  return rescue;
+};
 
 /**
- * The agent's job's half (#303): the rescue branch `branch`, where an earlier
+ * Where the agent's job fetches the rescue `rescue` to: `refs/rescue/<name>`,
+ * with `<name>` what follows `refs/agent-rescue/`. Outside `refs/remotes/` on
+ * purpose: a rescued commit was never pushed anywhere it counts, so it is the
+ * resuming run's, and `implement-prd:publish` marks it as that run's slice's
+ * (#502).
+ */
+export const rescueRef = (rescue: string): string => `refs/rescue/${checkRescueRef(rescue).slice(RESCUE_REF_PREFIX.length)}`;
+
+/**
+ * The agent's job's half (#303): the rescue ref `branch`, where an earlier
  * stopped run left one, fetched into the checkout as `rescueRef(branch)` for
  * the runner to resume from, as `fix:prepare`, `implement-prd:prepare` and
  * `implement:prepare` fetch it. The runner decides whether it still builds on
@@ -36,13 +54,15 @@ export const rescueRef = (branch: string): string => `refs/rescue/${branch}`;
  *
  * **An unreadable answer stops the run**, rather than reading as "no
  * rescue": a run that started over without the rescue, and succeeded, would
- * delete it. So a 404 for the branch is the one answer that is "none", and any
+ * delete it. So a 404 for the ref is the one answer that is "none", and any
  * other failure to read its tip, or to fetch a rescue that is there, throws a
- * sentence.
+ * sentence. The tip is read as a ref, not a branch: the branches API does not
+ * list a ref under `refs/agent-rescue/`.
  */
 export const fetchRescue = async (github: GitHubReader, fetcher: GitFetcher, branch: string): Promise<void> => {
+  const local = rescueRef(branch);
   try {
-    await github.branchTip(branch);
+    await github.refTip(branch);
   } catch (error) {
     if (error instanceof GitHubError && error.status === 404) {
       console.log(`No ${branch}, so there is nothing to resume from.`);
@@ -55,7 +75,7 @@ export const fetchRescue = async (github: GitHubReader, fetcher: GitFetcher, bra
     );
   }
   try {
-    await fetcher.fetchRef(`refs/heads/${branch}`, rescueRef(branch));
+    await fetcher.fetchRef(branch, local);
   } catch (error) {
     throw new Error(
       `Couldn't fetch \`${branch}\`, which an earlier run left, so this run stopped rather than start over without it: ${describe(error)}`,
@@ -65,9 +85,9 @@ export const fetchRescue = async (github: GitHubReader, fetcher: GitFetcher, bra
   console.log(`Fetched ${branch}, which an earlier run left, for the runner to resume from.`);
 };
 
-/** What the runner did with the rescue branch, if there was one. */
+/** What the runner did with the rescue, if there was one. */
 export type Resume =
-  /** No rescue branch, or one holding nothing the head does not already have. */
+  /** No rescue, or one holding nothing the head does not already have. */
   | { readonly kind: "none" }
   /** Built on the head this run started from, and fast-forwarded onto. */
   | { readonly kind: "resumed"; readonly commits: number }
@@ -84,7 +104,7 @@ const succeeds = (args: readonly string[]): boolean => {
 };
 
 /**
- * Move `HEAD` onto the rescue branch's commits where they still build on it.
+ * Move `HEAD` onto the rescue's commits where they still build on it.
  *
  * "Still builds on it" is ancestry: the head this run started from is in the
  * rescue's history. A rescue saved before the head moved does not have the
@@ -132,15 +152,43 @@ export const resumeSection = (resume: Resume, branch: string): string =>
 export const ignoredNote = (label: string, branch: string, moved: string): string =>
   `**\`${label}\` started fresh:** An earlier run saved its unfinished commits on \`${branch}\`, ` +
   `but ${moved} has moved since, so this run did not build on them. ` +
-  "The branch is deleted once a run succeeds.\n";
+  "The rescue is deleted once a run succeeds.\n";
 
 /**
- * The branch a set-aside rescue is kept on before a stopped run's own commits
- * replace it (#578): the rescue's name, which is a valid ref, with a suffix
- * that keeps it one, and the first 7 of the tip it keeps, so a second
- * set-aside rescue gets a branch of its own.
+ * The ref a set-aside rescue is kept on before a stopped run's own commits
+ * replace it (#578): the rescue's full ref, with a suffix that keeps it one,
+ * and the first 7 of the tip it keeps, so a second set-aside rescue gets a ref
+ * of its own. Under `refs/agent-rescue/` with the rescue, so keeping it fires
+ * no workflow either (#924).
  */
-export const setAsideBranch = (rescue: string, tip: string): string => `${rescue}-set-aside-${tip.slice(0, 7)}`;
+export const setAsideRef = (rescue: string, tip: string): string => `${checkRescueRef(rescue)}-set-aside-${tip.slice(0, 7)}`;
+
+/**
+ * How a maintainer finds and deletes the rescue ref `ref` (#924), as a stop
+ * comment closes with it: the ref is in no branch list and in no plain clone,
+ * so the comment says how to list it and how to delete it.
+ */
+export const rescueHowTo = (ref: string): string =>
+  `It is a ref, not a branch, so no workflow runs from it and the branch list does not show it: ` +
+  `\`git fetch origin ${ref}\` fetches it, \`git ls-remote origin '${RESCUE_REF_PREFIX}*'\` lists every saved rescue, and \`git push origin :${ref}\` deletes this one.`;
+
+/**
+ * Where a stopped run's rescued commits can be read (#924): the compare page
+ * from `from`, the commit they build on, to `tip`, on `server`'s `repo`. A ref
+ * outside `refs/heads/` has no branch page, but its commits compare by sha.
+ * `undefined` where there is no server or repository to link, as on the
+ * service, which sets neither.
+ */
+export const rescueCompareUrl = (server: string, repo: string, from: string, tip: string): string | undefined =>
+  server === "" || repo === "" ? undefined : `${server.replace(/\/+$/, "")}/${repo}/compare/${from}...${tip}`;
+
+/**
+ * Where a stop comment says a stopped run's commits are saved (#924): on
+ * `rescue`, linked to their diff where `compare` is a link, then how to list
+ * and delete the ref.
+ */
+export const savedOn = (rescue: string, compare: string | undefined): string =>
+  `Its commits so far are saved on \`${rescue}\`${compare === undefined ? "" : ` ([see them](${compare}))`}`;
 
 /**
  * Why a stopped run's commits went unsaved where its set-aside rescue was kept
@@ -149,7 +197,7 @@ export const setAsideBranch = (rescue: string, tip: string): string => `${rescue
  * earlier commits are not taken for lost with the run's.
  */
 export const unpushedButKept = (side: string): string =>
-  `GitHub refused the push, and the workflow run's log says why. The earlier commits this run set aside there are kept on \`${side}\`; delete it once you are done with them.`;
+  `GitHub refused the push, and the workflow run's log says why. The earlier commits this run set aside there are kept on \`${side}\`; delete it with \`git push origin :${side}\` once you are done with them.`;
 
 /**
  * Why a stopped run's commits went unsaved where the bundle check found what
@@ -162,53 +210,53 @@ export const unpushedButKept = (side: string): string =>
 export const unsavedForSecret = (refused: SecretFound, server: string): string =>
   // The places name the agent's own paths, so the sentence is cleaned as
   // every other text a comment carries from the agent is (#895).
-  clean(`they hold what reads as a credential, ${refused.found}, so they were pushed to no branch. ${NOT_REPEATED}`, onServer(server));
+  clean(`they hold what reads as a credential, ${refused.found}, so they were pushed nowhere. ${NOT_REPEATED}`, onServer(server));
 
 /** Where the agent's job fetches a set-aside rescue to before it keeps it: a ref of its own, outside `refs/heads/`. */
-const setAsideRef = (rescue: string): string => `refs/set-aside/${rescue}`;
+const setAsideLocal = (rescue: string): string => `refs/set-aside/${rescue.slice(RESCUE_REF_PREFIX.length)}`;
 
 /**
- * What became of a set-aside rescue: kept on `branch`, or not, with `why` the
- * clause a comment gives for it after "could not be kept on `<branch>`:".
+ * What became of a set-aside rescue: kept on `ref`, or not, with `why` the
+ * clause a comment gives for it after "could not be kept on `<ref>`:".
  */
-export type Kept = { readonly kind: "kept"; readonly branch: string } | { readonly kind: "unkept"; readonly branch: string; readonly why: string };
+export type Kept = { readonly kind: "kept"; readonly ref: string } | { readonly kind: "unkept"; readonly ref: string; readonly why: string };
 
 /**
- * **A set-aside rescue kept on a branch of its own** (#578), before a stopped
+ * **A set-aside rescue kept on a ref of its own** (#578), before a stopped
  * run pushes its own commits over it: the runner set the rescue at `tip`
  * aside, so the run's commits do not hold it, and overwriting it would leave
- * its commits on no branch.
+ * its commits on no ref.
  *
  * The rescue is fetched from the remote first, since the push sends a commit
  * the checkout must hold, and what is there must still be `tip`: a rescue that
  * moved or went since it was set aside is not what this run set aside, and is
- * not kept in its place. The side branch is pushed under `{ absent: true }`,
+ * not kept in its place. The side ref, under `refs/agent-rescue/` (#924), is pushed under `{ absent: true }`,
  * so a rerun cannot clobber one; a rerun that finds it already at `tip` has
  * nothing to push. With `writer`, the loop's token, since the commits may
- * touch a workflow file. A person deletes the side branch.
+ * touch a workflow file. A person deletes the side ref.
  *
  * Only a refused push is caught: anything else is our own bug, and throws.
  */
 export const keepSetAside = async (fetcher: GitFetcher, writer: Writer, rescue: string, tip: string): Promise<Kept> => {
-  const branch = setAsideBranch(rescue, tip);
+  const ref = setAsideRef(rescue, tip);
   let fetched: string;
   try {
-    fetched = await fetcher.fetchRef(`refs/heads/${rescue}`, setAsideRef(rescue));
+    fetched = await fetcher.fetchRef(rescue, setAsideLocal(rescue));
   } catch (error) {
-    console.log(`::warning::Could not fetch ${rescue} to keep it on ${branch}: ${describe(error)}`);
-    return { kind: "unkept", branch, why: "it could not be fetched, and the workflow run's log says why." };
+    console.log(`::warning::Could not fetch ${rescue} to keep it on ${ref}: ${describe(error)}`);
+    return { kind: "unkept", ref, why: "it could not be fetched, and the workflow run's log says why." };
   }
   if (fetched !== tip) {
-    console.log(`::warning::${rescue} is at ${fetched}, not at ${tip}, which this run set aside, so it was not kept on ${branch}.`);
-    return { kind: "unkept", branch, why: `the branch moved since this run set it aside, to ${fetched}.` };
+    console.log(`::warning::${rescue} is at ${fetched}, not at ${tip}, which this run set aside, so it was not kept on ${ref}.`);
+    return { kind: "unkept", ref, why: `the rescue moved since this run set it aside, to ${fetched}.` };
   }
   try {
-    await writer.pushRef({ ref: `refs/heads/${branch}`, commit: tip, lease: { absent: true } });
+    await writer.pushRef({ ref, commit: tip, lease: { absent: true } });
   } catch (error) {
     if (!(error instanceof WriteFailed)) throw error;
-    console.log(`::warning::${inWriteLog(`Could not push ${rescue}'s set-aside commits to ${branch}.`)}`);
-    return { kind: "unkept", branch, why: "GitHub refused the push, and the workflow run's log says why." };
+    console.log(`::warning::${inWriteLog(`Could not push ${rescue}'s set-aside commits to ${ref}.`)}`);
+    return { kind: "unkept", ref, why: "GitHub refused the push, and the workflow run's log says why." };
   }
-  console.log(`Kept the commits set aside on ${rescue}, up to ${tip}, on ${branch}.`);
-  return { kind: "kept", branch };
+  console.log(`Kept the commits set aside on ${rescue}, up to ${tip}, on ${ref}.`);
+  return { kind: "kept", ref };
 };

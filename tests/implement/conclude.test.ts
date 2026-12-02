@@ -10,7 +10,7 @@ import type { BundleHead, GitFetcher } from "../../engine/git.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { BLOCKED_LABEL, IMPLEMENT_LABEL } from "../../shared/record.js";
-import { ignoredNote } from "../../shared/rescue.js";
+import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
 
@@ -34,7 +34,7 @@ const ISSUE = 135;
 const PR = 152;
 const RUN_URL = "https://github.com/acme/widgets/actions/runs/1";
 const BRANCH = "agent/issue-135-add-a-widget";
-const RESCUE = `agent/rescue/issue-${ISSUE}`;
+const RESCUE = `refs/agent-rescue/issue-${ISSUE}`;
 /** The commit the gate read `main` at. */
 const BASE = "b".repeat(40);
 /** The agent's last commit, the bundle's one tip. */
@@ -98,6 +98,7 @@ const bundled = (): void => put("bundle", "branch.bundle", "a bundle");
 /** A run that finished, implement:publish included. */
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   GITHUB_SERVER_URL: "",
+  GITHUB_REPOSITORY: "",
   OUTPUT_DIR: path.join(root, "out"),
   GH_REPO: "acme/widgets",
   GH_TOKEN: "workflow-token",
@@ -108,7 +109,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   ISSUE_NUMBER: String(ISSUE),
   BASE_REF: "main",
   RUN_URL,
-  RESCUE_BRANCH: RESCUE,
+  RESCUE_REF: RESCUE,
   CHECKOUT: "/checkout",
   BRANCH,
   BASE_SHA: BASE,
@@ -161,7 +162,7 @@ const run = async (inputs: Inputs = INPUTS()): Promise<void> => {
       ...fakeReader(github).reader,
       ...(tipFails
         ? {
-            branchTip: async () => {
+            refTip: async () => {
               throw new GitHubError("GET branches failed", 502);
             },
           }
@@ -597,7 +598,7 @@ describe("implement:conclude takes the trigger label off however a decided run e
 });
 
 /**
- * A stopped run's commits (#270), kept on the issue's rescue branch rather
+ * A stopped run's commits (#270), kept on the issue's rescue ref rather
  * than lost with the agent's runner: never `BRANCH`, no pull request, no
  * review, and no label beyond the failure path's. The comment names the
  * rescue and says re-adding the label resumes from it.
@@ -607,20 +608,33 @@ describe("implement:conclude rescues a stopped run's commits to a side branch", 
     ["timed out", AGENT("cancelled", { TIMED_OUT: "true" })],
     ["was cancelled", AGENT("cancelled")],
     ["failed", AGENT("failure")],
-  ] as const)("pushes the commits of a run that %s to the rescue branch, and nothing else", async (_name, over) => {
+  ] as const)("pushes the commits of a run that %s to the rescue ref, and nothing else", async (_name, over) => {
     bundled();
 
     await run(INPUTS(over));
 
     expect(github.branches.get(RESCUE)).toBe(TIP);
     expect(github.branches.has(BRANCH)).toBe(false);
-    expect(made?.writes[0]?.args).toEqual([{ ref: `refs/heads/${RESCUE}`, commit: TIP, lease: { absent: true } }]);
+    expect(made?.writes[0]?.args).toEqual([{ ref: `${RESCUE}`, commit: TIP, lease: { absent: true } }]);
     expect(made?.writes.map((w) => `${w.token} ${w.type}`)[0]).toBe("loop pushRef");
     expect(writes().slice(1)).toEqual(STOPPED_WRITES);
     expect(github.pullRequests.size).toBe(0);
     expect(comment()).toMatch(STOPPED);
-    expect(comment()).toContain(`· Its commits so far are saved on \`${RESCUE}\`. To resume from them, add \`agent:implement\`.\n`);
+    expect(comment()).toContain(`· Its commits so far are saved on \`${RESCUE}\`. To resume from them, add \`agent:implement\`. ${rescueHowTo(RESCUE)}\n`);
     expect(logged).toContain(`Rescued the agent's commits, up to ${TIP}, to ${RESCUE}.`);
+  });
+
+  /** #924: a ref has no branch page, so the comment links the rescued commits' diff from the base they build on, where it knows the repository. */
+  it("links the rescued commits' diff where it knows the server and the repository", async () => {
+    bundled();
+
+    await run(INPUTS(AGENT("failure", { GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "acme/widgets" })));
+
+    expect(comment()).toContain(
+      `· Its commits so far are saved on \`${RESCUE}\` ([see them](https://github.com/acme/widgets/compare/${BASE}...${TIP})). To resume from them, add \`agent:implement\`. ` +
+        "It is a ref, not a branch, so no workflow runs from it and the branch list does not show it: `git fetch origin refs/agent-rescue/issue-135` fetches it, " +
+        "`git ls-remote origin 'refs/agent-rescue/*'` lists every saved rescue, and `git push origin :refs/agent-rescue/issue-135` deletes this one.\n",
+    );
   });
 
   it("names the rescue beside a retry that names something else", async () => {
@@ -641,7 +655,7 @@ describe("implement:conclude rescues a stopped run's commits to a side branch", 
 
     await run(INPUTS(AGENT("cancelled", { TIMED_OUT: "true" })));
 
-    expect(made?.writes[0]?.args).toEqual([{ ref: `refs/heads/${RESCUE}`, commit: TIP, lease: { tip: earlier } }]);
+    expect(made?.writes[0]?.args).toEqual([{ ref: `${RESCUE}`, commit: TIP, lease: { tip: earlier } }]);
     expect(github.branches.get(RESCUE)).toBe(TIP);
   });
 
@@ -733,7 +747,7 @@ describe("implement:conclude rescues a stopped run's commits to a side branch", 
     expect(writes().filter((w) => w.includes("pushRef"))).toEqual([]);
     expect(comment()).toContain(
       unsaved(
-        `they hold what reads as a credential, AWS access key ID (\`config.ts\` line 3, commit ${TIP.slice(0, 7)}), so they were pushed to no branch. The value is not repeated here: remove it, and revoke it if it is real.`,
+        `they hold what reads as a credential, AWS access key ID (\`config.ts\` line 3, commit ${TIP.slice(0, 7)}), so they were pushed nowhere. The value is not repeated here: remove it, and revoke it if it is real.`,
       ),
     );
     expect(comment()).not.toContain(UNCHECKED);
@@ -767,7 +781,7 @@ describe("implement:conclude rescues a stopped run's commits to a side branch", 
     await run(INPUTS(AGENT("failure")));
 
     expect(writes().filter((w) => w.startsWith("loop"))).toEqual([]);
-    expect(warnings()[0]).toMatch(/^::warning::Could not read agent\/rescue\/issue-135, so the agent's commits were not saved there: /);
+    expect(warnings()[0]).toMatch(/^::warning::Could not read refs\/agent-rescue\/issue-135, so the agent's commits were not saved there: /);
     expect(comment()).toContain(
       unsaved("GitHub would not say whether the branch already holds commits, so pushing could have overwritten them."),
     );
@@ -781,7 +795,7 @@ describe("implement:conclude rescues a stopped run's commits to a side branch", 
 
     expect(github.branches.has(RESCUE)).toBe(false);
     expect(writes().slice(1)).toEqual(STOPPED_WRITES);
-    expect(warnings()[0]).toMatch(/^::warning::Could not push the agent's commits to agent\/rescue\/issue-135, so nothing was rescued\./);
+    expect(warnings()[0]).toMatch(/^::warning::Could not push the agent's commits to refs\/agent-rescue\/issue-135, so nothing was rescued\./);
     expect(comment()).toContain(unsaved("GitHub refused the push, and the workflow run's log says why."));
   });
 
@@ -839,7 +853,7 @@ describe("implement:conclude says a rescue was set aside", () => {
 
     expect(comments()).toEqual([note]);
     expect(note).toBe(
-      `**\`agent:implement\` started fresh:** An earlier run saved its unfinished commits on \`${RESCUE}\`, but \`main\` has moved since, so this run did not build on them. The branch is deleted once a run succeeds.\n`,
+      `**\`agent:implement\` started fresh:** An earlier run saved its unfinished commits on \`${RESCUE}\`, but \`main\` has moved since, so this run did not build on them. The rescue is deleted once a run succeeds.\n`,
     );
     expect(writes()).toEqual([`workflow comment ${ISSUE}`, `workflow removeLabel ${ISSUE} ${IMPLEMENT_LABEL}`]);
   });
@@ -866,17 +880,17 @@ describe("implement:conclude says a rescue was set aside", () => {
     it("pushes the set-aside tip to the side branch, then the run's commits over the rescue, and names both", async () => {
       await run(INPUTS(AGENT("failure")));
 
-      expect(fetched).toEqual([`refs/heads/${RESCUE} refs/set-aside/${RESCUE}`]);
+      expect(fetched).toEqual([`${RESCUE} refs/set-aside/${RESCUE.slice("refs/agent-rescue/".length)}`]);
       expect(made?.writes.filter((w) => w.type === "pushRef").map((w) => [w.token, ...w.args])).toEqual([
-        ["loop", { ref: `refs/heads/${SIDE}`, commit: EARLIER, lease: { absent: true } }],
-        ["loop", { ref: `refs/heads/${RESCUE}`, commit: TIP, lease: { tip: EARLIER } }],
+        ["loop", { ref: `${SIDE}`, commit: EARLIER, lease: { absent: true } }],
+        ["loop", { ref: `${RESCUE}`, commit: TIP, lease: { tip: EARLIER } }],
       ]);
       expect(github.branches.get(SIDE)).toBe(EARLIER);
       expect(github.branches.get(RESCUE)).toBe(TIP);
       expect(comment()).toMatch(STOPPED);
       expect(comment()).toContain(
         `· Its commits so far are saved on \`${RESCUE}\`. To resume from them, add \`agent:implement\`. ` +
-          `The earlier commits it set aside are kept on \`${SIDE}\`, which nothing resumes from; delete it once you are done with them.\n`,
+          `The earlier commits it set aside are kept on \`${SIDE}\`, which nothing resumes from; delete it with \`git push origin :${SIDE}\` once you are done with them. ${rescueHowTo(RESCUE)}\n`,
       );
     });
 
@@ -890,7 +904,7 @@ describe("implement:conclude says a rescue was set aside", () => {
       expect(comment()).toMatch(STOPPED);
       expect(comment()).toContain(
         `· ${RETRY} Its commits were not saved on \`${RESCUE}\`: the earlier commits this run set aside there could not be kept on \`${SIDE}\` first, ` +
-          "so the branch was left as it was rather than lose them. GitHub refused the push, and the workflow run's log says why.\n",
+          "so the rescue was left as it was rather than lose them. GitHub refused the push, and the workflow run's log says why.\n",
       );
     });
 
@@ -905,7 +919,7 @@ describe("implement:conclude says a rescue was set aside", () => {
       expect(comment()).toMatch(STOPPED);
       expect(comment()).toContain(
         `· ${RETRY} Its commits were not saved on \`${RESCUE}\`: GitHub refused the push, and the workflow run's log says why. ` +
-          `The earlier commits this run set aside there are kept on \`${SIDE}\`; delete it once you are done with them.\n`,
+          `The earlier commits this run set aside there are kept on \`${SIDE}\`; delete it with \`git push origin :${SIDE}\` once you are done with them.\n`,
       );
     });
 
@@ -917,12 +931,12 @@ describe("implement:conclude says a rescue was set aside", () => {
 
       expect(github.branches.get(RESCUE)).toBe(moved);
       expect(github.branches.has(SIDE)).toBe(false);
-      expect(comment()).toContain(`The branch moved since this run set it aside, to ${moved}.\n`);
+      expect(comment()).toContain(`The rescue moved since this run set it aside, to ${moved}.\n`);
     });
   });
 
   it("skips a note naming another branch, and still gives the runner's reason", async () => {
-    put("runner", "rescue_ignored.json", { branch: "agent/rescue/issue-1", movedPast: "c".repeat(40) });
+    put("runner", "rescue_ignored.json", { branch: "refs/agent-rescue/issue-1", movedPast: "c".repeat(40) });
     put("runner", "failure_reason.txt", "The runner wrote this.");
 
     await run(INPUTS(AGENT("failure")));

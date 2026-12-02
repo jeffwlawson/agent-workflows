@@ -13,7 +13,7 @@ import type { InputValues } from "../shared/env.js";
 import { choice, json, matching, object, optional, readDirectory, text, NO_TEXT } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
-import { keepSetAside, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
+import { checkRescueRef, keepSetAside, rescueCompareUrl, rescueHowTo, savedOn, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
 import { limitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 
@@ -126,7 +126,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   }
   const comment =
     limited === undefined
-      ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_BRANCH)))
+      ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_REF)))
       : USAGE_LIMIT.waits(FIX_LABEL, limited.until, workflowRunUrl(inputs));
 
   await tolerated(`Could not post the failure comment on PR #${pr}.`, () => workflow.comment(pr, comment));
@@ -137,7 +137,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
 /**
  * The runner's two files, which the agent's runner can write anything into,
  * each read on its own. The reason is text, which always reads. The
- * set-aside note is checked against this pull request's rescue branch, and
+ * set-aside note is checked against this pull request's rescue ref, and
  * one that does not read is said and skipped rather than stopping this: a
  * hand-over nobody can trust must not keep the run's label on, nor cost the
  * comment the reason the runner gave beside it. On a finished agent's run
@@ -154,7 +154,7 @@ const readRunner = (
   try {
     const note = readDirectory(declared, inputs.FIX_DIR, {
       "failure_reason.txt": skipped,
-      "rescue_ignored.json": rescueIgnored(inputs.RESCUE_BRANCH),
+      "rescue_ignored.json": rescueIgnored(inputs.RESCUE_REF),
     }, NO_TEXT)["rescue_ignored.json"];
     return { "failure_reason.txt": reason, "rescue_ignored.json": note };
   } catch (error) {
@@ -245,8 +245,11 @@ const DOWNLOAD_FAILED = "The agent finished, but what it handed over could not b
 /** What became of a stopped run's commits. */
 type Saved =
   | { readonly kind: "none" }
-  /** `kept` is the side branch a set-aside rescue was kept on before the push (#578). */
-  | { readonly kind: "rescued"; readonly kept?: string }
+  /**
+   * `compare` is the link to the rescued commits' diff, where there is a repository to link (#924), and `kept`
+   * the side ref a set-aside rescue was kept on before the push (#578).
+   */
+  | { readonly kind: "rescued"; readonly compare?: string; readonly kept?: string }
   | { readonly kind: "no token" }
   /**
    * A set-aside rescue that could not be kept, so nothing was pushed over it (#578), or one kept on its
@@ -290,7 +293,7 @@ const rescueCommits = async (
     console.log("No commits ahead of the head this run started from, so there is nothing to rescue.");
     return { kind: "none" };
   }
-  const rescue = inputs.RESCUE_BRANCH;
+  const rescue = checkRescueRef(inputs.RESCUE_REF);
   // The token first: with none there is nothing to push with whatever the
   // bundle holds, and checked after the bundle, a check that failed for
   // another reason (no checkout to place it in) would hide that the commits
@@ -312,7 +315,7 @@ const rescueCommits = async (
   let kept: string | undefined;
   if (setAside === undefined) {
     try {
-      lease = { tip: await io.github.branchTip(rescue) };
+      lease = { tip: await io.github.refTip(rescue) };
     } catch (error) {
       if (!(error instanceof GitHubError && error.status === 404)) {
         console.log(`::warning::Could not read ${rescue}, so the agent's commits were not saved there: ${describe(error)}`);
@@ -323,14 +326,14 @@ const rescueCommits = async (
   } else {
     const side = await keepSetAside(io.fetcher, loop, rescue, setAside);
     if (side.kind === "unkept") {
-      console.log(`::warning::The commits set aside on ${rescue} could not be kept on ${side.branch}, so the agent's commits were not pushed over them.`);
-      return { kind: "unsaved", why: UNKEPT(side.branch, side.why) };
+      console.log(`::warning::The commits set aside on ${rescue} could not be kept on ${side.ref}, so the agent's commits were not pushed over them.`);
+      return { kind: "unsaved", why: UNKEPT(side.ref, side.why) };
     }
-    kept = side.branch;
+    kept = side.ref;
     lease = { tip: setAside };
   }
   try {
-    await loop.pushRef({ ref: `refs/heads/${rescue}`, commit: tip, lease });
+    await loop.pushRef({ ref: rescue, commit: tip, lease });
   } catch (error) {
     if (!(error instanceof WriteFailed)) throw error;
     console.log(`::warning::Could not push the agent's commits to ${rescue}, so nothing was rescued. Git's reply is in the write log.`);
@@ -338,12 +341,13 @@ const rescueCommits = async (
     return kept === undefined ? { kind: "none" } : { kind: "unsaved", why: unpushedButKept(kept) };
   }
   console.log(`Rescued the agent's commits, up to ${tip}, to ${rescue}.`);
-  return kept === undefined ? { kind: "rescued" } : { kind: "rescued", kept };
+  const compare = rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, started, tip);
+  return { kind: "rescued", ...(compare === undefined ? {} : { compare }), ...(kept === undefined ? {} : { kept }) };
 };
 
 /** Why the run's commits went unsaved where a set-aside rescue could not be kept, as the comment says it after "were not saved on `<rescue>`:". */
 const UNKEPT = (side: string, why: string): string =>
-  `the earlier commits this run set aside there could not be kept on \`${side}\` first, so the branch was left as it was rather than lose them. ` +
+  `the earlier commits this run set aside there could not be kept on \`${side}\` first, so the rescue was left as it was rather than lose them. ` +
   `${why.charAt(0).toUpperCase()}${why.slice(1)}`;
 
 /**
@@ -366,10 +370,10 @@ const retryOf = (pushed: boolean, noted: boolean, saved: Saved, rescue: string):
     const kept =
       saved.kept === undefined
         ? ""
-        : ` The earlier commits it set aside are kept on \`${saved.kept}\`, which nothing resumes from; delete it once you are done with them.`;
+        : ` The earlier commits it set aside are kept on \`${saved.kept}\`, which nothing resumes from; delete it with \`git push origin :${saved.kept}\` once you are done with them.`;
     return retry === plain
-      ? `Its commits so far are saved on \`${rescue}\`. To resume from them, add \`${FIX_LABEL}\`.${kept}`
-      : `${retry} Its commits so far are saved on \`${rescue}\`, and adding \`${FIX_LABEL}\` resumes from them.${kept}`;
+      ? `${savedOn(rescue, saved.compare)}. To resume from them, add \`${FIX_LABEL}\`.${kept} ${rescueHowTo(rescue)}`
+      : `${retry} ${savedOn(rescue, saved.compare)}, and adding \`${FIX_LABEL}\` resumes from them.${kept} ${rescueHowTo(rescue)}`;
   }
   if (saved.kind === "unsaved") return `${retry} Its commits were not saved on \`${rescue}\`: ${saved.why}`;
   if (saved.kind === "no token") {

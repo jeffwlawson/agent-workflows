@@ -403,6 +403,12 @@ export const fakeReader = (github: FakeGitHub): { readonly reader: GitHubReader;
       if (tip === undefined) throw new GitHubError(`branch ${branch}: 404 Not Found`, 404);
       return tip;
     },
+    refTip: async (ref) => {
+      reads.push({ method: "refTip", args: [ref] });
+      const tip = github.branches.get(ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref);
+      if (tip === undefined) throw new GitHubError(`ref ${ref}: 404 Not Found`, 404);
+      return tip;
+    },
     compare: async (base, head) => {
       reads.push({ method: "compare", args: [base, head] });
       const status = github.comparisons.get(`${base}...${head}`);

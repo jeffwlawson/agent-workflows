@@ -36,8 +36,8 @@ const TIP = "d".repeat(40);
 /** What an earlier failed run left on the branch, as the gate read it. */
 const LEFT = "e".repeat(40);
 const RUN_URL = "https://github.com/o/r/actions/runs/99";
-const RESCUE = `agent/rescue/issue-${ISSUE}`;
-/** What an earlier stopped run saved on the rescue branch. */
+const RESCUE = `refs/agent-rescue/issue-${ISSUE}`;
+/** What an earlier stopped run saved on the rescue ref. */
 const RESCUED = "c".repeat(40);
 
 let root: string;
@@ -91,7 +91,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   BRANCH,
   BASE_SHA: BASE,
   BRANCH_TIP: "",
-  RESCUE_BRANCH: RESCUE,
+  RESCUE_REF: RESCUE,
   RUN_URL,
   CHECKOUT: "/checkout",
   HEAD_WAIT_SECONDS: "0",
@@ -263,23 +263,23 @@ describe("implement:publish carries agent:allow-protected onto the PR it opened"
 });
 
 /**
- * A run that pushed leaves no rescue branch behind (#270): what it resumed
+ * A run that pushed leaves no rescue ref behind (#270): what it resumed
  * from is in what it pushed. Deleted once the pull request is open, under a
  * lease on its tip as read, and never a reason to stop.
  */
-describe("implement:publish deletes the rescue branch once it has opened the PR", () => {
+describe("implement:publish deletes the rescue ref once it has opened the PR", () => {
   it("deletes the rescue after the PR opens, leased on its tip, and goes on to link it", async () => {
     github.branches.set(RESCUE, RESCUED);
 
     await run();
 
     expect(writes().slice(0, 4)).toEqual(["loop pushRef", "loop openPullRequest", "loop deleteRef", "workflow comment"]);
-    expect(made?.writes[2]?.args).toEqual([{ ref: `refs/heads/${RESCUE}`, lease: { tip: RESCUED } }]);
+    expect(made?.writes[2]?.args).toEqual([{ ref: RESCUE, lease: { tip: RESCUED } }]);
     expect(github.branches.has(RESCUE)).toBe(false);
     expect(logged()).toContain(`Deleted ${RESCUE}: this run succeeded.`);
   });
 
-  it("deletes nothing where there is no rescue branch", async () => {
+  it("deletes nothing where there is no rescue ref", async () => {
     await run();
 
     expect(writes()).not.toContain("loop deleteRef");
@@ -293,7 +293,7 @@ describe("implement:publish deletes the rescue branch once it has opened the PR"
     await run();
 
     expect(github.branches.get(RESCUE)).toBe(RESCUED);
-    expect(warnings()[0]).toMatch(/^::warning::Could not delete agent\/rescue\/issue-12\./);
+    expect(warnings()[0]).toMatch(/^::warning::Could not delete refs\/agent-rescue\/issue-12\./);
     expect(files.get("published.json")).toEqual({ pushed: true, head: TIP, pr: 1, requested: true });
   });
 

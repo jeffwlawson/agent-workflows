@@ -314,8 +314,10 @@ jobs:
       # Where a run of this issue that stopped before it finished left its
       # commits, and where this one looks for them (#270). Fixed, and keyed to
       # the issue's number rather than its branch, so the retry of a retitled
-      # issue still finds it by name: the publish job names the same branch.
-      RESCUE_BRANCH: agent/rescue/issue-${{ github.event.issue.number }}
+      # issue still finds it by name: the publish job names the same ref.
+      # A ref, never a branch (#924): a push to a branch would run the
+      # workflow files in the rescued commits, which publish may have refused.
+      RESCUE_REF: refs/agent-rescue/issue-${{ github.event.issue.number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
 
@@ -376,7 +378,7 @@ jobs:
       # exactly the base `publish` checks its commits against, and checked out
       # with the loop's committer as the identity. A checkout that does not
       # hold that commit, the base rewritten since the gate read it, stops the
-      # run with a sentence. And the rescue branch an earlier run left (#270),
+      # run with a sentence. And the rescue ref an earlier run left (#270),
       # where there is one, fetched to `refs/rescue/` for the runner to resume
       # from: outside `refs/remotes/`, so the agent's git counts rescued
       # commits as this run's. **An unreadable answer stops the run**, rather
@@ -626,7 +628,7 @@ jobs:
       # the gate read the base at being its prerequisite, which `publish` has
       # from its own checkout. `always()` (#270): a run that failed, was
       # cancelled or timed out hands its commits over too, for `publish` to
-      # rescue to a side branch rather than push; the run that resumes from
+      # rescue to a ref rather than push; the run that resumes from
       # them pushes them. No commits is no bundle, which `publish` reads as
       # nothing to push or rescue. After the transcript, from the install
       # above, run from `RUNNER_TEMP` and working in the checkout, and **with
@@ -739,7 +741,9 @@ jobs:
       # The branch the agent's job resumes from, which `implement:publish`
       # deletes once it has pushed and `implement:conclude` rescues a stopped
       # run's commits to (#270).
-      RESCUE_BRANCH: agent/rescue/issue-${{ github.event.issue.number }}
+      # A ref, never a branch (#924): a push to a branch would run the
+      # workflow files in the rescued commits, which publish may have refused.
+      RESCUE_REF: refs/agent-rescue/issue-${{ github.event.issue.number }}
 
     steps:
       # The token every write below that the workflow token cannot make is
@@ -805,7 +809,7 @@ jobs:
           path: ${{ runner.temp }}/agent-implement
 
       # The success path (#492): the bundle checked, the push, the draft PR
-      # with its frame, the rescue branch deleted under a lease on its tip
+      # with its frame, the rescue ref deleted under a lease on its tip
       # once the PR holds its commits (#270), the link on the issue, and the
       # review request, in that order.
       # `implement/publish.ts` says why each is as it is.
@@ -850,7 +854,7 @@ jobs:
 
       # Every ending, success included, and the label however the run ended
       # (#493): the rescue the runner set aside, said on the issue (#270); a
-      # stopped run's commits rescued to the rescue branch, leased on its tip,
+      # stopped run's commits rescued to the rescue ref, leased on its tip,
       # where nothing was pushed to the issue's branch (#270); the failure
       # comment with the reason and the retry the ending calls for (#220,
       # #253), naming the PR where publish opened one before it stopped and

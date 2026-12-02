@@ -29,7 +29,7 @@ const gitReason = (error: unknown): string => {
  * A checkout that does not hold `BASE_SHA`, the base branch rewritten since
  * the gate read it, is refused with a sentence, and no branch is made.
  *
- * **The rescue** (#270), `RESCUE_BRANCH`, where an earlier stopped run of
+ * **The rescue** (#270), `RESCUE_REF`, where an earlier stopped run of
  * this issue left one, fetched to `refs/rescue/` as `fix:prepare` fetches it
  * (`fetchRescue`), for the runner to resume from. None is fine; one that
  * couldn't be read stops the run, since a run that started over without it,
@@ -58,5 +58,5 @@ export const prepare = async (inputs: Inputs, io: Io): Promise<void> => {
   }
   console.log(`Created ${inputs.BRANCH} at ${base}, the commit ${inputs.BASE_REF} was at when this run started.`);
 
-  await fetchRescue(io.github, io.fetcher, inputs.RESCUE_BRANCH);
+  await fetchRescue(io.github, io.fetcher, inputs.RESCUE_REF);
 };

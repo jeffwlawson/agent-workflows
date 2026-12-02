@@ -9646,9 +9646,10 @@ describe("the red check runs a PR's tests against the merge-base, holding nothin
       expect(step?.["working-directory"], name).toBe("${{ runner.temp }}");
       expect(step?.env?.["CHECKOUT"], name).toBe("${{ github.workspace }}");
       // Each input it declares, from its step or its job, and nothing else
-      // from its step but the package's registry (#429).
+      // from its step but the package's registry (#429). Actions sets
+      // `GITHUB_SERVER_URL` on every step itself (#391).
       const declared = [...Object.keys(COMMANDS[command].inputs), "NPM_CONFIG_USERCONFIG"];
-      expect(declared.filter((input) => !(input in { ...redCheck().env, ...step?.env })), name).toEqual([]);
+      expect(declared.filter((input) => input !== "GITHUB_SERVER_URL" && !(input in { ...redCheck().env, ...step?.env })), name).toEqual([]);
       expect(Object.keys(step?.env ?? {}).filter((input) => !declared.includes(input)), name).toEqual([]);
     }
     // However the steps before it ended, so a run that placed or ran nothing

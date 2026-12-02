@@ -433,7 +433,6 @@ jobs:
           REPORT_PATH: ${{ inputs.red-check-report }}
           SETUP_OUTCOME: ${{ steps.setup.outcome }}
           EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
           PLACE_DIR: ${{ runner.temp }}/red-check-place
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.21 -- agent-workflows review:red-check-classify
 

@@ -783,7 +783,7 @@ describe("implement:conclude rescues a stopped run's commits to a side branch", 
     expect(writes().filter((w) => w.startsWith("loop"))).toEqual([]);
     expect(warnings()[0]).toMatch(/^::warning::Could not read refs\/agent-rescue\/issue-135, so the agent's commits were not saved there: /);
     expect(comment()).toContain(
-      unsaved("GitHub would not say whether the branch already holds commits, so pushing could have overwritten them."),
+      unsaved("GitHub would not say whether the rescue ref already holds commits, so pushing could have overwritten them."),
     );
   });
 

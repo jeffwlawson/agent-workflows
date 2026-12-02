@@ -15,6 +15,7 @@ import { waitForHead } from "../shared/head-wait.js";
 import { FIX_LABEL, PRD_BRANCH_PREFIX, REVIEW_LABEL } from "../shared/record.js";
 import { headed, ROUND_HEADER } from "../shared/round-header.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
+import { checkRescueRef } from "../shared/rescue.js";
 
 type Declared = (typeof COMMANDS)["fix:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -57,6 +58,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const started = commit(inputs.HEAD_SHA, "HEAD_SHA");
   const branch = inputs.BRANCH;
   const finished = inputs.AGENT_RESULT === "success";
+  // ADR 0016: a rescue outside `refs/agent-rescue/` stops the run before its
+  // first write, rather than being deleted in step 4.
+  const rescueRef = checkRescueRef(inputs.RESCUE_REF);
 
   // What the hand-over is checked against, read before it is: the threads and
   // the conversation comments on the pull request the number names.
@@ -65,7 +69,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const handOver = readDirectory(
     COMMANDS["fix:publish"].inputs.FIX_DIR,
     inputs.FIX_DIR,
-    handOverParsers({ threads, comments: new Set(comments.map((comment) => comment.id)), rescueRef: inputs.RESCUE_REF }),
+    handOverParsers({ threads, comments: new Set(comments.map((comment) => comment.id)), rescueRef }),
     { server: inputs.GITHUB_SERVER_URL },
   );
   const bundled = readDirectory(COMMANDS["fix:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
@@ -155,7 +159,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
 
   // Step 4: a run that succeeded leaves no rescue ref behind (#303),
   // whether it resumed from it or set it aside.
-  await deleteRescue(io, workflow, inputs.RESCUE_REF);
+  await deleteRescue(io, workflow, rescueRef);
 
   // Step 5: a reply in every thread the agent reported on, resolving **none**
   // of them (#111, and #109 decision 1). A thread closes when a review has read
@@ -290,7 +294,7 @@ const handOverParsers = (known: {
 
 /**
  * The rescue ref, deleted under a lease on its tip as read here, so one
- * rewritten during the run is not removed. Never stops the command: a branch
+ * rewritten during the run is not removed. Never stops the command: a rescue
  * left behind is set aside by the next run, whose head has moved past it.
  */
 const deleteRescue = async (io: Io, workflow: Writer, rescue: string): Promise<void> => {

@@ -661,7 +661,7 @@ made none. It fails with the agent's reason, whether or not it made commits, whe
 reports that the issue no longer matches the code. Preconditions: the default
 branch checked out, at `BASE_REF`, and a new branch named `BRANCH` created from it and checked out:
 from the commit the orchestrator read the default branch at, where it read one (`implement:prepare`);
-and, where an earlier run of this issue left commits on `RESCUE_REF`, that branch fetched to
+and, where an earlier run of this issue left commits on `RESCUE_REF`, that ref fetched to
 `refs/rescue/<name>` for the runner to resume from.
 
 **A resume** (#270): where the rescue builds on the commit `BRANCH` was created at, the runner
@@ -1187,7 +1187,7 @@ otherwise. Where it rescued the commits, the plain retry is `` Its commits so fa
 them. ``; where they went unsaved, the retry is followed by `` Its commits were not saved on
 `<RESCUE_REF>`: `` and why: `` the loop's token was not minted, so there was nothing to push
 them with. ``, `` they could not be checked against `<BASE_REF>` before the push, and the workflow
-run's log says why. ``, `` GitHub would not say whether the branch already holds commits, so
+run's log says why. ``, `` GitHub would not say whether the rescue ref already holds commits, so
 pushing could have overwritten them. ``, `` GitHub refused the push, and the workflow run's log
 says why. `` (with the kept side ref named after it where a set-aside rescue was kept first, as
 below), `` the agent's job could not bundle them, and the workflow run's log says why. ``,
@@ -1275,7 +1275,7 @@ fails with the agent's reason, whether or not it made commits, where the agent r
 sub-issue no longer matches the code. Preconditions: the PRD branch checked out
 as `BRANCH`, at the tip the orchestrator brought up to date with `BASE_REF`, or created from
 `BASE_REF` on the first slice (`implement-prd:prepare`); and, where an
-earlier run of this PRD left commits on `RESCUE_REF`, that branch fetched to
+earlier run of this PRD left commits on `RESCUE_REF`, that ref fetched to
 `refs/rescue/<name>` for the runner to resume from.
 
 ### Inputs
@@ -1783,9 +1783,9 @@ The order: the push of the marked tip to `refs/heads/<PRD_BRANCH>` with the loop
 PRD branch it made. A push someone made to the PRD branch during the run is refused, with
 `` `<PRD_BRANCH>` changed while this run worked, so sub-issue #<SUB>'s commits were not pushed over
 what is there now. Trying again builds it on top of that. ``; any other refusal fails it, naming
-GitHub's reason. Then `RESCUE_REF`'s tip is read, and the branch deleted with the loop's token,
+GitHub's reason. Then `RESCUE_REF`'s tip is read, and the ref deleted with the loop's token,
 leased on that tip. A 404 is nothing to delete; a read or a delete that fails is a warning, since
-the next run sets the branch aside.
+the next run sets the ref aside.
 
 Then **the PRD PR** (#503), with the loop's token throughout. `BASE_REF` is fetched, and on a run
 that built nothing `PRD_BRANCH` too, and the open pull requests from `PRD_BRANCH` are read: more

@@ -372,7 +372,7 @@ const UNBUNDLED = "the agent's job could not bundle them, and the workflow run's
 const UNFINISHED = "the agent's job was stopped before it finished bundling them, and the workflow run's log says why.";
 const UNFETCHED = "what the agent's job handed over could not be fetched, so there were none to push.";
 const UNCHECKED = (base: string): string => `they could not be checked against \`${base}\` before the push, and the workflow run's log says why.`;
-const UNREAD = "GitHub would not say whether the branch already holds commits, so pushing could have overwritten them.";
+const UNREAD = "GitHub would not say whether the rescue ref already holds commits, so pushing could have overwritten them.";
 const UNPUSHED = "GitHub refused the push, and the workflow run's log says why.";
 const UNKEPT = (side: string, why: string): string =>
   `the earlier commits this run set aside there could not be kept on \`${side}\` first, so the rescue was left as it was rather than lose them. ` +

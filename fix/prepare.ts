@@ -10,7 +10,8 @@ type Io = FetchingIo<Declared["outputs"]>;
 /**
  * `fix:prepare` (#471): the rescue ref an earlier run of this pull request
  * left when it stopped (#303), where there is one, fetched into the checkout
- * as `refs/rescue/<RESCUE_REF>` for the runner to resume from. The runner
+ * as `refs/rescue/<name>`, `<name>` being what follows `refs/agent-rescue/`,
+ * for the runner to resume from. The runner
  * decides whether it still builds on the head; this only fetches it.
  *
  * It runs before anything of the pull request's has run on the runner, so the

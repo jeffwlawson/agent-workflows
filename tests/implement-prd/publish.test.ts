@@ -466,6 +466,20 @@ describe("implement-prd:publish marks the slice's commits and pushes them", { ti
     expect(writes()).toEqual(OPENED_WRITES.filter((w) => w !== "loop deleteRef"));
     expect(console.log).toHaveBeenCalledWith(`No ${RESCUE} to delete.`);
   });
+
+  /** ADR 0016: a `RESCUE_REF` outside `refs/agent-rescue/` stops the command, rather than deleting whatever it names. */
+  it.each([["refs/heads/main"], ["main"], ["refs/agent-rescue/"], ["refs/agent-rescue/../heads/main"]])(
+    "stops before its first write where RESCUE_REF is %s, deleting nothing",
+    async (ref) => {
+      github.branches.set(ref, rescued);
+
+      await expect(run(INPUTS({ RESCUE_REF: ref }))).rejects.toThrow("not a ref under `refs/agent-rescue/`");
+
+      expect(writes()).toEqual([]);
+      expect(github.branches.get(ref)).toBe(rescued);
+      expect(remoteTip(PRD_BRANCH)).toBe(tip);
+    },
+  );
 });
 
 describe("implement-prd:publish refuses before it writes", { timeout: CEILING }, () => {

@@ -37,6 +37,7 @@ import {
 import { roundCounts, type RoundCounts } from "../shared/round-header.js";
 import { sliceRanges } from "../shared/slice-ranges.js";
 import { present, SNAPSHOT } from "./hand-over.js";
+import { checkRescueRef } from "../shared/rescue.js";
 
 type Declared = (typeof COMMANDS)["implement-prd:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -107,6 +108,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const branch = inputs.PRD_BRANCH;
   const base = inputs.BASE_REF;
   const build = inputs.BUILD === "true";
+  // ADR 0016: a rescue outside `refs/agent-rescue/` stops the run before its
+  // first write, rather than being deleted after the push.
+  const rescueRef = checkRescueRef(inputs.RESCUE_REF);
 
   // Every hand-over read before the first write.
   const { "prd-issue.json": snapshot } = readDirectory(COMMANDS["implement-prd:publish"].inputs.GATE_DIR, inputs.GATE_DIR, {
@@ -187,7 +191,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     record();
     console.log(`Pushed ${marked} to ${branch}.`);
 
-    await deleteRescue(io, loop, inputs.RESCUE_REF);
+    await deleteRescue(io, loop, rescueRef);
   }
 
   const chain: Chain = { parent, subIssues: snapshot.subIssues.nodes, ...(built === undefined ? {} : { sub: built.sub }) };
@@ -608,7 +612,7 @@ const markSlice = (message: string, sub: number): string => {
 
 /**
  * The rescue ref, deleted under a lease on its tip as read here, so one
- * rewritten during the run is not removed. Never stops the command: a branch
+ * rewritten during the run is not removed. Never stops the command: a rescue
  * left behind is set aside by the next run, whose tip has moved past it.
  */
 const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void> => {

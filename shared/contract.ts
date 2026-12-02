@@ -994,9 +994,10 @@ const MERGE_PUBLISH = {
  *   decision, `proceed`, written as soon as it decides and however it ends, and absent where it died
  *   before deciding.
  * - `fix:prepare` fetches `RESCUE_REF`, where an earlier stopped run left
- *   one, into `CHECKOUT` as `refs/rescue/<RESCUE_REF>`, for the runner to
- *   resume from, and fetches nothing where there is none. A tip it cannot
- *   read stops the run rather than reading as no rescue. It reads with
+ *   one, into `CHECKOUT` as `refs/rescue/<name>`, `<name>` being what
+ *   follows `refs/agent-rescue/`, for the runner to resume from, and
+ *   fetches nothing where there is none. A tip it cannot read stops the run
+ *   rather than reading as no rescue. It reads with
  *   `GH_TOKEN` and writes nothing to the record.
  * - `fix:bundle` bundles the commits on `BRANCH`, in `CHECKOUT`, ahead of
  *   `HEAD_SHA`, the head the run started from as the label's event saw it,
@@ -1077,7 +1078,7 @@ const MERGE_PUBLISH = {
  *   gate read, says it exists, at `BASE_SHA`, the tip `implement-prd:catch-up`
  *   left it at, with the loop's committer as the checkout's identity. Then
  *   `RESCUE_REF`, where an earlier stopped run left one, fetched as
- *   `refs/rescue/<RESCUE_REF>`, as `fix:prepare` fetches it: a tip it
+ *   `refs/rescue/<name>`, as `fix:prepare` fetches it: a tip it
  *   cannot read stops the run rather than reading as no rescue. `SUB` is the
  *   sub-issue the run builds, named in its log. It writes nothing to the
  *   record.
@@ -1122,7 +1123,7 @@ const MERGE_PUBLISH = {
  *   `BASE_SHA`, the commit the gate read `BASE_REF` at, and checks it out,
  *   with the loop's committer as the checkout's identity. A checkout that
  *   does not hold `BASE_SHA` is refused. Then it fetches `RESCUE_REF`,
- *   where an earlier stopped run left one, as `refs/rescue/<RESCUE_REF>`,
+ *   where an earlier stopped run left one, as `refs/rescue/<name>`,
  *   as `fix:prepare` fetches it (#270): a tip it cannot read stops the run
  *   rather than reading as no rescue. It reads with the workflow token and
  *   writes nothing to the record.

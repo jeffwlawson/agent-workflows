@@ -297,6 +297,19 @@ describe("implement:publish deletes the rescue ref once it has opened the PR", (
     expect(files.get("published.json")).toEqual({ pushed: true, head: TIP, pr: 1, requested: true });
   });
 
+  /** ADR 0016: a `RESCUE_REF` outside `refs/agent-rescue/` stops the command, rather than deleting whatever it names. */
+  it.each([["refs/heads/main"], ["main"], ["refs/agent-rescue/"], ["refs/agent-rescue/../heads/main"]])(
+    "stops before its first write where RESCUE_REF is %s, deleting nothing",
+    async (ref) => {
+      github.branches.set(ref, RESCUED);
+
+      await expect(run(INPUTS({ RESCUE_REF: ref }))).rejects.toThrow("not a ref under `refs/agent-rescue/`");
+
+      expect(writes()).toEqual([]);
+      expect(github.branches.get(ref)).toBe(RESCUED);
+    },
+  );
+
   it("deletes nothing where the push was refused", async () => {
     github.branches.set(RESCUE, RESCUED);
     github.fails = (write) => write.type === "pushRef";

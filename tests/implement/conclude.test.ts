@@ -1092,3 +1092,18 @@ describe("implement:conclude after an approval", () => {
     expect(writes().some((write) => write.includes("pushRef"))).toBe(false);
   });
 });
+
+/** #903: a later run on the item that stops saves its rescue, and leaves a staged change and its commit untouched. */
+describe("implement:conclude leaves a staged change alone", () => {
+  it("rescues a stopped run's commits on the rescue ref, never on the staged ref", async () => {
+    const staged = `refs/agent-staged/issue-${ISSUE}`;
+    const shown = "e".repeat(40);
+    github.branches.set(staged, shown);
+    bundled();
+
+    await run(INPUTS({ AGENT_RESULT: "failure", PUBLISH_OUTCOME: "skipped" }));
+
+    expect(github.branches.get(RESCUE)).toBe(TIP);
+    expect(github.branches.get(staged)).toBe(shown);
+  });
+});

@@ -358,6 +358,21 @@ describe("implement:publish stages a refused protected change", () => {
  * commit, checks it but for the protected paths, pushes exactly it, and carries
  * on as the run that staged it would have.
  */
+/** #903: a later run on the item that finishes leaves a staged change and its commit untouched. */
+describe("implement:publish leaves a staged change alone", () => {
+  it("pushes, opens the PR and deletes the rescue on a run with an agent, never touching the staged ref", async () => {
+    const staged = `refs/agent-staged/issue-${ISSUE}`;
+    github.branches.set(staged, LEFT);
+    github.branches.set(RESCUE, RESCUED);
+
+    await run();
+
+    expect(github.branches.get(staged)).toBe(LEFT);
+    expect(github.branches.has(RESCUE)).toBe(false);
+    expect((made?.writes ?? []).flatMap((w) => w.args).some((arg) => JSON.stringify(arg).includes(staged))).toBe(false);
+  });
+});
+
 describe("implement:publish on an approval", () => {
   const STAGED = `refs/agent-staged/issue-${ISSUE}`;
   const approving = (over: Partial<Inputs> = {}) => INPUTS({ APPROVED: TIP, ALLOW_PROTECTED: "true", ...over });

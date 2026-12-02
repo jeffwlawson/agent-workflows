@@ -967,3 +967,18 @@ describe("fix:publish on an approval", () => {
     expect(github.branches.get(RESCUE)).toBe(RESCUED);
   });
 });
+
+/** #903: a later round on the pull request that finishes leaves a staged change and its commit untouched. */
+describe("fix:publish leaves a staged change alone", () => {
+  it("pushes and deletes the rescue on a round with an agent, never touching the staged ref", async () => {
+    const staged = `refs/agent-staged/fix-${PR}`;
+    github.branches.set(staged, RESCUED);
+    bundle();
+    handOver();
+
+    await run();
+
+    expect(github.branches.get(BRANCH)).toBe(TIP);
+    expect(github.branches.get(staged)).toBe(RESCUED);
+  });
+});

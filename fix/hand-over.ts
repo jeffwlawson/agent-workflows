@@ -12,14 +12,14 @@ import { ignoredNote } from "../shared/rescue.js";
 export const present: Parser<true> = () => true;
 
 /**
- * `rescue_ignored.json`: the rescue branch the runner set aside because the
+ * `rescue_ignored.json`: the rescue ref the runner set aside because the
  * pull request's head moved since it was saved (#303), which has to be this
  * pull request's, and the commit it moved past.
  */
-export const rescueIgnored = (rescueBranch: string) =>
+export const rescueIgnored = (rescueRef: string) =>
   json(
     object({
-      branch: target(new Set([rescueBranch]), `this pull request's rescue branch, \`${rescueBranch}\``),
+      branch: target(new Set([rescueRef]), `this pull request's rescue ref, \`${rescueRef}\``),
       movedPast: matching(/[0-9a-f]{40}/, "a full commit id"),
     }),
   );

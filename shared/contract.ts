@@ -329,7 +329,7 @@ export const RUNNERS = {
       ISSUE_TITLE: REQUIRED,
       BRANCH: REQUIRED,
       BASE_REF: REQUIRED,
-      RESCUE_BRANCH: REQUIRED,
+      RESCUE_REF: REQUIRED,
     },
     outputs: [...EVERY_SUBCOMMAND_OUTPUTS, "usage.json", "rescue_ignored.json"],
   },
@@ -346,7 +346,7 @@ export const RUNNERS = {
       SUB_TITLE: REQUIRED,
       BRANCH: REQUIRED,
       BASE_REF: REQUIRED,
-      RESCUE_BRANCH: REQUIRED,
+      RESCUE_REF: REQUIRED,
     },
     outputs: [...EVERY_SUBCOMMAND_OUTPUTS, "usage.json", "rescue_ignored.json"],
   },
@@ -392,7 +392,7 @@ export const RUNNERS = {
       PR_NUMBER: REQUIRED,
       BRANCH: REQUIRED,
       BASE_REF: REQUIRED,
-      RESCUE_BRANCH: REQUIRED,
+      RESCUE_REF: REQUIRED,
     },
     outputs: [
       ...EVERY_SUBCOMMAND_OUTPUTS,
@@ -550,7 +550,7 @@ const FIX_PREPARE = {
   inputs: {
     ...EVERY_SUBCOMMAND,
     CHECKOUT: REQUIRED,
-    RESCUE_BRANCH: REQUIRED,
+    RESCUE_REF: REQUIRED,
   },
   outputs: [...EVERY_SUBCOMMAND_OUTPUTS],
 } as const satisfies CommandContract;
@@ -583,7 +583,7 @@ const FIX_PUBLISH = {
     PR_NUMBER: REQUIRED,
     BRANCH: REQUIRED,
     HEAD_SHA: REQUIRED,
-    RESCUE_BRANCH: REQUIRED,
+    RESCUE_REF: REQUIRED,
     AGENT_RESULT: { required: true, accepts: RESULTS },
     CHECKOUT: REQUIRED,
     ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
@@ -698,7 +698,7 @@ const IMPLEMENT_PREPARE = {
     BRANCH: REQUIRED,
     BASE_REF: REQUIRED,
     BASE_SHA: REQUIRED,
-    RESCUE_BRANCH: REQUIRED,
+    RESCUE_REF: REQUIRED,
   },
   outputs: [...EVERY_SUBCOMMAND_OUTPUTS],
 } as const satisfies CommandContract;
@@ -714,7 +714,7 @@ const IMPLEMENT_PRD_PREPARE = {
     PRD_TIP: EMPTY,
     BASE_SHA: REQUIRED,
     SUB: REQUIRED,
-    RESCUE_BRANCH: REQUIRED,
+    RESCUE_REF: REQUIRED,
   },
   outputs: [...EVERY_SUBCOMMAND_OUTPUTS],
 } as const satisfies CommandContract;
@@ -798,7 +798,7 @@ const IMPLEMENT_PRD_PUBLISH = {
     RUN_URL: REQUIRED,
     BASE_SHA: EMPTY,
     SUB: EMPTY,
-    RESCUE_BRANCH: REQUIRED,
+    RESCUE_REF: REQUIRED,
     CHECKOUT: REQUIRED,
     ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
@@ -828,7 +828,7 @@ const IMPLEMENT_PUBLISH = {
     BRANCH: REQUIRED,
     BASE_SHA: REQUIRED,
     BRANCH_TIP: EMPTY,
-    RESCUE_BRANCH: REQUIRED,
+    RESCUE_REF: REQUIRED,
     RUN_URL: REQUIRED,
     CHECKOUT: REQUIRED,
     ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
@@ -993,10 +993,11 @@ const MERGE_PUBLISH = {
  *   every write it makes is the workflow token's. `gate.json` is its
  *   decision, `proceed`, written as soon as it decides and however it ends, and absent where it died
  *   before deciding.
- * - `fix:prepare` fetches `RESCUE_BRANCH`, where an earlier stopped run left
- *   one, into `CHECKOUT` as `refs/rescue/<RESCUE_BRANCH>`, for the runner to
- *   resume from, and fetches nothing where there is none. A tip it cannot
- *   read stops the run rather than reading as no rescue. It reads with
+ * - `fix:prepare` fetches `RESCUE_REF`, where an earlier stopped run left
+ *   one, into `CHECKOUT` as `refs/rescue/<name>`, `<name>` being what
+ *   follows `refs/agent-rescue/`, for the runner to resume from, and
+ *   fetches nothing where there is none. A tip it cannot read stops the run
+ *   rather than reading as no rescue. It reads with
  *   `GH_TOKEN` and writes nothing to the record.
  * - `fix:bundle` bundles the commits on `BRANCH`, in `CHECKOUT`, ahead of
  *   `HEAD_SHA`, the head the run started from as the label's event saw it,
@@ -1015,7 +1016,7 @@ const MERGE_PUBLISH = {
  *   there was nothing to do, and whether the rescue-set-aside note went up,
  *   written as each becomes true.
  * - `fix:conclude` ends every fix run, success included: a stopped run's
- *   commits rescued to `RESCUE_BRANCH` where nothing was pushed, the
+ *   commits rescued to `RESCUE_REF` where nothing was pushed, the
  *   failure comment, `agent:fix` off and `agent:blocked`. It is told how the
  *   gate and the agent's job ended (`REFUSED`, `GATE_RESULT`, the gate's
  *   reason where it failed after claiming the run, `GATE_REASON`,
@@ -1076,8 +1077,8 @@ const MERGE_PUBLISH = {
  *   agent: `PRD_BRANCH`, fetched with `GH_TOKEN` where `PRD_TIP`, the tip the
  *   gate read, says it exists, at `BASE_SHA`, the tip `implement-prd:catch-up`
  *   left it at, with the loop's committer as the checkout's identity. Then
- *   `RESCUE_BRANCH`, where an earlier stopped run left one, fetched as
- *   `refs/rescue/<RESCUE_BRANCH>`, as `fix:prepare` fetches it: a tip it
+ *   `RESCUE_REF`, where an earlier stopped run left one, fetched as
+ *   `refs/rescue/<name>`, as `fix:prepare` fetches it: a tip it
  *   cannot read stops the run rather than reading as no rescue. `SUB` is the
  *   sub-issue the run builds, named in its log. It writes nothing to the
  *   record.
@@ -1093,7 +1094,7 @@ const MERGE_PUBLISH = {
  *   with `GH_TOKEN`, with the `Agent-Slice` trailer naming `SUB`, refusing
  *   where there are none; pushes the marked head to `PRD_BRANCH` with the
  *   loop's token, leased on `BASE_SHA`, or on the branch not existing where
- *   `PRD_TIP` is empty; and deletes `RESCUE_BRANCH`, leased on its tip as
+ *   `PRD_TIP` is empty; and deletes `RESCUE_REF`, leased on its tip as
  *   read, tolerated. `published.json` is whether it pushed, and the head.
  *   On the finishing run, `FINISHING` `true`, it builds and pushes nothing
  *   and hands `PRD_PR` over instead: marked ready where `LANDED` is one
@@ -1103,7 +1104,7 @@ const MERGE_PUBLISH = {
  *   defer, success included, as `fix:conclude` does: the rescue the runner
  *   set aside, said on `ISSUE_NUMBER`; where the run stopped with nothing
  *   pushed to `PRD_BRANCH`, `implement-prd:bundle`'s bundle, checked in
- *   `CHECKOUT` against `BASE_SHA`, pushed to `RESCUE_BRANCH` with the loop's
+ *   `CHECKOUT` against `BASE_SHA`, pushed to `RESCUE_REF` with the loop's
  *   token, leased on its tip as read; the failure comment, linking `RUN_URL`,
  *   naming `SUB` or the hand-over `FINISHING` says it was, with the retry the
  *   ending calls for; `agent:implement` off wherever the gate decided
@@ -1121,8 +1122,8 @@ const MERGE_PUBLISH = {
  * - `implement:prepare` creates the agent's `BRANCH` in `CHECKOUT` at
  *   `BASE_SHA`, the commit the gate read `BASE_REF` at, and checks it out,
  *   with the loop's committer as the checkout's identity. A checkout that
- *   does not hold `BASE_SHA` is refused. Then it fetches `RESCUE_BRANCH`,
- *   where an earlier stopped run left one, as `refs/rescue/<RESCUE_BRANCH>`,
+ *   does not hold `BASE_SHA` is refused. Then it fetches `RESCUE_REF`,
+ *   where an earlier stopped run left one, as `refs/rescue/<name>`,
  *   as `fix:prepare` fetches it (#270): a tip it cannot read stops the run
  *   rather than reading as no rescue. It reads with the workflow token and
  *   writes nothing to the record.
@@ -1141,7 +1142,7 @@ const MERGE_PUBLISH = {
  *   polled every `HEAD_POLL_SECONDS`, for it to show the pushed head; and
  *   takes `agent:implement` off and puts `agent:review` on, removed first,
  *   with the loop's token. Once the pull request is open it deletes
- *   `RESCUE_BRANCH`, leased on its tip as read (#270). `published.json` is whether it pushed, the
+ *   `RESCUE_REF`, leased on its tip as read (#270). `published.json` is whether it pushed, the
  *   pushed head, the pull request's number and whether the review was
  *   requested, written as each becomes true.
  * - `review:advance` moves a PRD PR's chain on after a review, or parks it:
@@ -1286,7 +1287,7 @@ export const COMMANDS = {
       PR_NUMBER: REQUIRED,
       BRANCH: REQUIRED,
       HEAD_SHA: REQUIRED,
-      RESCUE_BRANCH: REQUIRED,
+      RESCUE_REF: REQUIRED,
       CHECKOUT: REQUIRED,
       REFUSED: { required: false, default: "", accepts: ["true", "false"] },
       GATE_RESULT: { required: true, accepts: RESULTS },
@@ -1355,7 +1356,7 @@ export const COMMANDS = {
       ISSUE_NUMBER: REQUIRED,
       BASE_REF: REQUIRED,
       RUN_URL: REQUIRED,
-      RESCUE_BRANCH: REQUIRED,
+      RESCUE_REF: REQUIRED,
       CHECKOUT: REQUIRED,
       BRANCH: EMPTY,
       BASE_SHA: EMPTY,
@@ -1369,7 +1370,7 @@ export const COMMANDS = {
       DOWNLOAD_OUTCOME: EMPTY,
       PUBLISH_OUTCOME: EMPTY,
       BUNDLE_OUTCOME: EMPTY,
-      ...SERVER,
+      ...PULL_REQUEST_LINK,
       PUBLISH_DIR: readsFromCommand("implement:publish", IMPLEMENT_PUBLISH, {
         "published.json": "sometimes",
         "failure_reason.txt": "sometimes",
@@ -1402,7 +1403,7 @@ export const COMMANDS = {
       ISSUE_NUMBER: REQUIRED,
       BASE_REF: REQUIRED,
       RUN_URL: REQUIRED,
-      RESCUE_BRANCH: REQUIRED,
+      RESCUE_REF: REQUIRED,
       CHECKOUT: REQUIRED,
       REFUSED: { required: false, default: "", accepts: ["true", "false"] },
       BUILD: { required: false, default: "", accepts: ["true", "false"] },

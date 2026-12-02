@@ -43,7 +43,7 @@ afterEach(() => {
 const CEILING = 20 * SUBPROCESS_TIMEOUT;
 
 const BRANCH = "agent/issue-7-add-a-widget";
-const RESCUE = "agent/rescue/issue-7";
+const RESCUE = "refs/agent-rescue/issue-7";
 const TOKEN = "ghs_not-a-real-token-0123456789";
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -102,11 +102,11 @@ const checkout = (): Checkout => {
   return { root, origin, base, tip };
 };
 
-/** An earlier stopped run's commit on the rescue branch on `origin`, on `on`. */
+/** An earlier stopped run's commit on the rescue ref on `origin`, on `on`. */
 const leaveRescue = ({ root, origin }: Checkout, on: string): string => {
   git(root, "checkout", "--quiet", "--detach", on);
   const rescued = commit(root, "stopped.txt");
-  git(root, "push", "--quiet", origin, `HEAD:refs/heads/${RESCUE}`);
+  git(root, "push", "--quiet", origin, `HEAD:${RESCUE}`);
   git(root, "checkout", "--quiet", "main");
   return rescued;
 };
@@ -115,6 +115,11 @@ const leaveRescue = ({ root, origin }: Checkout, on: string): string => {
 const readerOf = (origin: string): GitHubReader => {
   const github = fakeGitHub();
   for (const line of git(origin, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads").split("\n")) {
+    const [name, sha] = line.split(" ");
+    if (name !== undefined && sha !== undefined) github.branches.set(name, sha);
+  }
+  // A rescue is a ref outside `refs/heads/` (#924), which the fake keys by its full name.
+  for (const line of git(origin, "for-each-ref", "--format=%(refname) %(objectname)", "refs/agent-rescue").split("\n")) {
     const [name, sha] = line.split(" ");
     if (name !== undefined && sha !== undefined) github.branches.set(name, sha);
   }
@@ -128,7 +133,7 @@ const run = (at: Checkout, base: string, github: GitHubReader = readerOf(at.orig
     outputs: { writeJson: () => {}, writeText: () => {}, writeBytes: () => {}, appendLine: () => {} },
   };
   return prepare(
-    { OUTPUT_DIR: "", GH_REPO: "o/r", GH_TOKEN: TOKEN, CHECKOUT: at.root, BRANCH, BASE_REF: "main", BASE_SHA: base, RESCUE_BRANCH: RESCUE },
+    { OUTPUT_DIR: "", GH_REPO: "o/r", GH_TOKEN: TOKEN, CHECKOUT: at.root, BRANCH, BASE_REF: "main", BASE_SHA: base, RESCUE_REF: RESCUE },
     io,
   );
 };
@@ -186,7 +191,7 @@ describe("implement:prepare", () => {
   );
 });
 
-describe("implement:prepare fetches the rescue branch for the runner to resume from (#270)", () => {
+describe("implement:prepare fetches the rescue ref for the runner to resume from (#270)", () => {
   it(
     "fetches a rescue an earlier run left to where the runner looks for it, and leaves the agent's branch at the base",
     async () => {
@@ -203,7 +208,7 @@ describe("implement:prepare fetches the rescue branch for the runner to resume f
   );
 
   it(
-    "fetches nothing where there is no rescue branch, a 404, and goes on",
+    "fetches nothing where there is no rescue ref, a 404, and goes on",
     async () => {
       const at = checkout();
 
@@ -222,7 +227,7 @@ describe("implement:prepare fetches the rescue branch for the runner to resume f
       leaveRescue(at, at.base);
       const github: GitHubReader = {
         ...readerOf(at.origin),
-        branchTip: async () => {
+        refTip: async () => {
           throw new GitHubError("GET branches failed", 502);
         },
       };

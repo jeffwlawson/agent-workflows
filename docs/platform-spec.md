@@ -143,7 +143,7 @@ The inputs every runner reads, set once for any of them:
 |---|---|---|---|
 | `OUTPUT_DIR` | required | | The directory the runner writes its files into (§2.3). |
 | `GH_REPO` | required | | The repository, `owner/name`. Required rather than left to whatever `gh` infers. |
-| `GH_TOKEN` | required | | The token `gh` reads. The runners only read with it, `fix:prepare` reads and fetches the rescue branch with it, and `update-branch:merge`, `update-branch:prepare` and `update-branch:publish` fetch the base branch with it; `follow-ups:file` posts the post-merge checklist, files its issues, comments on the open `pr-follow-up` issues another pull request filed that a finding matches by file and title (#606), posts its report and takes `agent:follow-ups` off with it, through the writer, `follow-ups:conclude` posts its failure comment with it, `implement:gate` makes its refusals, its start comment and its label transitions with it, `implement:prepare` reads and fetches the rescue branch with it, `implement:publish` the link on the issue with it and reads the rescue branch's tip, `implement:conclude` its set-aside note, its failure comment, `agent:implement` off and `agent:blocked` on, and reads the rescue branch's tip and fetches a rescue branch the runner set aside with it, `implement-prd:gate` its refusals, its start comments, its label transitions, the approved slice's note and the PRD PR's building row, `implement-prd:catch-up` fetches the PRD branch and the base branch with it and parks the chain with it, `implement-prd:prepare` reads and fetches the PRD branch and the rescue branch with it, `implement-prd:publish` fetches the base branch and the PRD branch and reads the rescue branch's tip, the open pull requests from the PRD branch and a reused PRD PR's rounds and head with it, `implement-prd:conclude` its set-aside note, its failure comment, `agent:implement` off and `agent:blocked` on, and fetches the base branch, the PRD branch and a rescue branch the runner set aside and reads the rescue branch's tip and the PRD PR's rounds with it, and `review:publish` posts the review, the summary and the verdict with it, `review:conclude` its comments, its error verdict and the labels nothing fires on, `review:advance` a PRD PR's progress list and its notes there, `fix:gate` its refusals and its label transitions, `fix:publish` its thread replies, its comments and notes, and the rescue branch's deletion, `fix:conclude` its failure comment, the rescue-set-aside note where `fix:publish` did not post it, and `agent:fix` off and `agent:blocked` on, and fetches a rescue branch the runner set aside with it, `update-branch:gate` its refusal and its label transitions, `update-branch:publish` the verdict it carries over, its comment, and the comment that no review will start, and `update-branch:conclude` its failure comment, `agent:update-branch` off and `agent:blocked` on, and the comment that no refresh of a moved head will start, `merge:gate` its refusals, its disarm, its red and behind comments and `agent:merge` off, and reads the head's statuses, checks and compare with its base with it, `merge:publish` `agent:merge` off after the merge, and reads the pull request's title with it, and `merge:conclude` its failure comment, `agent:merge` off and `agent:blocked` on, and reads whether the pull request merged with it. The arm and the merge are not made with it: they are `LOOP_TOKEN`'s. |
+| `GH_TOKEN` | required | | The token `gh` reads. The runners only read with it, `fix:prepare` reads and fetches the rescue ref with it, and `update-branch:merge`, `update-branch:prepare` and `update-branch:publish` fetch the base branch with it; `follow-ups:file` posts the post-merge checklist, files its issues, comments on the open `pr-follow-up` issues another pull request filed that a finding matches by file and title (#606), posts its report and takes `agent:follow-ups` off with it, through the writer, `follow-ups:conclude` posts its failure comment with it, `implement:gate` makes its refusals, its start comment and its label transitions with it, `implement:prepare` reads and fetches the rescue ref with it, `implement:publish` the link on the issue with it and reads the rescue ref's tip, `implement:conclude` its set-aside note, its failure comment, `agent:implement` off and `agent:blocked` on, and reads the rescue ref's tip and fetches a rescue ref the runner set aside with it, `implement-prd:gate` its refusals, its start comments, its label transitions, the approved slice's note and the PRD PR's building row, `implement-prd:catch-up` fetches the PRD branch and the base branch with it and parks the chain with it, `implement-prd:prepare` reads and fetches the PRD branch and the rescue ref with it, `implement-prd:publish` fetches the base branch and the PRD branch and reads the rescue ref's tip, the open pull requests from the PRD branch and a reused PRD PR's rounds and head with it, `implement-prd:conclude` its set-aside note, its failure comment, `agent:implement` off and `agent:blocked` on, and fetches the base branch, the PRD branch and a rescue ref the runner set aside and reads the rescue ref's tip and the PRD PR's rounds with it, and `review:publish` posts the review, the summary and the verdict with it, `review:conclude` its comments, its error verdict and the labels nothing fires on, `review:advance` a PRD PR's progress list and its notes there, `fix:gate` its refusals and its label transitions, `fix:publish` its thread replies, its comments and notes, and the rescue ref's deletion, `fix:conclude` its failure comment, the rescue-set-aside note where `fix:publish` did not post it, and `agent:fix` off and `agent:blocked` on, and fetches a rescue ref the runner set aside with it, `update-branch:gate` its refusal and its label transitions, `update-branch:publish` the verdict it carries over, its comment, and the comment that no review will start, and `update-branch:conclude` its failure comment, `agent:update-branch` off and `agent:blocked` on, and the comment that no refresh of a moved head will start, `merge:gate` its refusals, its disarm, its red and behind comments and `agent:merge` off, and reads the head's statuses, checks and compare with its base with it, `merge:publish` `agent:merge` off after the merge, and reads the pull request's title with it, and `merge:conclude` its failure comment, `agent:merge` off and `agent:blocked` on, and reads whether the pull request merged with it. The arm and the merge are not made with it: they are `LOOP_TOKEN`'s. |
 
 A command that runs where no token is held, as the red check's two do beside the pull request's own
 code, and `fix:bundle`, `update-branch:bundle`, `implement:bundle` and `implement-prd:bundle` do after the agent,
@@ -599,10 +599,10 @@ counted only where its creator is the loop token's account, a narrower set (§4.
 |---|---|---|---|
 | `agent/issue-<n>-<slug>` | The branch, and so the pull request's head, an `implement` run builds issue `<n>` on. `<slug>` is the issue's title, lowercased in ASCII alone, every run of anything but `[a-z0-9]` one `-`, the ends trimmed, then cut to 50, which can leave a trailing `-`. A retry lands on the branch an earlier run named. | named by `implement:gate`, as `ISSUE_BRANCH_PREFIX` and `issueBranch` in `shared/record.ts` spell it; pushed by `implement:publish`, from `implement:bundle`'s `branch.bundle`, leased on the tip the gate read | `implement:gate`, for its tip |
 | `agent/prd-<parent>-<slug>` | A PRD branch, and so a PRD PR, of parent issue `<parent>`. A pull request whose head does not match is an ordinary one. Found by its stable half, `agent/prd-<parent>-`, so a retitled parent keeps its chain; `<slug>` is made as an issue branch's is, and names only a branch that does not exist yet. | named by `implement-prd:gate`, as `prdBranchStem` and `prdBranch` in `shared/record.ts` spell it; pushed by `implement-prd:catch-up`, its merge of the default branch, and `implement-prd:publish`, a slice | `review`, `fix`; `implement-prd:gate`, for its tip and the slices on it |
-| `agent/rescue/fix-<n>` | An earlier stopped fix run's commits on pull request `<n>`, its `RESCUE_BRANCH` (§9). Deleted, under a lease, by a run that succeeds. | `fix:conclude`, from `fix:bundle`'s `branch.bundle`; deleted by `fix:publish` | `fix:prepare`, which fetches it for the runner as `refs/rescue/…` |
-| `agent/rescue/issue-<n>` | An earlier stopped implement run's commits on issue `<n>`, its `RESCUE_BRANCH` (§6). Keyed to the number alone, so a retitled issue still finds it. Deleted, under a lease, by a run that pushes. | `implement:conclude`, from `implement:bundle`'s `branch.bundle`, leased on its tip as read, or, where the runner set it aside, on the set-aside tip once that is kept on a branch of its own (§6), as `issueRescueBranch` in `shared/record.ts` spells it; deleted by `implement:publish` | `implement:prepare`, which fetches it for the runner as `refs/rescue/…` |
-| `agent/rescue/prd-<parent>` | An earlier stopped implement-prd run's commits on PRD parent `<parent>`, its `RESCUE_BRANCH` (§7). Deleted, under a lease, by a run that pushes its slice. | `implement-prd:conclude`, from `implement-prd:bundle`'s `branch.bundle`, leased on its tip as read, or, where the runner set it aside, on the set-aside tip once that is kept on a branch of its own (§7); deleted by `implement-prd:publish` | `implement-prd:prepare`, which fetches it for the runner as `refs/rescue/…` |
-| `refs/rescue/<RESCUE_BRANCH>` | An earlier stopped run's commits, fetched for the runner to resume from (§6, §7, §9). | `fix:prepare` for `fix`, `implement-prd:prepare` for `implement-prd`, and `implement:prepare` for `implement`, from the rescue branch | `implement`, `implement-prd`, `fix` |
+| `refs/agent-rescue/fix-<n>` | An earlier stopped fix run's commits on pull request `<n>`, its `RESCUE_REF` (§9). Deleted, under a lease, by a run that succeeds. | `fix:conclude`, from `fix:bundle`'s `branch.bundle`; deleted by `fix:publish` | `fix:prepare`, which fetches it for the runner as `refs/rescue/…` |
+| `refs/agent-rescue/issue-<n>` | An earlier stopped implement run's commits on issue `<n>`, its `RESCUE_REF` (§6). Keyed to the number alone, so a retitled issue still finds it. Deleted, under a lease, by a run that pushes. | `implement:conclude`, from `implement:bundle`'s `branch.bundle`, leased on its tip as read, or, where the runner set it aside, on the set-aside tip once that is kept on a ref of its own (§6), as `issueRescueRef` in `shared/record.ts` spells it; deleted by `implement:publish` | `implement:prepare`, which fetches it for the runner as `refs/rescue/…` |
+| `refs/agent-rescue/prd-<parent>` | An earlier stopped implement-prd run's commits on PRD parent `<parent>`, its `RESCUE_REF` (§7). Deleted, under a lease, by a run that pushes its slice. | `implement-prd:conclude`, from `implement-prd:bundle`'s `branch.bundle`, leased on its tip as read, or, where the runner set it aside, on the set-aside tip once that is kept on a ref of its own (§7); deleted by `implement-prd:publish` | `implement-prd:prepare`, which fetches it for the runner as `refs/rescue/…` |
+| `refs/rescue/<name>` | An earlier stopped run's commits, fetched for the runner to resume from (§6, §7, §9). `<name>` is what follows `refs/agent-rescue/` in `RESCUE_REF`. | `fix:prepare` for `fix`, `implement-prd:prepare` for `implement-prd`, and `implement:prepare` for `implement`, from the rescue ref | `implement`, `implement-prd`, `fix` |
 
 **Label events.**
 
@@ -661,8 +661,8 @@ made none. It fails with the agent's reason, whether or not it made commits, whe
 reports that the issue no longer matches the code. Preconditions: the default
 branch checked out, at `BASE_REF`, and a new branch named `BRANCH` created from it and checked out:
 from the commit the orchestrator read the default branch at, where it read one (`implement:prepare`);
-and, where an earlier run of this issue left commits on `RESCUE_BRANCH`, that branch fetched to
-`refs/rescue/<RESCUE_BRANCH>` for the runner to resume from.
+and, where an earlier run of this issue left commits on `RESCUE_REF`, that ref fetched to
+`refs/rescue/<name>` for the runner to resume from.
 
 **A resume** (#270): where the rescue builds on the commit `BRANCH` was created at, the runner
 fast-forwards onto it before the agent starts, and the prompt opens by saying the commits are
@@ -689,14 +689,14 @@ runner requires.
 | `ISSUE_TITLE` | required | | Its title. |
 | `BRANCH` | required | | The branch checked out for the work. |
 | `BASE_REF` | required | | The branch it was cut from, which the runner counts its commits against. |
-| `RESCUE_BRANCH` | required | | Where an earlier run of this issue that stopped left its commits. |
+| `RESCUE_REF` | required | | Where an earlier run of this issue that stopped left its commits. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 
 ### Outputs
 
 | Output | When it is written |
 |---|---|
 | `usage.json` | On every run whose agent started: what it spent, pass by pass (§2.3). |
-| `rescue_ignored.json` | Where a rescue branch was found and set aside because the base moved since it was saved: `branch`, the rescue branch, and `movedPast`, its tip. `implement:conclude` says so. |
+| `rescue_ignored.json` | Where a rescue ref was found and set aside because the base moved since it was saved: `branch`, the rescue ref, and `movedPast`, its tip. `implement:conclude` says so. |
 
 The result is the commits on `BRANCH`.
 
@@ -707,7 +707,7 @@ build, and an orchestrator other than Actions sets its environment in its own co
 
 - The issue's body and comments, through `isTrustedAuthor` (§4.1): a body or comment by an author
   it does not trust is left out of what the agent is shown.
-- `refs/rescue/<RESCUE_BRANCH>`, where it exists, to resume from.
+- `refs/rescue/<name>`, where it exists, to resume from.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -721,12 +721,12 @@ build, and an orchestrator other than Actions sets its environment in its own co
 > branch, then the runner, by the install's path, and, however it ended, `implement:bundle`; it
 > hands the bundle, every reason file and the rescue it set aside to the publish job as one
 > artifact, and its last step measures whether it ran out of time, as its `timed-out` output, beside
-> the bundle step's outcome, as its `bundled` output. `RESCUE_BRANCH` is `agent/rescue/issue-<n>`, set on the agent's job and the publish job. A publish
+> the bundle step's outcome, as its `bundled` output. `RESCUE_REF` is `refs/agent-rescue/issue-<n>`, set on the agent's job and the publish job. A publish
 > job mints the loop's token, checks the default branch out and runs, where the agent's job
 > succeeded, `implement:publish`, which checks the bundle, pushes `BRANCH`, opens a draft pull
-> request into the default branch, deletes the rescue branch, links it on the issue, and adds
+> request into the default branch, deletes the rescue ref, links it on the issue, and adds
 > `agent:review` to it; then, `always()`, `implement:conclude`, which ends every run: the set-aside
-> note, a stopped run's commits rescued to the rescue branch where nothing was pushed, the failure
+> note, a stopped run's commits rescued to the rescue ref where nothing was pushed, the failure
 > comment and `agent:blocked` where the run stopped, and `agent:implement` off wherever the gate
 > decided the run was its own.
 > The agent's job writes `usage.json`'s line to its step summary, however it ended (§2.3).
@@ -759,7 +759,7 @@ build, and an orchestrator other than Actions sets its environment in its own co
 > - **The agent's job**, where the gate succeeded and claimed the run: a `read` token; a checkout
 >   of the base branch, by name, with the repository's tags, as `implement.yml`'s, with no token stored in it;
 >   `implement:prepare`, with the same `read` token, which creates `BRANCH` there at `base`, the
->   commit the gate read the base branch at, and fetches the rescue branch; the toolchain the
+>   commit the gate read the base branch at, and fetches the rescue ref; the toolchain the
 >   checkout's `mise.toml` asks for, where it has one (§3, #822); the repository's setup,
 >   `AGENT_SETUP`, in the bwrap sandbox with no token, where Actions runs the caller's `setup:`; a
 >   fresh `read` token, then the runner in the sandbox its settings name, with it as `GH_TOKEN`;
@@ -771,7 +771,7 @@ build, and an orchestrator other than Actions sets its environment in its own co
 >   checked in. `implement:publish` runs only where the agent's job succeeded and the steps before
 >   it in the publish job did, the mint and the checkout among them: pointed at
 >   `implement:bundle`'s directory, it pushes `BRANCH`, opens the draft pull request as the App,
->   deletes the rescue branch, links it on the issue and adds `agent:review` with the App's token.
+>   deletes the rescue ref, links it on the issue and adds `agent:review` with the App's token.
 >   Then `implement:conclude`, however the run ended, in the same checkout, pointed at publish's,
 >   prepare's, the runner's and bundle's directories. Publish holds `push` as both `GH_TOKEN` and
 >   `LOOP_TOKEN`, with `LOOP_TOKEN_SOURCE` `app`; conclude holds it as both too, or the `write`
@@ -786,7 +786,7 @@ build, and an orchestrator other than Actions sets its environment in its own co
 > - **The gate job's outputs are its files.** `REFUSED` is read from `gate.json` as for `fix`;
 >   `BRANCH`, `BASE_SHA` and `BRANCH_TIP` are its `branch`, `base` and `tip`; `GATE_REASON` is
 >   `implement:gate`'s `failure_reason.txt`.
-> - **`RESCUE_BRANCH` is `agent/rescue/issue-<n>`**, as `issueRescueBranch` in `shared/record.ts`
+> - **`RESCUE_REF` is `refs/agent-rescue/issue-<n>`**, as `issueRescueRef` in `shared/record.ts`
 >   spells it, the name `implement.yml` gives it.
 > - **`RUN_URL` is the App's own page, with the job's id in its fragment**,
 >   `https://github.com/apps/<slug>#job-<id>` (`serviceRunUrl` in `service/worker.ts`): the service
@@ -919,12 +919,12 @@ issue left (#270). It runs no model, reads with `GH_TOKEN`, and writes nothing t
   hold <BASE_SHA>, the commit this run found it at, so no branch was made for the agent. ``, and
   creates no branch.
 - **A failure of git.** Fails the command, naming the branch and the commit.
-- **The rescue**, as `fix:prepare` fetches it: `RESCUE_BRANCH`'s tip is read from the repository's
-  branches, and where it exists the branch is fetched into `CHECKOUT` as
-  `refs/rescue/<RESCUE_BRANCH>`, outside `refs/remotes/`, so its commits count as this run's. A 404
+- **The rescue**, as `fix:prepare` fetches it: `RESCUE_REF`'s tip is read from the repository's
+  refs (the git refs API: the branches API lists no ref outside `refs/heads/`), and where it exists the ref is fetched into `CHECKOUT` as
+  `refs/rescue/<name>`, outside `refs/remotes/`, so its commits count as this run's. A 404
   is no rescue, and fetches nothing. **An unreadable answer stops the run**, rather than reading as
   no rescue, since a run that started over without the rescue, and succeeded, would delete it: it
-  fails with `` Couldn't check whether an earlier run left commits on `<RESCUE_BRANCH>`, so this run
+  fails with `` Couldn't check whether an earlier run left commits on `<RESCUE_REF>`, so this run
   stopped rather than start over without them. ``, and a rescue that is there but cannot be fetched
   fails it too, naming the branch.
 
@@ -936,7 +936,7 @@ issue left (#270). It runs no model, reads with `GH_TOKEN`, and writes nothing t
 | `BRANCH` | required | | The branch to create: `implement:gate`'s `branch`. |
 | `BASE_REF` | required | | The branch the work is cut from, named in the refusal. |
 | `BASE_SHA` | required | | The commit `implement:gate` read `BASE_REF` at, which the branch is created at. |
-| `RESCUE_BRANCH` | required | | Where an earlier run of this issue that stopped left its commits, fetched where it exists. |
+| `RESCUE_REF` | required | | Where an earlier run of this issue that stopped left its commits, fetched where it exists. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 
 #### Outputs
 
@@ -948,14 +948,14 @@ issue left (#270). It runs no model, reads with `GH_TOKEN`, and writes nothing t
 
 #### What it reads from the record
 
-- `RESCUE_BRANCH`'s tip; a 404 is no rescue.
+- `RESCUE_REF`'s tip; a 404 is no rescue.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
 > **Actions orchestrator:** the agent's job, after the checkout of the default branch and before
 > the adopter's toolchain and `setup`, from the package installed early in that job, run from
 > `RUNNER_TEMP`. It is handed the job's `GH_TOKEN`, read-only there, which meets no git config
-> entry or hook of the adopter's this early. `CHECKOUT` is the workspace, `RESCUE_BRANCH` the job's,
+> entry or hook of the adopter's this early. `CHECKOUT` is the workspace, `RESCUE_REF` the job's,
 > and `BRANCH` and `BASE_SHA` the gate job's `branch` and `base` outputs. `OUTPUT_DIR`
 > is a directory of its own under `runner.temp`, which the job's upload carries, for the failure
 > comment.
@@ -1042,7 +1042,7 @@ earlier run left and a branch someone pushed to during the run is refused; the d
 from `BRANCH` into `BASE_REF`, with the loop's token; where `ALLOW_PROTECTED` is `true`,
 `agent:allow-protected` on that pull request, with `GH_TOKEN`, tolerated, so its review and fix
 rounds may change what the issue allowed, and never on a pull request this run did not open;
-`RESCUE_BRANCH` deleted, with the loop's token, leased on its tip as read, where it exists (#270): what the run resumed from is in what it
+`RESCUE_REF` deleted, with the loop's token, leased on its tip as read, where it exists (#270): what the run resumed from is in what it
 pushed, and the pull request now holds it, whereas an open that failed sends the retry back to the
 base, whose push replaces `BRANCH`, leaving the rescue the one copy; a deletion that fails, or a tip
 that cannot be read, is a warning; `` **`agent:implement` opened PR #<pr>:** ``
@@ -1072,7 +1072,7 @@ add fails the command, naming it.
 | `BRANCH` | required | | The agent's branch: `implement:gate`'s `branch`, which the bundle has to hold and the push moves. |
 | `BASE_SHA` | required | | The commit `implement:gate` read `BASE_REF` at, which the bundle has to build on. |
 | `BRANCH_TIP` | optional | `""` | `implement:gate`'s `tip`, which the push is leased on. Empty is a branch that did not exist, and the push is leased on its still not existing. |
-| `RESCUE_BRANCH` | required | | The rescue branch, deleted once the push lands. |
+| `RESCUE_REF` | required | | The rescue ref, deleted once the push lands. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 | `RUN_URL` | required | | The run's page, which the frame and the link on the issue name. |
 | `CHECKOUT` | required | | A checkout of the repository holding `BASE_SHA`, the bundle is checked in and pushed from. |
 | `ALLOW_PROTECTED` | required | | `implement:gate`'s `allowProtected`: `true` where the issue carries `agent:allow-protected`, and then a push may change a protected path and the label goes on the pull request; `false` otherwise. |
@@ -1091,7 +1091,7 @@ add fails the command, naming it.
 
 #### What it reads from the record
 
-- `RESCUE_BRANCH`'s tip, for the deletion's lease; a 404 is none.
+- `RESCUE_REF`'s tip, for the deletion's lease; a 404 is none.
 - The open pull requests from `BRANCH` into `BASE_REF`, on a server error opening one.
 - The pull request it opened, for whether it shows the pushed head yet.
 
@@ -1119,7 +1119,7 @@ orchestrator ran before it, and it works out the ending from them. Each is one o
 - **A refusal or a deferral** (`REFUSED` is `true`): nothing, since the gate said it and took the
   label off, or says nothing by design.
 - **A rescue the runner set aside** (#270), on any other ending: `` **`agent:implement` started
-  fresh:** `` and that the earlier run's commits on `RESCUE_BRANCH` were not built on, since
+  fresh:** `` and that the earlier run's commits on `RESCUE_REF` were not built on, since
   `` `<BASE_REF>` `` has moved since, first, with `GH_TOKEN`. A `rescue_ignored.json` naming another
   branch is a warning and is skipped.
 - **A run that finished**: the gate, the agent's job and every step before this one.
@@ -1131,7 +1131,7 @@ orchestrator ran before it, and it works out the ending from them. Each is one o
   then `agent:implement` off, then `agent:blocked`.
 
 **The rescue** (#270): where `BUNDLE_DIR` holds `branch.bundle`, its tip is pushed to
-`refs/heads/<RESCUE_BRANCH>` with `LOOP_TOKEN`, leased on the rescue's tip as read, or on there
+`<RESCUE_REF>`, a ref under `refs/agent-rescue/` and never a branch (#924), with `LOOP_TOKEN`, leased on the rescue's tip as read, or on there
 being none, so a retry that stops again replaces the rescue it started from and holds everything it
 held. Never `BRANCH`, no pull request, no review and no label. No bundle is no commits ahead of
 `BASE_SHA`, and nothing is pushed. The bundle is checked in `CHECKOUT` as `implement:publish`
@@ -1142,21 +1142,30 @@ bundle, a `failure_reason.txt` in `BUNDLE_DIR`, a `DOWNLOAD_OUTCOME` of `failure
 rescue nothing, with a warning, and the comment says the commits were not saved, and why.
 
 **A rescue the runner set aside** (#578, #765), at the tip `rescue_ignored.json` names as `movedPast`,
-is one this run's commits do not hold, so before the push it is kept on a branch of its own,
-`<RESCUE_BRANCH>-set-aside-<tip>`, `<tip>` that tip's first 7 (`keepSetAside` in
-`shared/rescue.ts`, which all three conclude commands share): `RESCUE_BRANCH` is fetched, is kept
-only where it is still at that tip, then the side branch is pushed with the loop's token, leased on its not
+is one this run's commits do not hold, so before the push it is kept on a ref of its own,
+`<RESCUE_REF>-set-aside-<tip>`, `<tip>` that tip's first 7 (`keepSetAside` in
+`shared/rescue.ts`, which all three conclude commands share): `RESCUE_REF` is fetched, is kept
+only where it is still at that tip, then the side ref is pushed with the loop's token, leased on its not
 existing. The rescue's push is then leased on the set-aside tip. Where it cannot be kept (the fetch
-fails, the branch moved since, or GitHub refuses the push) nothing is pushed over the rescue, with a
-warning, and the comment says the commits were not saved on `<RESCUE_BRANCH>` because `` the
-earlier commits this run set aside there could not be kept on `<side>` first, so the branch was
+fails, the rescue moved since, or GitHub refuses the push) nothing is pushed over the rescue, with a
+warning, and the comment says the commits were not saved on `<RESCUE_REF>` because `` the
+earlier commits this run set aside there could not be kept on `<side>` first, so the rescue was
 left as it was rather than lose them. `` and why. Where it was kept, the retry is followed by
-`` The earlier commits it set aside are kept on `<side>`, which nothing resumes from; delete it once
+`` The earlier commits it set aside are kept on `<side>`, which nothing resumes from; delete it with `git push origin :<side>` once
 you are done with them. `` Where it was kept but GitHub then refused the rescue's own push (#773), the
-commits were not saved on `<RESCUE_BRANCH>` because `` GitHub refused the push, and the workflow run's
-log says why. The earlier commits this run set aside there are kept on `<side>`; delete it once you
-are done with them. ``, so the comment names the kept side branch beside the refused push. A person
-deletes the side branch.
+commits were not saved on `<RESCUE_REF>` because `` GitHub refused the push, and the workflow run's
+log says why. The earlier commits this run set aside there are kept on `<side>`; delete it with `git push origin :<side>` once you
+are done with them. ``, so the comment names the kept side ref beside the refused push. A person
+deletes the side ref.
+
+**What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
+`<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
+`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
+show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
+lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and
+`rescueHowTo` in `shared/rescue.ts`). A `RESCUE_REF` outside `refs/agent-rescue/` stops the
+command, and nothing is pushed there.
 
 - **A gate that did not decide** (`REFUSED` is empty): the same comment and `agent:blocked`, and
   `agent:implement` is **left on**: that run may have been the event `implement-prd` answers, which
@@ -1173,14 +1182,14 @@ to PR #<pr>. `` where `published.json` names a pull request; after a gate that d
 `` To try again, remove `agent:implement` if it is still on this issue, then add it. ``, since
 adding a label already there fires nothing; and `` To try again, add `agent:implement`. ``
 otherwise. Where it rescued the commits, the plain retry is `` Its commits so far are saved on
-`<RESCUE_BRANCH>`. To resume from them, add `agent:implement`. ``, and any other is followed by
-`` Its commits so far are saved on `<RESCUE_BRANCH>`, and adding `agent:implement` resumes from
+`<RESCUE_REF>`. To resume from them, add `agent:implement`. ``, and any other is followed by
+`` Its commits so far are saved on `<RESCUE_REF>`, and adding `agent:implement` resumes from
 them. ``; where they went unsaved, the retry is followed by `` Its commits were not saved on
-`<RESCUE_BRANCH>`: `` and why: `` the loop's token was not minted, so there was nothing to push
+`<RESCUE_REF>`: `` and why: `` the loop's token was not minted, so there was nothing to push
 them with. ``, `` they could not be checked against `<BASE_REF>` before the push, and the workflow
-run's log says why. ``, `` GitHub would not say whether the branch already holds commits, so
+run's log says why. ``, `` GitHub would not say whether the rescue ref already holds commits, so
 pushing could have overwritten them. ``, `` GitHub refused the push, and the workflow run's log
-says why. `` (with the kept side branch named after it where a set-aside rescue was kept first, as
+says why. `` (with the kept side ref named after it where a set-aside rescue was kept first, as
 below), `` the agent's job could not bundle them, and the workflow run's log says why. ``,
 `` the agent's job was stopped before it finished bundling them, and the workflow run's log says
 why. `` or
@@ -1204,7 +1213,7 @@ comment still takes its label off. Every write but the rescue is made with `GH_T
 | `ISSUE_NUMBER` | required | | The issue. |
 | `BASE_REF` | required | | The default branch, named in the set-aside note and the bundle's check. |
 | `RUN_URL` | required | | The run's page, which the failure comment links. |
-| `RESCUE_BRANCH` | required | | Where a stopped run's commits are pushed, and the rescue the runner set aside has to name. |
+| `RESCUE_REF` | required | | Where a stopped run's commits are pushed, and the rescue the runner set aside has to name. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 | `CHECKOUT` | required | | A checkout of the repository holding `BASE_SHA`, which the bundle is checked in and rescued from. |
 | `BRANCH` | optional | `""` | `implement:gate`'s `branch`, which the bundle has to hold. Empty where the gate did not decide. |
 | `BASE_SHA` | optional | `""` | `implement:gate`'s `base`, which the bundle has to build on. |
@@ -1218,7 +1227,8 @@ comment still takes its label off. Every write but the rescue is made with `GH_T
 | `DOWNLOAD_OUTCOME` | optional | `""` | The same, for fetching the agent's hand-over. |
 | `PUBLISH_OUTCOME` | optional | `""` | The same, for `implement:publish`. |
 | `BUNDLE_OUTCOME` | optional | `""` | The same, for `implement:bundle`, in the agent's job. With no bundle, `failure` or `cancelled` is commits not saved rather than none. |
-| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
+| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. With `GITHUB_REPOSITORY`, the link to a rescue's diff (#924). |
+| `GITHUB_REPOSITORY` | optional | `""` | See `GITHUB_SERVER_URL`. Empty links no rescue's diff. |
 | `PUBLISH_DIR` | directory | | `implement:publish`'s `OUTPUT_DIR`. Reads `published.json` (where written) and `failure_reason.txt` (where written). |
 | `PREPARE_DIR` | directory | | `implement:prepare`'s `OUTPUT_DIR`. Reads `failure_reason.txt` (where written). |
 | `IMPLEMENT_DIR` | directory | | The `implement` runner's `OUTPUT_DIR`. Reads `failure_reason.txt` (where written) and `rescue_ignored.json` (where written). |
@@ -1234,8 +1244,8 @@ comment still takes its label off. Every write but the rescue is made with `GH_T
 
 #### What it reads from the record
 
-- `RESCUE_BRANCH`'s tip, for the rescue's lease; a 404 is none.
-- `RESCUE_BRANCH`, fetched, where the runner set it aside, and compared with the tip it set aside.
+- `RESCUE_REF`'s tip, for the rescue's lease; a 404 is none.
+- `RESCUE_REF`, fetched, where the runner set it aside, and compared with the tip it set aside.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -1248,7 +1258,7 @@ comment still takes its label off. Every write but the rescue is made with `GH_T
 > `implement:publish`. `PUBLISH_DIR` is
 > `implement:publish`'s `OUTPUT_DIR`, and `PREPARE_DIR`, `IMPLEMENT_DIR` and `BUNDLE_DIR` where the
 > agent's artifact is downloaded, a directory of its own under `runner.temp`, so the mint's reason
-> file is never read as the runner's. `CHECKOUT` is the publish job's one checkout, `RESCUE_BRANCH`
+> file is never read as the runner's. `CHECKOUT` is the publish job's one checkout, `RESCUE_REF`
 > the job's, and `BRANCH` and `BASE_SHA` the gate job's `branch` and `base` outputs. It is handed
 > the workflow token as `GH_TOKEN` and the loop's, empty where the mint failed. Both commands' write
 > logs are uploaded `always()`.
@@ -1265,8 +1275,8 @@ fails with the agent's reason, whether or not it made commits, where the agent r
 sub-issue no longer matches the code. Preconditions: the PRD branch checked out
 as `BRANCH`, at the tip the orchestrator brought up to date with `BASE_REF`, or created from
 `BASE_REF` on the first slice (`implement-prd:prepare`); and, where an
-earlier run of this PRD left commits on `RESCUE_BRANCH`, that branch fetched to
-`refs/rescue/<RESCUE_BRANCH>` for the runner to resume from.
+earlier run of this PRD left commits on `RESCUE_REF`, that ref fetched to
+`refs/rescue/<name>` for the runner to resume from.
 
 ### Inputs
 
@@ -1289,21 +1299,21 @@ earlier run of this PRD left commits on `RESCUE_BRANCH`, that branch fetched to
 | `SUB_TITLE` | required | | Its title. |
 | `BRANCH` | required | | The PRD branch. |
 | `BASE_REF` | required | | The default branch. |
-| `RESCUE_BRANCH` | required | | Where an earlier run of this PRD that stopped left its commits. |
+| `RESCUE_REF` | required | | Where an earlier run of this PRD that stopped left its commits. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 
 ### Outputs
 
 | Output | When it is written |
 |---|---|
 | `usage.json` | On every run whose agent started: what it spent, pass by pass (§2.3). |
-| `rescue_ignored.json` | Where a rescue branch was found and set aside because the PRD branch moved since it was saved: `branch`, the rescue branch, and `movedPast`, its tip. `implement-prd:conclude` says so. |
+| `rescue_ignored.json` | Where a rescue ref was found and set aside because the PRD branch moved since it was saved: `branch`, the rescue ref, and `movedPast`, its tip. `implement-prd:conclude` says so. |
 
 **`doctor` cannot check this.** These tables are the runner's, for the reason §6 gives.
 
 ### What it reads from the record
 
 - The parent's and the sub-issue's bodies and comments, through `isTrustedAuthor` (§4.1).
-- `refs/rescue/<RESCUE_BRANCH>`, where it exists, to resume from.
+- `refs/rescue/<name>`, where it exists, to resume from.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -1317,16 +1327,16 @@ earlier run of this PRD left commits on `RESCUE_BRANCH`, that branch fetched to
 > `merged` and `head`, and the agent's job runs only where it did not park.
 > The agent's job installs the package once, before the adopter's toolchain and `setup`, and runs
 > its binary by path: `implement-prd:prepare`, which checks the PRD branch out at the tip the
-> catch-up left and fetches the rescue branch, then the runner, then, however it ended,
+> catch-up left and fetches the rescue ref, then the runner, then, however it ended,
 > `implement-prd:bundle`; it hands the bundle, unmarked, every reason file and the rescue it set
 > aside over as an artifact, and its last step measures whether it ran out of time.
 > A publish job runs `implement-prd:publish` where the agent's job succeeded, which marks the
 > slice's commits with the `Agent-Slice` trailer, pushes them to the PRD branch and deletes the
-> rescue branch, then opens the PRD PR as a draft the first time or reuses it, writing its progress
+> rescue ref, then opens the PRD PR as a draft the first time or reuses it, writing its progress
 > list and status line, and adds `agent:review`; and on a run that only opens a missing PRD PR,
 > which does the last two alone; and on the finishing run, which hands the PRD PR over: marked
 > ready, or its final review recorded and `agent:review` added. Then, however the run ended,
-> `implement-prd:conclude`: a run that stopped has its commits pushed to `RESCUE_BRANCH`, its
+> `implement-prd:conclude`: a run that stopped has its commits pushed to `RESCUE_REF`, its
 > failure comment and `agent:blocked`, and, on a build, the stopped slice's row written back from
 > the PRD branch; every run the gate decided has `agent:implement` taken off.
 > The agent's job writes `usage.json`'s line to its step summary, however it ended (§2.3).
@@ -1365,7 +1375,7 @@ earlier run of this PRD left commits on `RESCUE_BRANCH`, that branch fetched to
 > - **The agent's job**, only where the catch-up succeeded and did not park the chain: a `read`
 >   token; a checkout of the base branch, by name, of its own, as `implement-prd.yml`'s;
 >   `implement-prd:prepare` with the same token, which fetches the PRD branch, checks it out at
->   `head`, the tip the catch-up left, and fetches the rescue branch;
+>   `head`, the tip the catch-up left, and fetches the rescue ref;
 >   the toolchain the checkout's `mise.toml` asks for, where it has one (§3, #822); the
 >   repository's setup, `AGENT_SETUP`, in the bwrap sandbox with no token; a fresh `read`
 >   token, then the runner in the sandbox its settings name, with it as `GH_TOKEN`; and
@@ -1396,7 +1406,7 @@ earlier run of this PRD left commits on `RESCUE_BRANCH`, that branch fetched to
 >   where it has none; `PRD_BRANCH`, `PRD_TIP`, `PRD_PR`, `LANDED`, `SUB` and `SUB_TITLE` from its
 >   facts; `BASE_SHA` and `MERGED` from `catch-up.json`'s `head` and `merged`; `GATE_REASON` from
 >   `implement-prd:gate`'s `failure_reason.txt`.
-> - **`RESCUE_BRANCH` is `agent/rescue/prd-<parent>`**, as `prdRescueBranch` in `shared/record.ts`
+> - **`RESCUE_REF` is `refs/agent-rescue/prd-<parent>`**, as `prdRescueRef` in `shared/record.ts`
 >   spells it, the name `implement-prd.yml` gives it.
 > - **`RUN_URL` is the App's own page with the job's id in its fragment**,
 >   `https://github.com/apps/<slug>#job-<id>`, as for implement (§6).
@@ -1636,12 +1646,12 @@ writer. In order:
   why; a checkout that does not hold `BASE_SHA` fails it with `` The checkout doesn't hold
   <BASE_SHA>, the tip `<PRD_BRANCH>` was brought up to date at for this run, so nothing was built.
   ``.
-- **The rescue**, as `fix:prepare` fetches it: `RESCUE_BRANCH`'s tip is read from the repository's
-  refs, and where there is one, the branch is fetched into `CHECKOUT` as
-  `refs/rescue/<RESCUE_BRANCH>`, outside `refs/remotes/`, so its commits count as this run's. A 404
+- **The rescue**, as `fix:prepare` fetches it: `RESCUE_REF`'s tip is read from the repository's
+  refs, and where there is one, the ref is fetched into `CHECKOUT` as
+  `refs/rescue/<name>`, outside `refs/remotes/`, so its commits count as this run's. A 404
   is no rescue, and fetches nothing. **An unreadable answer stops the run**, rather than reading as
   no rescue, since a run that started over without the rescue, and succeeded, would delete it: it
-  fails with `` Couldn't check whether an earlier run left commits on `<RESCUE_BRANCH>`, so this run
+  fails with `` Couldn't check whether an earlier run left commits on `<RESCUE_REF>`, so this run
   stopped rather than start over without them. ``, and a rescue that is there but cannot be fetched
   fails it too, naming the branch.
 
@@ -1654,7 +1664,7 @@ writer. In order:
 | `PRD_TIP` | optional | `""` | `implement-prd:gate`'s `prdTip`. Empty is a PRD branch the catch-up made, which is not fetched. |
 | `BASE_SHA` | required | | The PRD branch's tip as `implement-prd:catch-up` left it, its `head`, which the branch is checked out at. |
 | `SUB` | required | | The sub-issue this run builds, named in its log and in a failed fetch. |
-| `RESCUE_BRANCH` | required | | Where an earlier run of this PRD that stopped left its commits. |
+| `RESCUE_REF` | required | | Where an earlier run of this PRD that stopped left its commits. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 
 #### Outputs
 
@@ -1667,7 +1677,7 @@ writer. In order:
 #### What it reads from the record
 
 - The PRD branch, fetched.
-- `RESCUE_BRANCH`'s tip; a 404 is no rescue.
+- `RESCUE_REF`'s tip; a 404 is no rescue.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -1723,7 +1733,7 @@ Nothing. Its inputs are the checkout and the catch-up's tip.
 ### `implement-prd:publish`
 
 On a build, `BUILD` `true`, checks the agent's bundle, marks the slice's commits and pushes them to
-the PRD branch, then deletes the rescue branch; then, on a build and on a run that only opens a
+the PRD branch, then deletes the rescue ref; then, on a build and on a run that only opens a
 missing PRD PR, `BUILD` `false`, opens the PRD PR or reuses it and asks for its review. It runs no
 model. Before its first write it reads `prd-issue.json`, the gate's snapshot of the sub-issues,
 and on a build it checks `branch.bundle`:
@@ -1773,9 +1783,9 @@ The order: the push of the marked tip to `refs/heads/<PRD_BRANCH>` with the loop
 PRD branch it made. A push someone made to the PRD branch during the run is refused, with
 `` `<PRD_BRANCH>` changed while this run worked, so sub-issue #<SUB>'s commits were not pushed over
 what is there now. Trying again builds it on top of that. ``; any other refusal fails it, naming
-GitHub's reason. Then `RESCUE_BRANCH`'s tip is read, and the branch deleted with the loop's token,
+GitHub's reason. Then `RESCUE_REF`'s tip is read, and the ref deleted with the loop's token,
 leased on that tip. A 404 is nothing to delete; a read or a delete that fails is a warning, since
-the next run sets the branch aside.
+the next run sets the ref aside.
 
 Then **the PRD PR** (#503), with the loop's token throughout. `BASE_REF` is fetched, and on a run
 that built nothing `PRD_BRANCH` too, and the open pull requests from `PRD_BRANCH` are read: more
@@ -1847,7 +1857,7 @@ nothing. ``
 | `RUN_URL` | required | | This run's page, which the final review's start comment links. |
 | `BASE_SHA` | optional | `""` | Required on a build: the PRD branch's tip as `implement-prd:catch-up` left it, its `head`: what the bundle has to build on, what the mark starts after, and what the push is leased on. |
 | `SUB` | optional | `""` | Required on a build: the sub-issue this run built, which the trailer names. |
-| `RESCUE_BRANCH` | required | | Where an earlier run of this PRD that stopped left its commits, deleted once the slice is pushed. |
+| `RESCUE_REF` | required | | Where an earlier run of this PRD that stopped left its commits, deleted once the slice is pushed. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 | `CHECKOUT` | required | | A checkout of the repository holding `BASE_SHA`, the bundle is checked, marked and pushed in. |
 | `ALLOW_PROTECTED` | required | | `implement-prd:gate`'s `allowProtected`: `true` where the sub-issue built or the PRD carries `agent:allow-protected`, and then a push may change a protected path; `false` otherwise. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the PRD PR to show the pushed commit before asking for the review anyway. |
@@ -1867,7 +1877,7 @@ nothing. ``
 #### What it reads from the record
 
 - `BASE_REF`, fetched, and on a run that built nothing `PRD_BRANCH` too.
-- `RESCUE_BRANCH`'s tip; a 404 is nothing to delete.
+- `RESCUE_REF`'s tip; a 404 is nothing to delete.
 - The PRD branch's `Agent-Slice` and `Agent-Catch-Up` trailers (§4.3), for the progress list.
 - The open pull requests from `PRD_BRANCH`, for the PRD PR.
 - A reused PRD PR's reviews headed `## Agent review` by the loop's identity, and each time
@@ -1909,7 +1919,7 @@ Then the ending, one of:
   catch-up that succeeded. The catch-up said so; `agent:implement` off, and the stopped slice's row.
 - **A run that stopped**, after a gate that decided the run was its own (`REFUSED` is `false`):
   on a build where `published.json` says nothing was pushed and a bundle arrived, the bundle checked
-  in `CHECKOUT` as publish checks it and its tip pushed to `RESCUE_BRANCH` with the loop's token,
+  in `CHECKOUT` as publish checks it and its tip pushed to `RESCUE_REF` with the loop's token,
   leased on that branch's tip as read, or on its not existing on a 404; a check that fails, a read
   or a push that fails, and a loop token not minted, are each a warning and rescue nothing. Then
   the failure comment, `` **`agent:implement` stopped:** ``, the reason as a sentence, then
@@ -1935,21 +1945,30 @@ that it won't be built again, and to add `agent:review` to the PRD PR, or `agent
 there is none. A rescue is named beside any of those, and is the retry where the plain one was.
 
 **A rescue the runner set aside** (#758, #770), at the tip `rescue_ignored.json` names as `movedPast`,
-is one this run's commits do not hold, so before the push it is kept on a branch of its own,
-`<RESCUE_BRANCH>-set-aside-<tip>`, `<tip>` that tip's first 7 (`keepSetAside` in
-`shared/rescue.ts`, which all three conclude commands share): `RESCUE_BRANCH` is fetched, is kept
-only where it is still at that tip, then the side branch is pushed with the loop's token, leased on its not
+is one this run's commits do not hold, so before the push it is kept on a ref of its own,
+`<RESCUE_REF>-set-aside-<tip>`, `<tip>` that tip's first 7 (`keepSetAside` in
+`shared/rescue.ts`, which all three conclude commands share): `RESCUE_REF` is fetched, is kept
+only where it is still at that tip, then the side ref is pushed with the loop's token, leased on its not
 existing. The rescue's push is then leased on the set-aside tip. Where it cannot be kept (the fetch
-fails, the branch moved since, or GitHub refuses the push) nothing is pushed over the rescue, with a
-warning, and the comment says the commits were not saved on `<RESCUE_BRANCH>` because `` the
-earlier commits this run set aside there could not be kept on `<side>` first, so the branch was
+fails, the rescue moved since, or GitHub refuses the push) nothing is pushed over the rescue, with a
+warning, and the comment says the commits were not saved on `<RESCUE_REF>` because `` the
+earlier commits this run set aside there could not be kept on `<side>` first, so the rescue was
 left as it was rather than lose them. `` and why. Where it was kept, the retry is followed by
-`` The earlier commits it set aside are kept on `<side>`, which nothing resumes from; delete it once
+`` The earlier commits it set aside are kept on `<side>`, which nothing resumes from; delete it with `git push origin :<side>` once
 you are done with them. `` Where it was kept but GitHub then refused the rescue's own push (#773), the
-commits were not saved on `<RESCUE_BRANCH>` because `` GitHub refused the push, and the workflow run's
-log says why. The earlier commits this run set aside there are kept on `<side>`; delete it once you
-are done with them. ``, so the comment names the kept side branch beside the refused push. A person
-deletes the side branch.
+commits were not saved on `<RESCUE_REF>` because `` GitHub refused the push, and the workflow run's
+log says why. The earlier commits this run set aside there are kept on `<side>`; delete it with `git push origin :<side>` once you
+are done with them. ``, so the comment names the kept side ref beside the refused push. A person
+deletes the side ref.
+
+**What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
+`<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
+`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
+show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
+lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and
+`rescueHowTo` in `shared/rescue.ts`). A `RESCUE_REF` outside `refs/agent-rescue/` stops the
+command, and nothing is pushed there.
 
 **The stopped slice's row** (#246, #325), on a build that did not finish, where the gate decided,
 into the PRD PR `published.json` names or `PRD_PR`: `BASE_REF` and `PRD_BRANCH` fetched with
@@ -1981,7 +2000,7 @@ one GitHub refuses is a warning. The note, the comment and the labels are made w
 | `ISSUE_NUMBER` | required | | The PRD parent. |
 | `BASE_REF` | required | | The default branch, which the slices are read over and the retry names. |
 | `RUN_URL` | required | | The run's page, which the failure comment links. |
-| `RESCUE_BRANCH` | required | | Where a stopped run's commits are pushed, and the rescue the runner set aside has to name. |
+| `RESCUE_REF` | required | | Where a stopped run's commits are pushed, and the rescue the runner set aside has to name. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 | `CHECKOUT` | required | | A checkout of the repository holding `BASE_SHA`, the bundle is checked and the branch read in. |
 | `REFUSED` | optional | `""` | Accepts `true` or `false`: `false` where the gate claimed the run, `true` where it refused or deferred. Empty is a gate that died before it decided. |
 | `BUILD` | optional | `""` | Accepts `true` or `false`: whether the gate decided this run builds a slice. Empty where it did not decide. |
@@ -2017,8 +2036,8 @@ one GitHub refuses is a warning. The note, the comment and the labels are made w
 
 #### What it reads from the record
 
-- `RESCUE_BRANCH`'s tip, for the rescue's lease; a 404 is none.
-- `RESCUE_BRANCH`, fetched, where the runner set it aside, and compared with the tip it set aside.
+- `RESCUE_REF`'s tip, for the rescue's lease; a 404 is none.
+- `RESCUE_REF`, fetched, where the runner set it aside, and compared with the tip it set aside.
 - `BASE_REF` and `PRD_BRANCH`, fetched, and the PRD branch's `Agent-Slice` and `Agent-Catch-Up`
   trailers (§4.3), for the stopped slice's row.
 - The PRD PR's reviews headed `## Agent review` by the loop's identity, and each time `agent:fix`
@@ -2800,8 +2819,8 @@ thread, so no outcome is owed on it: in a round a finding at or above the thresh
 agent fixes the ones in files it is already changing or otherwise cheap and in scope, and in a round
 a person started over an approval it records them as its work; the next review rules on each by id.
 A pull request whose only work is minor findings is not one with nothing to do. Preconditions: the head checked out as `BRANCH` and its base, `BASE_REF`, fetched for
-diffing, which the orchestrator prepares, and `RESCUE_BRANCH` fetched to
-`refs/rescue/<RESCUE_BRANCH>` where it exists, which `fix:prepare` does.
+diffing, which the orchestrator prepares, and `RESCUE_REF` fetched to
+`refs/rescue/<name>` where it exists, which `fix:prepare` does.
 
 ### Inputs
 
@@ -2821,7 +2840,7 @@ diffing, which the orchestrator prepares, and `RESCUE_BRANCH` fetched to
 | `PR_NUMBER` | required | | The pull request. |
 | `BRANCH` | required | | Its head branch. |
 | `BASE_REF` | required | | Its base branch. |
-| `RESCUE_BRANCH` | required | | Where an earlier fix run on this pull request that stopped left its commits. |
+| `RESCUE_REF` | required | | Where an earlier fix run on this pull request that stopped left its commits. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 
 ### Outputs
 
@@ -2829,7 +2848,7 @@ diffing, which the orchestrator prepares, and `RESCUE_BRANCH` fetched to
 |---|---|
 | `usage.json` | On every run whose agent started: what it spent, pass by pass (§2.3). |
 | `nothing_to_do.txt` | Signals by existing: there was no feedback to act on. |
-| `rescue_ignored.json` | Where a rescue branch was found and set aside: the branch, `branch`, and its tip, `movedPast`. |
+| `rescue_ignored.json` | Where a rescue ref was found and set aside: the ref, `branch`, and its tip, `movedPast`. |
 | `round_header.txt` | Where the rounds could be read: the round header its comments open with, as plain text. |
 | `thread_outcomes.json` | Each review thread it was asked about: its id, `threadId`, its `status`, `addressed` or `declined`, and the `reply`. |
 | `conversation_outcomes.json` | Each conversation comment it answered: its id, `commentId`, its `status` and the `reply`. No author and no link. |
@@ -2850,7 +2869,7 @@ diffing, which the orchestrator prepares, and `RESCUE_BRANCH` fetched to
 - Its own head against `agent/prd-<parent>-<slug>`, and on a PRD PR the branch's trailers, for
   which slice the round is in.
 - The rounds so far, the way `review` reads them, for its header.
-- `refs/rescue/<RESCUE_BRANCH>`, where it exists, to resume from.
+- `refs/rescue/<name>`, where it exists, to resume from.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -2858,13 +2877,13 @@ diffing, which the orchestrator prepares, and `RESCUE_BRANCH` fetched to
 > request or claims it and waits while a review is posting; a glue step copies its decision into the
 > job's `refused`, which every later job's `if:` reads, and the job's last step starts the agent's
 > clock. In the agent's job, after the checkout and the base fetch and before the adopter's
-> `setup`, `fix:prepare` fetches the rescue branch, and stops the run where it cannot tell whether
+> `setup`, `fix:prepare` fetches the rescue ref, and stops the run where it cannot tell whether
 > there is one. Then `fix:bundle` bundles the agent's commits, however the runner ended,
 > and in a publish job `fix:publish` pushes the branch, replies to every thread and closes none,
 > posts the conversation outcomes, the comments and the notes, then adds `agent:review` where it
 > pushed or left a note, or marks the pull request ready where it did neither. On a PRD PR it always
 > asks for the review. Then `fix:conclude`, however the run ended, rescues a stopped run's commits
-> to `RESCUE_BRANCH` where nothing was pushed, posts the failure comment, and takes `agent:fix`
+> to `RESCUE_REF` where nothing was pushed, posts the failure comment, and takes `agent:fix`
 > off, then adds `agent:blocked` where the run stopped. The publish job holds no shell step that
 > writes, and no job runs inline shell that decides.
 > The agent's job writes `usage.json`'s line to its step summary, however it ended (§2.3).
@@ -2887,7 +2906,7 @@ diffing, which the orchestrator prepares, and `RESCUE_BRANCH` fetched to
 > run, it asks for a `read` token and checks out the event's head as `BRANCH`, fetching
 > `BASE_REF` and the repository's tags, the token passed with each fetch and never stored in the checkout, which keeps only a
 > committer, the App's login, as `fix.yml`'s checkout step sets one. Then `fix:prepare`, with the
-> same token, which fetches `RESCUE_BRANCH` into the checkout; the toolchain the checkout's
+> same token, which fetches `RESCUE_REF` into the checkout; the toolchain the checkout's
 > `mise.toml` asks for, where it has one (§3, #822); the repository's setup, `AGENT_SETUP`,
 > in the bwrap sandbox with no token; and the runner, in the sandbox its settings name, with a fresh
 > `read` token as `GH_TOKEN`. Then `fix:bundle`, however those ended, handed no token. It asks for
@@ -3012,17 +3031,17 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 
 ### `fix:prepare`
 
-Fetches the rescue branch an earlier stopped run of this pull request left, for the runner to
-resume from: `RESCUE_BRANCH`'s tip is read from the repository's refs, and where there is one, the
-branch is fetched into `CHECKOUT` as `refs/rescue/<RESCUE_BRANCH>`, over whatever was there. The
+Fetches the rescue ref an earlier stopped run of this pull request left, for the runner to
+resume from: `RESCUE_REF`'s tip is read from the repository's refs, and where there is one, the
+ref is fetched into `CHECKOUT` as `refs/rescue/<name>`, over whatever was there. The
 runner decides whether it still builds on the head; this only fetches it. It runs no model and
 writes nothing to the record: it reads and fetches with `GH_TOKEN`, and is handed no writer.
 
-- **No rescue.** A 404 for the branch is no rescue: it fetches nothing, and succeeds.
+- **No rescue.** A 404 for the ref is no rescue: it fetches nothing, and succeeds.
 - **An unreadable answer stops the run**, rather than reading as no rescue, since a run that
   started over without the rescue, and succeeded, would delete it. Any other failure to read the
   tip fails the command with `` Couldn't check whether an earlier run left commits on
-  `<RESCUE_BRANCH>`, so this run stopped rather than start over without them. ``, and a rescue
+  `<RESCUE_REF>`, so this run stopped rather than start over without them. ``, and a rescue
   that is there but cannot be fetched fails it too, naming the branch.
 
 #### Inputs
@@ -3030,7 +3049,7 @@ writes nothing to the record: it reads and fetches with `GH_TOKEN`, and is hande
 | Input | Kind | Default | What it is |
 |---|---|---|---|
 | `CHECKOUT` | required | | The checkout the runner will work in, which the rescue is fetched into. |
-| `RESCUE_BRANCH` | required | | Where an earlier fix run on this pull request that stopped left its commits. |
+| `RESCUE_REF` | required | | Where an earlier fix run on this pull request that stopped left its commits. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 
 #### Outputs
 
@@ -3042,7 +3061,7 @@ writes nothing to the record: it reads and fetches with `GH_TOKEN`, and is hande
 
 #### What it reads from the record
 
-- `RESCUE_BRANCH`'s tip; a 404 is no rescue.
+- `RESCUE_REF`'s tip; a 404 is no rescue.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -3109,7 +3128,7 @@ none of which carries a marker. It reads and checks the whole hand-over before i
   comment on its conversation, read from GitHub, which also gives each comment's author and link
   for the record: the hand-over carries neither;
 - the header, where there is one, has the round header's shape;
-- the rescue note names `RESCUE_BRANCH`;
+- the rescue note names `RESCUE_REF`;
 - `branch.bundle`, where there is one, verifies in `CHECKOUT`, holds exactly
   `refs/heads/<BRANCH>`, and builds on `HEAD_SHA`;
 - and, where the agent's job finished, `thread_outcomes.json` or `nothing_to_do.txt` is there, or
@@ -3137,7 +3156,7 @@ A check that fails fails the command, naming it, and nothing is written.
 The order: the rescue-set-aside note, where the runner set one aside; then, on any ending of the
 agent's job but `success`, nothing more. Then the nothing-to-do note, where there was nothing to do,
 and nothing more. Then the push of the bundle's tip to `refs/heads/<BRANCH>`, leased on `HEAD_SHA`,
-with the loop's token; the rescue branch's deletion, leased on its tip as read; a reply in every
+with the loop's token; the rescue ref's deletion, leased on its tip as read; a reply in every
 thread it reported on, resolving none; the conversation record, where it has an outcome; the
 top-level comments; and the out-of-scope notes. Last, where it pushed, posted a note, or is on a PRD
 branch, the re-review: a bounded wait for the pull request to show the pushed head, where it pushed,
@@ -3155,7 +3174,7 @@ the command; every other write is tolerated, a warning where GitHub refuses it.
 | `PR_NUMBER` | required | | The pull request. |
 | `BRANCH` | required | | Its head branch, which the bundle has to hold and the push moves. A PRD branch's pull request always gets a re-review, and is never marked ready. |
 | `HEAD_SHA` | required | | The head the run started from, as the event that asked for it saw it: what the bundle has to build on, and the push's lease. |
-| `RESCUE_BRANCH` | required | | Where an earlier stopped run left its commits, which a run that succeeds deletes. |
+| `RESCUE_REF` | required | | Where an earlier stopped run left its commits, which a run that succeeds deletes. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 | `AGENT_RESULT` | required | | How the agent's job ended: `success`, `failure`, `cancelled` or `skipped`. Only `success` posts the round. |
 | `CHECKOUT` | required | | A checkout of the repository, at `HEAD_SHA`, the bundle is checked in and pushed from. |
 | `ALLOW_PROTECTED` | required | | `fix:gate`'s `allowProtected`: `true` where the pull request carries `agent:allow-protected`, and then a push may change a protected path; `false` otherwise. |
@@ -3178,7 +3197,7 @@ the command; every other write is tolerated, a warning where GitHub refuses it.
 
 - The pull request's review threads, for the ids the hand-over may name, and its conversation
   comments, for the ids it may name and each one's author and link.
-- `RESCUE_BRANCH`'s tip, which the deletion is leased on.
+- `RESCUE_REF`'s tip, which the deletion is leased on.
 - The pull request `PR_NUMBER` names, after a push, for whether it shows the pushed head yet.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
@@ -3221,28 +3240,37 @@ before it, and it works out the ending from them. Each is one of:
 **The rescue.** Only on a run that stopped, where `published.json` does not say it pushed, and
 where there is a `branch.bundle`. The bundle is checked as `fix:publish` checks it: it verifies in
 `CHECKOUT`, holds exactly `refs/heads/<BRANCH>`, and builds on `HEAD_SHA`. Its tip is pushed to
-`refs/heads/<RESCUE_BRANCH>` with the loop's token, leased on the rescue's tip as read, or on there
+`<RESCUE_REF>`, a ref under `refs/agent-rescue/` and never a branch (#924), with the loop's token, leased on the rescue's tip as read, or on there
 being none. A bundle that fails a check, a rescue that cannot be read and a push GitHub refuses
-are each a warning, and nothing is rescued; where a set-aside rescue was kept on its side branch
-first, the refused push is said in the comment with that side branch named (below). With no loop token (`LOOP_TOKEN` empty, or
+are each a warning, and nothing is rescued; where a set-aside rescue was kept on its side ref
+first, the refused push is said in the comment with that side ref named (below). With no loop token (`LOOP_TOKEN` empty, or
 `MINT_OUTCOME` not `success`) it pushes nothing, and the comment says the commits were not saved.
 
 **A rescue the runner set aside** (#757, #767), at the tip `rescue_ignored.json` names as `movedPast`,
-is one this run's commits do not hold, so before the push it is kept on a branch of its own,
-`<RESCUE_BRANCH>-set-aside-<tip>`, `<tip>` that tip's first 7 (`keepSetAside` in
-`shared/rescue.ts`, which all three conclude commands share): `RESCUE_BRANCH` is fetched, is kept
-only where it is still at that tip, then the side branch is pushed with the loop's token, leased on its not
+is one this run's commits do not hold, so before the push it is kept on a ref of its own,
+`<RESCUE_REF>-set-aside-<tip>`, `<tip>` that tip's first 7 (`keepSetAside` in
+`shared/rescue.ts`, which all three conclude commands share): `RESCUE_REF` is fetched, is kept
+only where it is still at that tip, then the side ref is pushed with the loop's token, leased on its not
 existing. The rescue's push is then leased on the set-aside tip. Where it cannot be kept (the fetch
-fails, the branch moved since, or GitHub refuses the push) nothing is pushed over the rescue, with a
-warning, and the comment says the commits were not saved on `<RESCUE_BRANCH>` because `` the
-earlier commits this run set aside there could not be kept on `<side>` first, so the branch was
+fails, the rescue moved since, or GitHub refuses the push) nothing is pushed over the rescue, with a
+warning, and the comment says the commits were not saved on `<RESCUE_REF>` because `` the
+earlier commits this run set aside there could not be kept on `<side>` first, so the rescue was
 left as it was rather than lose them. `` and why. Where it was kept, the retry is followed by
-`` The earlier commits it set aside are kept on `<side>`, which nothing resumes from; delete it once
+`` The earlier commits it set aside are kept on `<side>`, which nothing resumes from; delete it with `git push origin :<side>` once
 you are done with them. `` Where it was kept but GitHub then refused the rescue's own push (#773), the
-commits were not saved on `<RESCUE_BRANCH>` because `` GitHub refused the push, and the workflow run's
-log says why. The earlier commits this run set aside there are kept on `<side>`; delete it once you
-are done with them. ``, so the comment names the kept side branch beside the refused push. A person
-deletes the side branch.
+commits were not saved on `<RESCUE_REF>` because `` GitHub refused the push, and the workflow run's
+log says why. The earlier commits this run set aside there are kept on `<side>`; delete it with `git push origin :<side>` once you
+are done with them. ``, so the comment names the kept side ref beside the refused push. A person
+deletes the side ref.
+
+**What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
+`<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
+`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
+show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
+lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and
+`rescueHowTo` in `shared/rescue.ts`). A `RESCUE_REF` outside `refs/agent-rescue/` stops the
+command, and nothing is pushed there.
 
 Before any of these, the rescue-set-aside note, where the runner set a rescue aside and
 `published.json` does not say `fix:publish` posted it: it did not run, or stopped before it got
@@ -3263,7 +3291,7 @@ off. The rescue is made with `LOOP_TOKEN`; everything else with `GH_TOKEN`.
 | `PR_NUMBER` | required | | The pull request. |
 | `BRANCH` | required | | Its head branch, which the bundle has to hold. |
 | `HEAD_SHA` | required | | The head the run started from, as the event that asked for it saw it: what the bundle has to build on. |
-| `RESCUE_BRANCH` | required | | Where a stopped run's commits are rescued to, and the only branch a rescue-set-aside note may name. |
+| `RESCUE_REF` | required | | Where a stopped run's commits are rescued to, and the only ref a rescue-set-aside note may name. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 | `CHECKOUT` | required | | A checkout of the repository, at `HEAD_SHA`, the bundle is checked in and rescued from. |
 | `REFUSED` | optional | `""` | Accepts `true` or `false`: `false` where the gate claimed the run, `true` where it refused. Empty is a gate that died before it decided. |
 | `GATE_RESULT` | required | | How the gate's job ended: `success`, `failure`, `cancelled` or `skipped`. |
@@ -3292,8 +3320,8 @@ off. The rescue is made with `LOOP_TOKEN`; everything else with `GH_TOKEN`.
 
 #### What it reads from the record
 
-- `RESCUE_BRANCH`'s tip, where it rescues, which the push is leased on; a 404 is no rescue yet.
-- `RESCUE_BRANCH`, fetched, where the runner set it aside, and compared with the tip it set aside.
+- `RESCUE_REF`'s tip, where it rescues, which the push is leased on; a 404 is no rescue yet.
+- `RESCUE_REF`, fetched, where the runner set it aside, and compared with the tip it set aside.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 

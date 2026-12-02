@@ -26,7 +26,7 @@ import { fakeGitHub, fakeReader } from "../engine/fakes.js";
  */
 
 const BRANCH = "agent/prd-9-widgets";
-const RESCUE = "agent/rescue/prd-9";
+const RESCUE = "refs/agent-rescue/prd-9";
 const TOKEN = "ghs_not-a-real-token-0123456789";
 /** Building the repositories spawns git about a dozen times, and a case a few more. */
 const CEILING = 20 * SUBPROCESS_TIMEOUT;
@@ -94,11 +94,11 @@ afterEach(() => {
   fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-/** A commit on the rescue branch on `origin`, as an earlier stopped run left it. */
+/** A commit on the rescue ref on `origin`, as an earlier stopped run left it. */
 const leaveRescue = (): string => {
   git(seed, "checkout", "--quiet", "-b", "stopped", head);
   const rescued = commit(seed, "stopped.txt");
-  git(seed, "push", "--quiet", origin, `HEAD:refs/heads/${RESCUE}`);
+  git(seed, "push", "--quiet", origin, `HEAD:${RESCUE}`);
   return rescued;
 };
 
@@ -109,13 +109,18 @@ const readerOfOrigin = (): GitHubReader => {
     const [name, sha] = line.split(" ");
     if (name !== undefined && sha !== undefined) github.branches.set(name, sha);
   }
+  // A rescue is a ref outside `refs/heads/` (#924), which the fake keys by its full name.
+  for (const line of git(origin, "for-each-ref", "--format=%(refname) %(objectname)", "refs/agent-rescue").split("\n")) {
+    const [name, sha] = line.split(" ");
+    if (name !== undefined && sha !== undefined) github.branches.set(name, sha);
+  }
   return fakeReader(github).reader;
 };
 
-/** A reader whose `branchTip` throws `error`, otherwise the fake's. */
+/** A reader whose `refTip` throws `error`, otherwise the fake's. */
 const tipThrows = (error: unknown): GitHubReader => ({
   ...readerOfOrigin(),
-  branchTip: async () => {
+  refTip: async () => {
     throw error;
   },
 });
@@ -137,7 +142,7 @@ const run = (inputs: { readonly PRD_TIP?: string; readonly BASE_SHA?: string } =
       PRD_TIP: inputs.PRD_TIP ?? head,
       BASE_SHA: inputs.BASE_SHA ?? head,
       SUB: "10",
-      RESCUE_BRANCH: RESCUE,
+      RESCUE_REF: RESCUE,
     },
     io,
   );
@@ -193,7 +198,7 @@ describe("implement-prd:prepare checks the PRD branch out at the catch-up's tip"
   });
 });
 
-describe("implement-prd:prepare fetches the rescue branch for the runner to resume from", { timeout: CEILING }, () => {
+describe("implement-prd:prepare fetches the rescue ref for the runner to resume from", { timeout: CEILING }, () => {
   it("fetches a rescue an earlier run left to where the runner looks for it, outside refs/remotes/", async () => {
     const rescued = leaveRescue();
 
@@ -205,7 +210,7 @@ describe("implement-prd:prepare fetches the rescue branch for the runner to resu
     expect(logged).toContain(`Fetched ${RESCUE}, which an earlier run left, for the runner to resume from.`);
   });
 
-  it("fetches nothing where there is no rescue branch, a 404, and goes on", async () => {
+  it("fetches nothing where there is no rescue ref, a 404, and goes on", async () => {
     await run();
 
     expect(tip(work, rescueRef(RESCUE))).toBe("");

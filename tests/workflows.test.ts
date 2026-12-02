@@ -38,6 +38,7 @@ import {
   prdBranch,
   PROGRESS_END,
   PROGRESS_START,
+  RESCUE_REF_PREFIX,
   SERVICE_ORCHESTRATOR,
   STATUS_END,
   STATUS_START,
@@ -5357,7 +5358,7 @@ describe("implement's agent job runs implement:prepare and implement:bundle from
     for (const name of Object.keys(COMMANDS["implement:prepare"].inputs)) expect(env, name).toHaveProperty(name);
     const set = Object.keys(prepare?.env ?? {}).filter((name) => name !== "NPM_CONFIG_USERCONFIG");
     for (const name of set) expect(COMMANDS["implement:prepare"].inputs, name).toHaveProperty(name);
-    expect(COMMANDS["implement:prepare"].inputs).toHaveProperty("RESCUE_BRANCH");
+    expect(COMMANDS["implement:prepare"].inputs).toHaveProperty("RESCUE_REF");
     expect(JSON.stringify(prepare)).not.toMatch(/NODE_AUTH_TOKEN|LOOP_TOKEN/);
   });
 
@@ -5556,7 +5557,7 @@ describe("implement-prd's agent job runs implement-prd:prepare and implement-prd
       SUB: "${{ needs.gate.outputs.sub }}",
     });
     expect(env["GH_TOKEN"]).toBe("${{ secrets.GITHUB_TOKEN }}");
-    expect(env["RESCUE_BRANCH"]).toBe("agent/rescue/prd-${{ github.event.issue.number }}");
+    expect(env["RESCUE_REF"]).toBe("refs/agent-rescue/prd-${{ github.event.issue.number }}");
     for (const name of Object.keys(COMMANDS["implement-prd:prepare"].inputs)) expect(env, name).toHaveProperty(name);
     for (const name of Object.keys(prepare?.env ?? {})) expect(COMMANDS["implement-prd:prepare"].inputs, name).toHaveProperty(name);
     expect(JSON.stringify(prepare)).not.toMatch(/needs\.implement-prd|steps\./);
@@ -5627,7 +5628,7 @@ describe("implement-prd's agent job runs implement-prd:prepare and implement-prd
 /**
  * Implement-prd's push is `implement-prd:publish` (#502): the bundle checked,
  * the slice's commits marked with the `Agent-Slice` trailer, the marked head
- * pushed leased on the catch-up's tip, and the rescue branch deleted, which
+ * pushed leased on the catch-up's tip, and the rescue ref deleted, which
  * `tests/implement-prd/publish.test.ts` holds against a real repository. The
  * mark moves out of the agent's job with it (#410). Every ending after it is
  * `implement-prd:conclude` (#505), which `tests/implement-prd/conclude.test.ts`
@@ -6078,7 +6079,7 @@ describe("agent-implement-prd works one sub-issue per run", () => {
     // The slice's push is `implement-prd:publish`'s since #502: a `pushRef`
     // of the marked commits, leased on the tip the catch-up left, which
     // `tests/implement-prd/publish.test.ts` holds. The rescue's is
-    // `implement-prd:conclude`'s since #505, to the rescue branch alone,
+    // `implement-prd:conclude`'s since #505, to the rescue ref alone,
     // leased on its tip, which `tests/implement-prd/conclude.test.ts` holds.
     expect(runOf(PRD, "publish")).toContain("agent-workflows implement-prd:publish");
     expect(stepsOf(PRD).find((s) => s.name === "Conclude the run")?.run).toContain("agent-workflows implement-prd:conclude");
@@ -10839,7 +10840,7 @@ describe("every agent run keeps its session transcript, redacted, for a few days
  * resumes from it. Every workflow's rescue is a command now, `fix:conclude`
  * (#469), `implement-prd:conclude` (#505) and `implement:conclude` (#270),
  * whose tests hold when each runs, its lease and that it writes nothing else.
- * What is asserted here is what the YAML owns: one rescue branch named in the
+ * What is asserted here is what the YAML owns: one rescue ref named in the
  * job that resumes and the job that rescues, the hand-over, and what each
  * command is handed.
  */
@@ -10848,9 +10849,9 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
     {
       file: path.join(WORKFLOW_DIR, "fix.yml"),
       agent: "fix",
-      rescue: "agent/rescue/fix-${{ github.event.pull_request.number }}",
+      rescue: "refs/agent-rescue/fix-${{ github.event.pull_request.number }}",
       // `fix:prepare` (#471): `tests/fix/prepare.test.ts` holds the fetch.
-      prepare: "Fetch the rescue branch",
+      prepare: "Fetch the rescue ref",
       fetchedBy: "fix:prepare",
       // `fix:bundle` (#472).
       bundle: "Bundle the agent's commits",
@@ -10866,7 +10867,7 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
     {
       file: PRD,
       agent: "implement-prd",
-      rescue: "agent/rescue/prd-${{ github.event.issue.number }}",
+      rescue: "refs/agent-rescue/prd-${{ github.event.issue.number }}",
       // `implement-prd:prepare` (#501): `tests/implement-prd/prepare.test.ts` holds the fetch.
       prepare: "Prepare the PRD branch",
       fetchedBy: "implement-prd:prepare",
@@ -10883,7 +10884,7 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
     {
       file: IMPLEMENT,
       agent: "implement",
-      rescue: "agent/rescue/issue-${{ github.event.issue.number }}",
+      rescue: "refs/agent-rescue/issue-${{ github.event.issue.number }}",
       // `implement:prepare` (#270): `tests/implement/prepare.test.ts` holds the fetch.
       prepare: "Create branch",
       fetchedBy: "implement:prepare",
@@ -10907,9 +10908,19 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
   const code = (step: Step | undefined): string =>
     (step?.run ?? "").split("\n").filter((l) => !l.trimStart().startsWith("#")).join("\n");
 
-  it.each(CASES)("$agent: names one rescue branch in the job that resumes and the job that rescues", (c) => {
-    expect(jobNamed(c.file, c.agent).env?.["RESCUE_BRANCH"]).toBe(c.rescue);
-    expect(jobNamed(c.file, "publish").env?.["RESCUE_BRANCH"]).toBe(c.rescue);
+  it.each(CASES)("$agent: names one rescue ref in the job that resumes and the job that rescues", (c) => {
+    expect(jobNamed(c.file, c.agent).env?.["RESCUE_REF"]).toBe(c.rescue);
+    expect(jobNamed(c.file, "publish").env?.["RESCUE_REF"]).toBe(c.rescue);
+  });
+
+  /**
+   * #924: a rescue is a ref outside `refs/heads/` and `refs/tags/`, so saving
+   * one fires no workflow, where a branch push would run the rescued commits'
+   * workflow files in any repository with an unfiltered `on: push`.
+   */
+  it.each(CASES)("$agent: names a rescue under refs/agent-rescue/, never a branch", (c) => {
+    expect(c.rescue.startsWith(RESCUE_REF_PREFIX)).toBe(true);
+    expect(c.rescue).not.toMatch(/^refs\/(heads|tags)\//);
   });
 
   it.each(CASES)("$agent: hands a stopped run's commits over, and fetches the rescue where the runner looks", (c) => {
@@ -10924,47 +10935,47 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
 
   /**
    * Implement-prd's deletion is `implement-prd:publish`'s (#502), after its
-   * push and only where it pushed, told the rescue branch by the job.
+   * push and only where it pushed, told the rescue ref by the job.
    */
-  it("implement-prd: hands implement-prd:publish the rescue branch, where the agent's job succeeded", () => {
+  it("implement-prd: hands implement-prd:publish the rescue ref, where the agent's job succeeded", () => {
     const steps = jobNamed(PRD, "publish").steps ?? [];
     const publish = steps.find((s) => s.id === "publish");
 
-    expect(COMMANDS["implement-prd:publish"].inputs).toHaveProperty("RESCUE_BRANCH");
-    expect(jobNamed(PRD, "publish").env?.["RESCUE_BRANCH"]).toBe("agent/rescue/prd-${{ github.event.issue.number }}");
+    expect(COMMANDS["implement-prd:publish"].inputs).toHaveProperty("RESCUE_REF");
+    expect(jobNamed(PRD, "publish").env?.["RESCUE_REF"]).toBe("refs/agent-rescue/prd-${{ github.event.issue.number }}");
     expect(publish?.if).toContain("(needs.gate.outputs.finishing == 'true' || needs.gate.outputs.build == 'false' || needs.implement-prd.result == 'success') && success()");
-    expect(steps.find((s) => s.name === "Delete the rescue branch")).toBeUndefined();
+    expect(steps.find((s) => s.name === "Delete the rescue ref")).toBeUndefined();
   });
 
   /**
    * Implement's deletion is `implement:publish`'s (#270), after its push,
-   * told the rescue branch by the job, and only where the agent's job
+   * told the rescue ref by the job, and only where the agent's job
    * succeeded: a stopped run's commits are rescued, never pushed.
    */
-  it("implement: hands implement:publish the rescue branch, where the agent's job succeeded", () => {
+  it("implement: hands implement:publish the rescue ref, where the agent's job succeeded", () => {
     const publish = (jobNamed(IMPLEMENT, "publish").steps ?? []).find((s) => s.id === "publish");
 
-    expect(COMMANDS["implement:publish"].inputs).toHaveProperty("RESCUE_BRANCH");
+    expect(COMMANDS["implement:publish"].inputs).toHaveProperty("RESCUE_REF");
     expect(publish?.if).toBe("needs.implement.result == 'success' && success()");
   });
 
   /**
    * And the rescue and its set-aside note are `implement:conclude`'s (#270),
-   * run `always()`, told the rescue branch, handed the bundle and the
+   * run `always()`, told the rescue ref, handed the bundle and the
    * runner's note through their directories and the loop's token to push
    * with, and checking the bundle in the one checkout, which runs wherever
    * the gate claimed the run. No step of the job opens a pull request or
    * asks for a review but publish's, and conclude adds no label but
    * `agent:blocked`, which `tests/implement/conclude.test.ts` holds.
    */
-  it("implement: hands implement:conclude the rescue branch, the bundle, the note and the loop's token, however the run ended", () => {
+  it("implement: hands implement:conclude the rescue ref, the bundle, the note and the loop's token, however the run ended", () => {
     const steps = jobNamed(IMPLEMENT, "publish").steps ?? [];
     const conclude = steps.find((s) => (s.run ?? "").trim().endsWith(" agent-workflows implement:conclude"));
     const at = steps.indexOf(conclude ?? {});
 
     expect(conclude?.if).toBe("always()");
     expect(at).toBe(steps.findIndex((s) => s.id === "publish") + 1);
-    expect(COMMANDS["implement:conclude"].inputs).toHaveProperty("RESCUE_BRANCH");
+    expect(COMMANDS["implement:conclude"].inputs).toHaveProperty("RESCUE_REF");
     expect(COMMANDS["implement:conclude"].inputs.BUNDLE_DIR.files).toHaveProperty("branch.bundle");
     expect(COMMANDS["implement:conclude"].inputs.IMPLEMENT_DIR.files).toHaveProperty("rescue_ignored.json");
     expect(conclude?.env).toMatchObject({
@@ -10980,14 +10991,14 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
   });
 
   /**
-   * Fix's two are `fix:publish`'s (#468): it is told the rescue branch and
+   * Fix's two are `fix:publish`'s (#468): it is told the rescue ref and
    * reads the runner's note as data, and it runs on every ending of the
    * agent's job, so the note is said however the run ends.
    */
-  it("fix: hands fix:publish the rescue branch and the note, however the agent's job ended", () => {
+  it("fix: hands fix:publish the rescue ref and the note, however the agent's job ended", () => {
     const publish = (jobNamed(path.join(WORKFLOW_DIR, "fix.yml"), "publish").steps ?? []).find((s) => s.id === "publish");
 
-    expect(COMMANDS["fix:publish"].inputs).toHaveProperty("RESCUE_BRANCH");
+    expect(COMMANDS["fix:publish"].inputs).toHaveProperty("RESCUE_REF");
     expect(COMMANDS["fix:publish"].inputs.FIX_DIR.files).toHaveProperty("rescue_ignored.json");
     expect(publish?.env?.["AGENT_RESULT"]).toBe("${{ needs.fix.result }}");
     expect(publish?.if ?? "").toMatch(/^always\(\) /);
@@ -10996,15 +11007,15 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
 
   /**
    * And the rescue is `fix:conclude`'s (#469), run `always()`, told the
-   * rescue branch, handed the bundle through its directory and the loop's
+   * rescue ref, handed the bundle through its directory and the loop's
    * token to push it with, and checking it in the one checkout.
    */
-  it("fix: hands fix:conclude the rescue branch, the bundle and the loop's token, however the run ended", () => {
+  it("fix: hands fix:conclude the rescue ref, the bundle and the loop's token, however the run ended", () => {
     const steps = jobNamed(path.join(WORKFLOW_DIR, "fix.yml"), "publish").steps ?? [];
     const conclude = steps.find((s) => (s.run ?? "").trim().endsWith(" agent-workflows fix:conclude"));
 
     expect(conclude?.if).toBe("always()");
-    expect(COMMANDS["fix:conclude"].inputs).toHaveProperty("RESCUE_BRANCH");
+    expect(COMMANDS["fix:conclude"].inputs).toHaveProperty("RESCUE_REF");
     expect(COMMANDS["fix:conclude"].inputs.BUNDLE_DIR.files).toHaveProperty("branch.bundle");
     expect(conclude?.env).toMatchObject({
       LOOP_TOKEN: "${{ steps.token.outputs.token }}",
@@ -11021,12 +11032,12 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
    * directories and the loop's token to push with, and checking the bundle
    * in the one checkout, which runs wherever the gate claimed the run.
    */
-  it("implement-prd: hands implement-prd:conclude the rescue branch, the bundle, the note and the loop's token, however the run ended", () => {
+  it("implement-prd: hands implement-prd:conclude the rescue ref, the bundle, the note and the loop's token, however the run ended", () => {
     const steps = jobNamed(PRD, "publish").steps ?? [];
     const conclude = steps.find((s) => (s.run ?? "").trim().endsWith(" agent-workflows implement-prd:conclude"));
 
     expect(conclude?.if).toBe("always()");
-    expect(COMMANDS["implement-prd:conclude"].inputs).toHaveProperty("RESCUE_BRANCH");
+    expect(COMMANDS["implement-prd:conclude"].inputs).toHaveProperty("RESCUE_REF");
     expect(COMMANDS["implement-prd:conclude"].inputs.BUNDLE_DIR.files).toHaveProperty("branch.bundle");
     expect(COMMANDS["implement-prd:conclude"].inputs.IMPLEMENT_PRD_DIR.files).toHaveProperty("rescue_ignored.json");
     expect(conclude?.env).toMatchObject({
@@ -11358,7 +11369,7 @@ describe("fix's agent job bundles its commits with fix:bundle", () => {
  * `tests/fix/prepare.test.ts`; what is held here is what the YAML owns: where
  * it runs, what it runs from, and what it is handed.
  */
-describe("fix's agent job fetches the rescue branch with fix:prepare", () => {
+describe("fix's agent job fetches the rescue ref with fix:prepare", () => {
   const FIX = path.join(WORKFLOW_DIR, "fix.yml");
   const job = (): Job => jobNamed(FIX, "fix");
   const steps = (): readonly Step[] => job().steps ?? [];
@@ -11367,7 +11378,7 @@ describe("fix's agent job fetches the rescue branch with fix:prepare", () => {
     expect(at, `fix's agent job has no \`${name}\` step`).toBeGreaterThan(-1);
     return at;
   };
-  const PREPARE = "Fetch the rescue branch";
+  const PREPARE = "Fetch the rescue ref";
   const VERSION = PIN.slice(1);
   const prepare = (): Step | undefined => steps()[index(PREPARE)];
 
@@ -11409,7 +11420,7 @@ describe("fix's agent job fetches the rescue branch with fix:prepare", () => {
     const env = { ...job().env, ...prepare()?.env };
 
     expect(prepare()?.env).toMatchObject({ OUTPUT_DIR: "${{ runner.temp }}/prepare", CHECKOUT: "${{ github.workspace }}" });
-    expect(env["RESCUE_BRANCH"]).toBe("agent/rescue/fix-${{ github.event.pull_request.number }}");
+    expect(env["RESCUE_REF"]).toBe("refs/agent-rescue/fix-${{ github.event.pull_request.number }}");
     expect(env["GH_REPO"]).toBe("${{ github.repository }}");
     for (const name of Object.keys(COMMANDS["fix:prepare"].inputs)) expect(env, name).toHaveProperty(name);
     const set = Object.keys(prepare()?.env ?? {}).filter((name) => name !== "NPM_CONFIG_USERCONFIG");

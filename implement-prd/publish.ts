@@ -37,6 +37,7 @@ import {
 import { roundCounts, type RoundCounts } from "../shared/round-header.js";
 import { sliceRanges } from "../shared/slice-ranges.js";
 import { present, SNAPSHOT } from "./hand-over.js";
+import { checkRescueRef } from "../shared/rescue.js";
 
 type Declared = (typeof COMMANDS)["implement-prd:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -58,7 +59,7 @@ interface Published {
 /**
  * `implement-prd:publish` (#502, #503): the publish job's success path, as a
  * command. On a build it checks the agent's bundle, marks the slice's
- * commits, pushes them to the PRD branch and deletes the rescue branch; then,
+ * commits, pushes them to the PRD branch and deletes the rescue ref; then,
  * on a build and on the run that only opens a missing PRD PR (`BUILD`
  * false), it opens the PRD PR or reuses it, with its progress list and
  * status line, and asks for its review, in that order. On the finishing
@@ -88,7 +89,7 @@ interface Published {
  * refused rather than overwritten. Plain otherwise: the marked head builds
  * on the tip, so it is a fast-forward of it.
  *
- * **The rescue branch** is deleted after the push, leased on its tip as read,
+ * **The rescue ref** is deleted after the push, leased on its tip as read,
  * so a run that pushed its slice leaves none behind. None is nothing to
  * delete, and a failure warns: the next run sets it aside.
  *
@@ -107,6 +108,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   const branch = inputs.PRD_BRANCH;
   const base = inputs.BASE_REF;
   const build = inputs.BUILD === "true";
+  // ADR 0016: a rescue outside `refs/agent-rescue/` stops the run before its
+  // first write, rather than being deleted after the push.
+  const rescueRef = checkRescueRef(inputs.RESCUE_REF);
 
   // Every hand-over read before the first write.
   const { "prd-issue.json": snapshot } = readDirectory(COMMANDS["implement-prd:publish"].inputs.GATE_DIR, inputs.GATE_DIR, {
@@ -187,7 +191,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     record();
     console.log(`Pushed ${marked} to ${branch}.`);
 
-    await deleteRescue(io, loop, inputs.RESCUE_BRANCH);
+    await deleteRescue(io, loop, rescueRef);
   }
 
   const chain: Chain = { parent, subIssues: snapshot.subIssues.nodes, ...(built === undefined ? {} : { sub: built.sub }) };
@@ -607,14 +611,14 @@ const markSlice = (message: string, sub: number): string => {
 };
 
 /**
- * The rescue branch, deleted under a lease on its tip as read here, so one
- * rewritten during the run is not removed. Never stops the command: a branch
+ * The rescue ref, deleted under a lease on its tip as read here, so one
+ * rewritten during the run is not removed. Never stops the command: a rescue
  * left behind is set aside by the next run, whose tip has moved past it.
  */
 const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void> => {
   let tip: string;
   try {
-    tip = await io.github.branchTip(rescue);
+    tip = await io.github.refTip(rescue);
   } catch (error) {
     if (error instanceof GitHubError && error.status === 404) {
       console.log(`No ${rescue} to delete.`);
@@ -625,7 +629,7 @@ const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void>
   }
   const deleted = await tolerated(
     inWriteLog(`Could not delete ${rescue}. The next run sets it aside; delete it by hand.`),
-    () => loop.deleteRef({ ref: `refs/heads/${rescue}`, lease: { tip } }),
+    () => loop.deleteRef({ ref: rescue, lease: { tip } }),
   );
   if (deleted) console.log(`Deleted ${rescue}: this run succeeded.`);
 };

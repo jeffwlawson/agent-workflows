@@ -863,8 +863,15 @@ gh label create "agent:allow-protected" --color B60205 --description "A maintain
 - **No run adds it otherwise or takes it off**, and `doctor` demands none of it: without it the
   loop refuses the push, which is the safe default. `init` creates and recolours it, and the
   service's dispatcher converges it on every repository it serves.
-- **A rescue is not a push.** A stopped run's commits are saved on its rescue branch whatever
-  they change, since nothing runs from there.
+- **A rescue is not a push.** A stopped run's commits are saved whatever they change, on a ref
+  under `refs/agent-rescue/` (`refs/agent-rescue/fix-<pr>`, `issue-<n>` or `prd-<parent>`), and
+  never on a branch (#924). A push to a branch runs the workflow files in the pushed commit wherever
+  a workflow runs `on: push` with no branch filter, or on `create`, and the loop's App token starts
+  runs, so a refused workflow edit saved on a branch would run anyway. A push to a ref outside
+  `refs/heads/` and `refs/tags/` fires no `push`, `create` or `delete` run at all. The ref is not in
+  the branch list or a plain clone: the stop comment links its diff and says how to delete it, and
+  `git ls-remote origin 'refs/agent-rescue/*'` lists every rescue. Nothing deletes one but a run
+  that succeeds or you (`git push origin :refs/agent-rescue/<name>`).
 
 **A test skipped unconditionally is refused the same way, with no label to allow it.** A line an
 agent's commits add to a test file that turns a test off on every run (`describe.skip(`, `xit(`,
@@ -880,7 +887,7 @@ skip lets it through, since the agent would write that too. A skip you want, you
 message (`Fixes #12`) closes that issue when the pull request squash-merges into your default
 branch, so a push whose new commits name an issue the pull request's own body does not close stops,
 naming the commit and the reference. One the pull request closes anyway passes. A rescue is pushed
-whatever its messages say, since nothing merges a rescue branch.
+whatever its messages say, since nothing merges a rescue.
 
 **What the agent writes is cleaned before it is posted** (#391). In every review, reply, comment and
 summary, a mention (`@name`, `@org/team`) is posted so it notifies no one, a closing keyword's

@@ -16,7 +16,7 @@ import { renderPrdStatus, renderProgressList, spliceProgressList, spliceStatus, 
 import { BLOCKED_LABEL, FIX_LABEL, IMPLEMENT_LABEL, PROGRESS_END, PROGRESS_START, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { roundCounts, type RoundCounts } from "../shared/round-header.js";
 import { sliceRanges } from "../shared/slice-ranges.js";
-import { keepSetAside, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
+import { checkRescueRef, keepSetAside, rescueCompareUrl, rescueHowTo, savedOn, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
 import { limitEnding, type LimitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote, SNAPSHOT } from "./hand-over.js";
 
@@ -95,7 +95,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
     prepare: readFile(declared.PREPARE_DIR, inputs.PREPARE_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
     bundle: readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
   };
-  const setAside = readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "rescue_ignored.json", rescueIgnored(inputs.RESCUE_BRANCH), NO_TEXT);
+  const setAside = readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "rescue_ignored.json", rescueIgnored(inputs.RESCUE_REF), NO_TEXT);
   const state = readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "published.json", PUBLISHED, NO_TEXT);
   const bundled = readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "branch.bundle", present, NO_TEXT) === true;
   const snapshot = readFile(declared.GATE_DIR, inputs.GATE_DIR, "prd-issue.json", SNAPSHOT, NO_TEXT);
@@ -263,8 +263,11 @@ const prdPr = (inputs: Inputs): number | undefined => (/^[1-9][0-9]{0,9}$/.test(
 /** What became of a stopped run's commits. */
 type Saved =
   | { readonly kind: "none" }
-  /** `kept` is the side branch a set-aside rescue was kept on before the push (#578). */
-  | { readonly kind: "rescued"; readonly kept?: string }
+  /**
+   * `compare` is the link to the rescued commits' diff, where there is a repository to link (#924), and `kept`
+   * the side ref a set-aside rescue was kept on before the push (#578).
+   */
+  | { readonly kind: "rescued"; readonly compare?: string; readonly kept?: string }
   /**
    * A set-aside rescue that could not be kept, so nothing was pushed over it (#578), or one kept on its
    * side branch before GitHub refused the run's own push, which `why` names beside the refusal (#773);
@@ -300,7 +303,7 @@ const rescueCommits = async (inputs: Inputs, io: Io, loop: Writer, bundled: bool
     console.log("No commits ahead of the tip this run started from, so there is nothing to rescue.");
     return { kind: "none" };
   }
-  const rescue = inputs.RESCUE_BRANCH;
+  const rescue = checkRescueRef(inputs.RESCUE_REF);
   if (inputs.LOOP_TOKEN === "" || inputs.MINT_OUTCOME !== "success") {
     console.log(`::warning::The loop's token was not minted, so the agent's commits were not saved on ${rescue}.`);
     return { kind: "none" };
@@ -318,7 +321,7 @@ const rescueCommits = async (inputs: Inputs, io: Io, loop: Writer, bundled: bool
   let kept: string | undefined;
   if (setAside === undefined) {
     try {
-      lease = { tip: await io.github.branchTip(rescue) };
+      lease = { tip: await io.github.refTip(rescue) };
     } catch (error) {
       if (!(error instanceof GitHubError && error.status === 404)) {
         console.log(`::warning::Could not read ${rescue}, so the agent's commits were not saved there: ${describe(error)}`);
@@ -329,14 +332,14 @@ const rescueCommits = async (inputs: Inputs, io: Io, loop: Writer, bundled: bool
   } else {
     const side = await keepSetAside(io.fetcher, loop, rescue, setAside);
     if (side.kind === "unkept") {
-      console.log(`::warning::The commits set aside on ${rescue} could not be kept on ${side.branch}, so the agent's commits were not pushed over them.`);
-      return { kind: "unsaved", why: UNKEPT(side.branch, side.why) };
+      console.log(`::warning::The commits set aside on ${rescue} could not be kept on ${side.ref}, so the agent's commits were not pushed over them.`);
+      return { kind: "unsaved", why: UNKEPT(side.ref, side.why) };
     }
-    kept = side.branch;
+    kept = side.ref;
     lease = { tip: setAside };
   }
   try {
-    await loop.pushRef({ ref: `refs/heads/${rescue}`, commit: tip, lease });
+    await loop.pushRef({ ref: rescue, commit: tip, lease });
   } catch (error) {
     if (!(error instanceof WriteFailed)) throw error;
     console.log(`::warning::${inWriteLog(`Could not push the agent's commits to ${rescue}, so nothing was rescued.`)}`);
@@ -344,12 +347,13 @@ const rescueCommits = async (inputs: Inputs, io: Io, loop: Writer, bundled: bool
     return kept === undefined ? { kind: "none" } : { kind: "unsaved", why: unpushedButKept(kept) };
   }
   console.log(`Rescued the agent's commits, up to ${tip}, to ${rescue}.`);
-  return kept === undefined ? { kind: "rescued" } : { kind: "rescued", kept };
+  const compare = rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, inputs.BASE_SHA, tip);
+  return { kind: "rescued", ...(compare === undefined ? {} : { compare }), ...(kept === undefined ? {} : { kept }) };
 };
 
 /** Why the run's commits went unsaved where a set-aside rescue could not be kept, as the comment says it after "were not saved on `<rescue>`:". */
 const UNKEPT = (side: string, why: string): string =>
-  `the earlier commits this run set aside there could not be kept on \`${side}\` first, so the branch was left as it was rather than lose them. ` +
+  `the earlier commits this run set aside there could not be kept on \`${side}\` first, so the rescue was left as it was rather than lose them. ` +
   `${why.charAt(0).toUpperCase()}${why.slice(1)}`;
 
 /**
@@ -392,16 +396,16 @@ const retryOf = (inputs: Inputs, undecided: boolean, pushed: boolean, pr: number
         ? `${built} To open the PRD PR and ask for its review, add \`${IMPLEMENT_LABEL}\`.`
         : `${built} Add \`${REVIEW_LABEL}\` to PRD PR #${pr} if it doesn't have it.`;
   }
-  const rescue = inputs.RESCUE_BRANCH;
+  const rescue = inputs.RESCUE_REF;
   if (saved.kind === "unsaved") return `${retry} Its commits were not saved on \`${rescue}\`: ${saved.why}`;
   if (saved.kind !== "rescued") return retry;
   const kept =
     saved.kept === undefined
       ? ""
-      : ` The earlier commits it set aside are kept on \`${saved.kept}\`, which nothing resumes from; delete it once you are done with them.`;
+      : ` The earlier commits it set aside are kept on \`${saved.kept}\`, which nothing resumes from; delete it with \`git push origin :${saved.kept}\` once you are done with them.`;
   return retry === plain
-    ? `Its commits so far are saved on \`${rescue}\`. To resume from them, add \`${IMPLEMENT_LABEL}\`.${kept}`
-    : `${retry} Its commits so far are saved on \`${rescue}\`, and the next \`${IMPLEMENT_LABEL}\` run resumes from them.${kept}`;
+    ? `${savedOn(rescue, saved.compare)}. To resume from them, add \`${IMPLEMENT_LABEL}\`.${kept} ${rescueHowTo(rescue)}`
+    : `${retry} ${savedOn(rescue, saved.compare)}, and the next \`${IMPLEMENT_LABEL}\` run resumes from them.${kept} ${rescueHowTo(rescue)}`;
 };
 
 /**

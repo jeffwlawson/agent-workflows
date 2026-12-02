@@ -131,7 +131,7 @@ export const closedBy = (body: string, repository: string): Push["closes"] => ({
  * unconditionally (`shared/test-skips.ts`), which nothing allows (#891); and
  * that no commit message closes an issue the pull request does not (#391).
  * A rescue is not held to the last: a closing keyword acts only when the
- * pull request merges into the default branch, and a rescue branch is never
+ * pull request merges into the default branch, and a rescue ref is never
  * merged.
  */
 export const checkBundle = async (git: GitReader, bundle: string, branch: string, started: string, check: Rescue | Push): Promise<string> => {

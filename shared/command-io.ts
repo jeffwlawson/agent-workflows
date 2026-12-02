@@ -79,7 +79,7 @@ export interface CheckoutIo<O extends Outputs> extends CommandIo<O> {
  * What a command that reads GitHub and fetches into a checkout is handed,
  * and still no writer: the reader, and a fetcher from the repository on
  * GitHub with the same token. A fetch changes the checkout and nothing on
- * GitHub. `fix:prepare` fetches the rescue branch with it.
+ * GitHub. `fix:prepare` fetches the rescue ref with it.
  */
 export interface FetchingIo<O extends Outputs> extends ReadingIo<O> {
   readonly fetcher: GitFetcher;

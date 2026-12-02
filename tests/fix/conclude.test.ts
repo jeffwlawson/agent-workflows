@@ -10,7 +10,7 @@ import { conclude, MINT_FAILED } from "../../fix/conclude.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { BLOCKED_LABEL, FIX_LABEL } from "../../shared/record.js";
-import { ignoredNote } from "../../shared/rescue.js";
+import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
 
@@ -21,7 +21,7 @@ import { REAL } from "../secret-fixtures.js";
  * checkout, and the engine's writers over a fake GitHub, sharing one log.
  * What is asserted is what it did to the record: the writes it attempted, in
  * what order and with which token, what the failure comment said, and the
- * rescue branch.
+ * rescue ref.
  *
  * The scenarios are the retired step tests' (fix's halves of
  * `tests/failure-step.test.ts`, `tests/rescue-step.test.ts` and
@@ -33,7 +33,7 @@ import { REAL } from "../secret-fixtures.js";
 
 const PR = 7;
 const BRANCH = "agent/issue-12-do-the-thing";
-const RESCUE = `agent/rescue/fix-${PR}`;
+const RESCUE = `refs/agent-rescue/fix-${PR}`;
 /** The head the label's event named, which the run started from. */
 const HEAD = "a".repeat(40);
 /** The agent's commit on top of it. */
@@ -104,7 +104,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   PR_NUMBER: String(PR),
   BRANCH,
   HEAD_SHA: HEAD,
-  RESCUE_BRANCH: RESCUE,
+  RESCUE_REF: RESCUE,
   CHECKOUT: "/checkout",
   REFUSED: "false",
   GATE_RESULT: "success",
@@ -419,12 +419,12 @@ describe("fix:conclude gives the reason the ending calls for", () => {
   });
 
   it("reads fix:prepare's reason where the agent's job stopped before the runner, ahead of fix:bundle's", async () => {
-    put("prepare", "failure_reason.txt", "Couldn't check whether an earlier run left commits on `agent/rescue/fix-7`, so this run stopped rather than start over without them.\n");
+    put("prepare", "failure_reason.txt", "Couldn't check whether an earlier run left commits on `refs/agent-rescue/fix-7`, so this run stopped rather than start over without them.\n");
     put("bundle", "failure_reason.txt", "Couldn't bundle the agent's commits.\n");
 
     await run(INPUTS(AGENT_FAILED()));
 
-    expect(comment()).toContain("Couldn't check whether an earlier run left commits on `agent/rescue/fix-7`");
+    expect(comment()).toContain("Couldn't check whether an earlier run left commits on `refs/agent-rescue/fix-7`");
     expect(comment()).not.toContain("bundle");
   });
 
@@ -507,17 +507,21 @@ describe("fix:conclude gives the retry the ending calls for", () => {
  * request's, and the comment names it.
  */
 describe("fix:conclude rescues a stopped run's commits", () => {
-  it("pushes the agent's commits to the rescue branch with the loop's token, before the comment that names it", async () => {
+  it("pushes the agent's commits to the rescue ref with the loop's token, before the comment that names it", async () => {
     bundled();
 
     await run(INPUTS(AGENT_FAILED({ AGENT_RESULT: "cancelled", TIMED_OUT: "true" })));
 
-    expect(writes()).toEqual([`loop pushRef refs/heads/${RESCUE}`, ...STOPPED_WRITES]);
-    expect(made?.writes[0]?.args).toEqual([{ ref: `refs/heads/${RESCUE}`, commit: TIP, lease: { absent: true } }]);
+    expect(writes()).toEqual([`loop pushRef ${RESCUE}`, ...STOPPED_WRITES]);
+    expect(made?.writes[0]?.args).toEqual([{ ref: `${RESCUE}`, commit: TIP, lease: { absent: true } }]);
     expect(github.branches.get(RESCUE)).toBe(TIP);
     expect(github.branches.get(BRANCH)).toBe(HEAD);
     expect(comment()).toContain("It timed out after 30 minutes.");
-    expect(comment()).toContain(" · Its commits so far are saved on `agent/rescue/fix-7`. To resume from them, add `agent:fix`.\n");
+    expect(comment()).toContain(
+      ` · Its commits so far are saved on \`refs/agent-rescue/fix-7\` ([see them](https://github.com/o/r/compare/${HEAD}...${TIP})). To resume from them, add \`agent:fix\`. ` +
+        "It is a ref, not a branch, so no workflow runs from it and the branch list does not show it: `git fetch origin refs/agent-rescue/fix-7` fetches it, " +
+        "`git ls-remote origin 'refs/agent-rescue/*'` lists every saved rescue, and `git push origin :refs/agent-rescue/fix-7` deletes this one.\n",
+    );
     expect(git.calls).toEqual([`verifyBundle ${bundlePath()}`, `isAncestor ${HEAD} ${TIP}`, `newCommits ${TIP} ${HEAD}`]);
   });
 
@@ -528,22 +532,22 @@ describe("fix:conclude rescues a stopped run's commits", () => {
 
     await run(INPUTS(AGENT_FAILED()));
 
-    expect(made?.writes[0]?.args).toEqual([{ ref: `refs/heads/${RESCUE}`, commit: TIP, lease: { tip: EARLIER } }]);
+    expect(made?.writes[0]?.args).toEqual([{ ref: `${RESCUE}`, commit: TIP, lease: { tip: EARLIER } }]);
     expect(github.branches.get(RESCUE)).toBe(TIP);
     expect(fetched).toEqual([]);
-    expect(writes().filter((w) => w.includes("pushRef"))).toEqual([`loop pushRef refs/heads/${RESCUE}`]);
+    expect(writes().filter((w) => w.includes("pushRef"))).toEqual([`loop pushRef ${RESCUE}`]);
   });
 
   /** Whatever moved the rescue between the read and the push is not lost silently. */
   it("rescues nothing over a rescue that moved, and still comments", async () => {
     bundled();
     github.branches.set(RESCUE, EARLIER);
-    reader = { ...reader, branchTip: async () => HEAD };
+    reader = { ...reader, refTip: async () => HEAD };
 
     await run(INPUTS(AGENT_FAILED()));
 
     expect(github.branches.get(RESCUE)).toBe(EARLIER);
-    expect(comment()).not.toContain("agent/rescue/");
+    expect(comment()).not.toContain("refs/agent-rescue/");
     expect(writes().slice(1)).toEqual(STOPPED_WRITES);
     expect(warnings().some((line) => line.includes("nothing was rescued"))).toBe(true);
   });
@@ -558,7 +562,7 @@ describe("fix:conclude rescues a stopped run's commits", () => {
 
     expect(github.branches.get(RESCUE)).toBe(TIP);
     expect(comment()).toBe(
-      `**\`agent:fix\` stopped:** \`${BRANCH}\` moved while this run worked, so the agent's commits were not pushed over what is there now.\n\n[Workflow run](${RUN_URL}) · Its commits so far are saved on \`${RESCUE}\`. To resume from them, add \`agent:fix\`.\n`,
+      `**\`agent:fix\` stopped:** \`${BRANCH}\` moved while this run worked, so the agent's commits were not pushed over what is there now.\n\n[Workflow run](${RUN_URL}) · Its commits so far are saved on \`${RESCUE}\` ([see them](https://github.com/o/r/compare/${HEAD}...${TIP})). To resume from them, add \`agent:fix\`. ${rescueHowTo(RESCUE)}\n`,
     );
   });
 
@@ -569,7 +573,7 @@ describe("fix:conclude rescues a stopped run's commits", () => {
     await run(INPUTS({ PUBLISH_OUTCOME: "failure" }));
 
     expect(comment()).toContain(
-      "then add `agent:review` to have them ruled on. Its commits so far are saved on `agent/rescue/fix-7`, and adding `agent:fix` resumes from them.\n",
+      `then add \`agent:review\` to have them ruled on. Its commits so far are saved on \`refs/agent-rescue/fix-7\` ([see them](https://github.com/o/r/compare/${HEAD}...${TIP})), and adding \`agent:fix\` resumes from them. ${rescueHowTo(RESCUE)}\n`,
     );
   });
 
@@ -578,7 +582,7 @@ describe("fix:conclude rescues a stopped run's commits", () => {
 
     expect(writes()).toEqual(STOPPED_WRITES);
     expect(github.branches.has(RESCUE)).toBe(false);
-    expect(comment()).not.toContain("agent/rescue/");
+    expect(comment()).not.toContain("refs/agent-rescue/");
     expect(git.calls).toEqual([]);
   });
 
@@ -625,13 +629,13 @@ describe("fix:conclude rescues a stopped run's commits", () => {
 
     expect(github.branches.has(RESCUE)).toBe(false);
     expect(writes()).toEqual(STOPPED_WRITES);
-    expect(comment()).not.toContain("agent/rescue/");
+    expect(comment()).not.toContain("refs/agent-rescue/");
     expect(warnings().some((line) => line.startsWith(`::warning::${warning}`))).toBe(true);
   });
 
   /**
    * #891: the protected-path and test-skip guards are the push's, never the
-   * rescue's: a rescue branch runs nothing, and a stopped run's commits are
+   * rescue's: a rescue ref runs nothing, and a stopped run's commits are
    * worth keeping for a human to judge.
    */
   it("rescues commits that change a protected path and skip a test, checking neither", async () => {
@@ -666,7 +670,7 @@ describe("fix:conclude rescues a stopped run's commits", () => {
     expect(github.branches.has(RESCUE)).toBe(false);
     expect(writes()).toEqual(STOPPED_WRITES);
     expect(comment()).toContain(
-      `Its commits were not saved on \`${RESCUE}\`: they hold what reads as a credential, private key (\`id_rsa\` line 1, commit ${TIP.slice(0, 7)}), so they were pushed to no branch.`,
+      `Its commits were not saved on \`${RESCUE}\`: they hold what reads as a credential, private key (\`id_rsa\` line 1, commit ${TIP.slice(0, 7)}), so they were pushed nowhere.`,
     );
     expect(warnings().some((line) => line.startsWith("::warning::The agent's commits hold what reads as a credential, private key"))).toBe(true);
     expect([...comments(), ...logged].join("\n")).not.toContain(secret.split("\n")[1]);
@@ -692,9 +696,9 @@ describe("fix:conclude rescues a stopped run's commits", () => {
     expect(writes()).toEqual(STOPPED_WRITES);
     expect(github.branches.has(RESCUE)).toBe(false);
     expect(comment()).toContain(
-      " · To try again, add `agent:fix`. Its commits were not saved on `agent/rescue/fix-7`: the loop's token was not minted, so there was nothing to push them with.\n",
+      " · To try again, add `agent:fix`. Its commits were not saved on `refs/agent-rescue/fix-7`: the loop's token was not minted, so there was nothing to push them with.\n",
     );
-    expect(warnings()).toContain("::warning::The loop's token was not minted, so the agent's commits were not saved on agent/rescue/fix-7.");
+    expect(warnings()).toContain("::warning::The loop's token was not minted, so the agent's commits were not saved on refs/agent-rescue/fix-7.");
   });
 
   /**
@@ -709,7 +713,7 @@ describe("fix:conclude rescues a stopped run's commits", () => {
     await run(INPUTS(AGENT_FAILED({ MINT_OUTCOME: "failure", LOOP_TOKEN: "", LOOP_TOKEN_SOURCE: "", PUBLISH_OUTCOME: "skipped" })));
 
     expect(git.calls).toEqual([]);
-    expect(comment()).toContain("Its commits were not saved on `agent/rescue/fix-7`: the loop's token was not minted");
+    expect(comment()).toContain("Its commits were not saved on `refs/agent-rescue/fix-7`: the loop's token was not minted");
     expect(warnings().some((line) => line.includes("damaged"))).toBe(false);
   });
 
@@ -717,7 +721,7 @@ describe("fix:conclude rescues a stopped run's commits", () => {
     bundled();
     reader = {
       ...reader,
-      branchTip: async () => {
+      refTip: async () => {
         throw new Error("GitHub is down");
       },
     };
@@ -725,7 +729,7 @@ describe("fix:conclude rescues a stopped run's commits", () => {
     await run(INPUTS(AGENT_FAILED()));
 
     expect(writes()).toEqual(STOPPED_WRITES);
-    expect(warnings()).toContain("::warning::Could not read agent/rescue/fix-7, so the agent's commits were not saved there: GitHub is down");
+    expect(warnings()).toContain("::warning::Could not read refs/agent-rescue/fix-7, so the agent's commits were not saved there: GitHub is down");
   });
 });
 
@@ -805,17 +809,17 @@ describe("fix:conclude keeps a set-aside rescue on a branch of its own before a 
   it("pushes the set-aside tip to the side branch, then the run's commits over the rescue, and names both", async () => {
     await run(INPUTS(AGENT_FAILED({ PUBLISH_OUTCOME: "skipped" })));
 
-    expect(fetched).toEqual([`refs/heads/${RESCUE} refs/set-aside/${RESCUE}`]);
+    expect(fetched).toEqual([`${RESCUE} refs/set-aside/${RESCUE.slice("refs/agent-rescue/".length)}`]);
     expect(made?.writes.filter((w) => w.type === "pushRef").map((w) => [w.token, ...w.args])).toEqual([
-      ["loop", { ref: `refs/heads/${SIDE}`, commit: EARLIER, lease: { absent: true } }],
-      ["loop", { ref: `refs/heads/${RESCUE}`, commit: TIP, lease: { tip: EARLIER } }],
+      ["loop", { ref: `${SIDE}`, commit: EARLIER, lease: { absent: true } }],
+      ["loop", { ref: `${RESCUE}`, commit: TIP, lease: { tip: EARLIER } }],
     ]);
     expect(github.branches.get(SIDE)).toBe(EARLIER);
     expect(github.branches.get(RESCUE)).toBe(TIP);
     expect(comment()).toMatch(STOPPED);
     expect(comment()).toContain(
-      `· Its commits so far are saved on \`${RESCUE}\`. To resume from them, add \`agent:fix\`. ` +
-        `The earlier commits it set aside are kept on \`${SIDE}\`, which nothing resumes from; delete it once you are done with them.\n`,
+      `· Its commits so far are saved on \`${RESCUE}\` ([see them](https://github.com/o/r/compare/${HEAD}...${TIP})). To resume from them, add \`agent:fix\`. ` +
+        `The earlier commits it set aside are kept on \`${SIDE}\`, which nothing resumes from; delete it with \`git push origin :${SIDE}\` once you are done with them. ${rescueHowTo(RESCUE)}\n`,
     );
   });
 
@@ -829,7 +833,7 @@ describe("fix:conclude keeps a set-aside rescue on a branch of its own before a 
     expect(comment()).toMatch(STOPPED);
     expect(comment()).toContain(
       `· To try again, add \`agent:fix\`. Its commits were not saved on \`${RESCUE}\`: the earlier commits this run set aside there could not be kept on \`${SIDE}\` first, ` +
-        "so the branch was left as it was rather than lose them. GitHub refused the push, and the workflow run's log says why.\n",
+        "so the rescue was left as it was rather than lose them. GitHub refused the push, and the workflow run's log says why.\n",
     );
   });
 
@@ -844,7 +848,7 @@ describe("fix:conclude keeps a set-aside rescue on a branch of its own before a 
     expect(comment()).toMatch(STOPPED);
     expect(comment()).toContain(
       `· To try again, add \`agent:fix\`. Its commits were not saved on \`${RESCUE}\`: GitHub refused the push, and the workflow run's log says why. ` +
-        `The earlier commits this run set aside there are kept on \`${SIDE}\`; delete it once you are done with them.\n`,
+        `The earlier commits this run set aside there are kept on \`${SIDE}\`; delete it with \`git push origin :${SIDE}\` once you are done with them.\n`,
     );
   });
 
@@ -856,7 +860,7 @@ describe("fix:conclude keeps a set-aside rescue on a branch of its own before a 
 
     expect(github.branches.get(RESCUE)).toBe(moved);
     expect(github.branches.has(SIDE)).toBe(false);
-    expect(comment()).toContain(`The branch moved since this run set it aside, to ${moved}.\n`);
+    expect(comment()).toContain(`The rescue moved since this run set it aside, to ${moved}.\n`);
   });
 });
 

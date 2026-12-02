@@ -300,6 +300,12 @@ export interface GitHubReader {
    */
   branchTip(branch: string): Promise<string>;
   /**
+   * The commit the full ref `ref` points at, such as `refs/agent-rescue/x`:
+   * for a ref outside `refs/heads/`, which the branches API does not list. A
+   * 404 is a ref that is not there.
+   */
+  refTip(ref: string): Promise<string>;
+  /**
    * How `head` relates to `base`, as the compare API's `status` says it:
    * `ahead` where `head` descends from `base`, else `identical`, `behind` or
    * `diverged`.
@@ -821,6 +827,14 @@ export const githubReader = (repo: string, transport: Transport): GitHubReader =
     branchTip: async (branch) => {
       const ref = branch.split("/").map(encodeURIComponent).join("/");
       const raw = (await transport.rest({ method: "GET", path: `/repos/${repo}/git/ref/heads/${ref}` })) as {
+        readonly object: { readonly sha: string };
+      };
+      return raw.object.sha;
+    },
+    refTip: async (ref) => {
+      if (!ref.startsWith("refs/")) throw new Error(`\`${ref}\` is not a full ref name.`);
+      const path = ref.slice("refs/".length).split("/").map(encodeURIComponent).join("/");
+      const raw = (await transport.rest({ method: "GET", path: `/repos/${repo}/git/ref/${path}` })) as {
         readonly object: { readonly sha: string };
       };
       return raw.object.sha;

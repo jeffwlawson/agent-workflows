@@ -8,9 +8,10 @@ type Inputs = InputValues<Declared["inputs"]>;
 type Io = FetchingIo<Declared["outputs"]>;
 
 /**
- * `fix:prepare` (#471): the rescue branch an earlier run of this pull request
+ * `fix:prepare` (#471): the rescue ref an earlier run of this pull request
  * left when it stopped (#303), where there is one, fetched into the checkout
- * as `refs/rescue/<RESCUE_BRANCH>` for the runner to resume from. The runner
+ * as `refs/rescue/<name>`, `<name>` being what follows `refs/agent-rescue/`,
+ * for the runner to resume from. The runner
  * decides whether it still builds on the head; this only fetches it.
  *
  * It runs before anything of the pull request's has run on the runner, so the
@@ -25,5 +26,5 @@ type Io = FetchingIo<Declared["outputs"]>;
  * with a sentence.
  */
 export const prepare = async (inputs: Inputs, io: Io): Promise<void> => {
-  await fetchRescue(io.github, io.fetcher, inputs.RESCUE_BRANCH);
+  await fetchRescue(io.github, io.fetcher, inputs.RESCUE_REF);
 };

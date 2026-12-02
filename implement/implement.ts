@@ -45,7 +45,7 @@ const BASE_REF = INPUTS.BASE_REF;
  * issue's number, so a retitled issue, whose `BRANCH` is named afresh, still
  * finds it.
  */
-const RESCUE_BRANCH = INPUTS.RESCUE_BRANCH;
+const RESCUE_REF = INPUTS.RESCUE_REF;
 
 try {
   // Read the issue here and pass it in, rather than letting the agent shell out
@@ -72,12 +72,12 @@ try {
   // issue by `implement:conclude`, where the base moved since they were
   // saved: handed over as the branch and its tip, the commit this run moved
   // past.
-  const resume = resumeFromRescue(RESCUE_BRANCH);
+  const resume = resumeFromRescue(RESCUE_REF);
   if (resume.kind === "resumed") {
-    console.log(`Resuming from ${resume.commits} commit(s) an earlier run saved on ${RESCUE_BRANCH}.`);
+    console.log(`Resuming from ${resume.commits} commit(s) an earlier run saved on ${RESCUE_REF}.`);
   } else if (resume.kind === "ignored") {
-    console.log(`::warning::${RESCUE_BRANCH} was saved on an older ${BASE_REF}, so this run starts fresh.`);
-    writeJson("rescue_ignored.json", { branch: RESCUE_BRANCH, movedPast: git(["rev-parse", rescueRef(RESCUE_BRANCH)]).trim() });
+    console.log(`::warning::${RESCUE_REF} was saved on an older ${BASE_REF}, so this run starts fresh.`);
+    writeJson("rescue_ignored.json", { branch: RESCUE_REF, movedPast: git(["rev-parse", rescueRef(RESCUE_REF)]).trim() });
   }
 
   const result = await USAGE.pass("work", claudeAgent("implement", INPUTS), (agent) =>
@@ -92,7 +92,7 @@ try {
         BRANCH,
         BASE_REF,
         ISSUE_CONTEXT: issueContext,
-        RESUME: resumeSection(resume, RESCUE_BRANCH),
+        RESUME: resumeSection(resume, RESCUE_REF),
       },
       maxIterations: 1,
     }),

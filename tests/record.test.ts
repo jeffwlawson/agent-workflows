@@ -60,7 +60,7 @@ describe("the issue a branch is built for", () => {
   });
 
   it("reads no issue off any other branch, nor off a loop prefix without a number and its dash", () => {
-    for (const branch of ["main", "feature/prd-5-x", "agent/rescue/prd-5", "agent/prd-", "agent/prd-17", "agent/prd-x-17-y", "agent/issue-017-x", "agent/issue-0-x"]) {
+    for (const branch of ["main", "feature/prd-5-x", "refs/agent-rescue/prd-5", "agent/prd-", "agent/prd-17", "agent/prd-x-17-y", "agent/issue-017-x", "agent/issue-0-x"]) {
       expect(branchIssue(branch)).toBeUndefined();
     }
   });

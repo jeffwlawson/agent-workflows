@@ -33,7 +33,7 @@ const gitReason = (error: unknown): string => {
  * checkout already holds. A checkout that still does not hold `BASE_SHA` is
  * refused with a sentence. The checkout's identity is the loop's committer.
  *
- * **The rescue**, `RESCUE_BRANCH`, fetched to `refs/rescue/` as
+ * **The rescue**, `RESCUE_REF`, fetched to `refs/rescue/` as
  * `fix:prepare` fetches it (`fetchRescue`): outside `refs/remotes/`, since
  * its commits were never pushed anywhere they count, and are this run's,
  * which `implement-prd:publish` marks once they are pushed. None is fine; one that couldn't be
@@ -73,5 +73,5 @@ export const prepare = async (inputs: Inputs, io: Io): Promise<void> => {
   }
   console.log(`Building sub-issue #${inputs.SUB} on ${branch} at ${head}.`);
 
-  await fetchRescue(io.github, io.fetcher, inputs.RESCUE_BRANCH);
+  await fetchRescue(io.github, io.fetcher, inputs.RESCUE_REF);
 };

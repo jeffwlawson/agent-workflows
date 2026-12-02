@@ -381,7 +381,7 @@ export const SUBCOMMANDS: Readonly<Record<string, Subcommand>> = {
   "fix:prepare": fetchingCommand(
     "fix:prepare",
     async () => (await import("./fix/prepare.js")).prepare,
-    "Fetch the rescue branch an earlier stopped fix run left, for the runner to resume from (no model).",
+    "Fetch the rescue ref an earlier stopped fix run left, for the runner to resume from (no model).",
   ),
   "fix:bundle": command(
     "fix:bundle",

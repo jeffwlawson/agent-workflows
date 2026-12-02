@@ -24,7 +24,7 @@ import { fakeGitHub, fakeReader } from "../engine/fakes.js";
  */
 
 const BRANCH = "agent/issue-7-add-a-widget";
-const RESCUE = "agent/rescue/fix-12";
+const RESCUE = "refs/agent-rescue/fix-12";
 const TOKEN = "ghs_not-a-real-token-0123456789";
 /** Building the repositories spawns git about a dozen times, and a case a few more. */
 const CEILING = 20 * SUBPROCESS_TIMEOUT;
@@ -86,12 +86,12 @@ afterEach(() => {
   fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-/** A commit on the rescue branch on `origin`, as an earlier stopped run left it. */
+/** A commit on the rescue ref on `origin`, as an earlier stopped run left it. */
 const leaveRescue = (): string => {
   const seed = path.join(scratch, "seed");
   git(seed, "checkout", "--quiet", "-b", "stopped");
   const rescued = commit(seed, "stopped.txt");
-  git(seed, "push", "--quiet", origin, `HEAD:refs/heads/${RESCUE}`);
+  git(seed, "push", "--quiet", origin, `HEAD:${RESCUE}`);
   return rescued;
 };
 
@@ -102,13 +102,18 @@ const readerOfOrigin = (): GitHubReader => {
     const [name, sha] = line.split(" ");
     if (name !== undefined && sha !== undefined) github.branches.set(name, sha);
   }
+  // A rescue is a ref outside `refs/heads/` (#924), which the fake keys by its full name.
+  for (const line of git(origin, "for-each-ref", "--format=%(refname) %(objectname)", "refs/agent-rescue").split("\n")) {
+    const [name, sha] = line.split(" ");
+    if (name !== undefined && sha !== undefined) github.branches.set(name, sha);
+  }
   return fakeReader(github).reader;
 };
 
-/** A reader whose `branchTip` throws `error`, otherwise the fake's. */
+/** A reader whose `refTip` throws `error`, otherwise the fake's. */
 const tipThrows = (error: unknown): GitHubReader => ({
   ...readerOfOrigin(),
-  branchTip: async () => {
+  refTip: async () => {
     throw error;
   },
 });
@@ -119,10 +124,10 @@ const run = (github: GitHubReader = readerOfOrigin()): Promise<void> => {
     fetcher: gitFetcher({ dir: work, env, remote: origin }, TOKEN),
     outputs: { writeJson: () => {}, writeText: () => {}, writeBytes: () => {}, appendLine: () => {} },
   };
-  return prepare({ OUTPUT_DIR: "/out", GH_REPO: "o/r", GH_TOKEN: TOKEN, CHECKOUT: work, RESCUE_BRANCH: RESCUE }, io);
+  return prepare({ OUTPUT_DIR: "/out", GH_REPO: "o/r", GH_TOKEN: TOKEN, CHECKOUT: work, RESCUE_REF: RESCUE }, io);
 };
 
-describe("fix:prepare fetches the rescue branch for the runner to resume from", { timeout: CEILING }, () => {
+describe("fix:prepare fetches the rescue ref for the runner to resume from", { timeout: CEILING }, () => {
   it("fetches a rescue an earlier run left to where the runner looks for it", async () => {
     const rescued = leaveRescue();
 
@@ -142,7 +147,7 @@ describe("fix:prepare fetches the rescue branch for the runner to resume from", 
     expect(tip(work, `refs/heads/${RESCUE}`)).toBe("");
   });
 
-  it("fetches nothing where there is no rescue branch, a 404", async () => {
+  it("fetches nothing where there is no rescue ref, a 404", async () => {
     await run();
 
     expect(tip(work, rescueRef(RESCUE))).toBe("");

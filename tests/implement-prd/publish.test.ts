@@ -26,7 +26,7 @@ import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/
  * delete are the real `gitWrites` against a temporary bare repository
  * standing in for the one on GitHub, and whose other writes land on a fake
  * GitHub, which the push moves the PRD branch and its pull request's head on
- * too; the rescue branch's tip, the open pull requests and a PRD PR's rounds
+ * too; the rescue ref's tip, the open pull requests and a PRD PR's rounds
  * are read from it. What is asserted is the remote's PRD branch and rescue
  * branch, the PRD PR and its labels, the writes and their order,
  * `published.json`, and the sentence it stopped with.
@@ -49,7 +49,7 @@ type Inputs = InputValues<(typeof COMMANDS)["implement-prd:publish"]["inputs"]>;
 
 const PARENT = 222;
 const PRD_BRANCH = "agent/prd-222-slices";
-const RESCUE = `agent/rescue/prd-${PARENT}`;
+const RESCUE = `refs/agent-rescue/prd-${PARENT}`;
 const SUB = 242;
 /**
  * The gate's snapshot: #240 landed before the upgrade, closed with no slice,
@@ -217,7 +217,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   RUN_URL: RUN_URL,
   BASE_SHA: tip,
   SUB: String(SUB),
-  RESCUE_BRANCH: RESCUE,
+  RESCUE_REF: RESCUE,
   CHECKOUT: work,
   HEAD_WAIT_SECONDS: "0",
   HEAD_POLL_SECONDS: "0",
@@ -404,7 +404,7 @@ describe("implement-prd:publish marks the slice's commits and pushes them", { ti
     expect(parsed(first ?? "")).toBe(`#${SUB}`);
   });
 
-  it("marks the commits it resumed from a rescue, and deletes the rescue branch under a lease on its tip", async () => {
+  it("marks the commits it resumed from a rescue, and deletes the rescue ref under a lease on its tip", async () => {
     await run();
 
     const pushed = remoteTip(PRD_BRANCH) ?? "";
@@ -413,7 +413,7 @@ describe("implement-prd:publish marks the slice's commits and pushes them", { ti
     expect(oldest).not.toBe(rescued);
     expect(parsed(oldest)).toBe(`#${SUB}`);
     expect(remoteTip(RESCUE)).toBeUndefined();
-    expect(made?.writes.find((w) => w.type === "deleteRef")?.args).toEqual([{ ref: `refs/heads/${RESCUE}`, lease: { tip: rescued } }]);
+    expect(made?.writes.find((w) => w.type === "deleteRef")?.args).toEqual([{ ref: RESCUE, lease: { tip: rescued } }]);
   });
 
   it("writes the trailers the next gate reads: the slice it built is built, and the next one is next", async () => {
@@ -448,17 +448,17 @@ describe("implement-prd:publish marks the slice's commits and pushes them", { ti
     expect(prdPr()).toBeUndefined();
   });
 
-  it("warns and still succeeds where the rescue branch moved since it was read, leaving it there", async () => {
+  it("warns and still succeeds where the rescue ref moved since it was read, leaving it there", async () => {
     github.branches.set(RESCUE, tip);
 
     await run();
 
     expect(written.get("published.json")).toMatchObject({ pushed: true });
     expect(remoteTip(RESCUE)).toBe(rescued);
-    expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/^::warning::Could not delete agent\/rescue\/prd-222\./));
+    expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/^::warning::Could not delete refs\/agent-rescue\/prd-222\./));
   });
 
-  it("deletes nothing where there is no rescue branch", async () => {
+  it("deletes nothing where there is no rescue ref", async () => {
     github.branches.delete(RESCUE);
 
     await run();
@@ -466,6 +466,20 @@ describe("implement-prd:publish marks the slice's commits and pushes them", { ti
     expect(writes()).toEqual(OPENED_WRITES.filter((w) => w !== "loop deleteRef"));
     expect(console.log).toHaveBeenCalledWith(`No ${RESCUE} to delete.`);
   });
+
+  /** ADR 0016: a `RESCUE_REF` outside `refs/agent-rescue/` stops the command, rather than deleting whatever it names. */
+  it.each([["refs/heads/main"], ["main"], ["refs/agent-rescue/"], ["refs/agent-rescue/../heads/main"]])(
+    "stops before its first write where RESCUE_REF is %s, deleting nothing",
+    async (ref) => {
+      github.branches.set(ref, rescued);
+
+      await expect(run(INPUTS({ RESCUE_REF: ref }))).rejects.toThrow("not a ref under `refs/agent-rescue/`");
+
+      expect(writes()).toEqual([]);
+      expect(github.branches.get(ref)).toBe(rescued);
+      expect(remoteTip(PRD_BRANCH)).toBe(tip);
+    },
+  );
 });
 
 describe("implement-prd:publish refuses before it writes", { timeout: CEILING }, () => {

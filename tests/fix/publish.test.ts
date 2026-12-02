@@ -39,7 +39,7 @@ import { REAL } from "../secret-fixtures.js";
 const PR = 7;
 const BRANCH = "agent/issue-12-do-the-thing";
 const PRD = "agent/prd-40-the-big-one";
-const RESCUE = `agent/rescue/fix-${PR}`;
+const RESCUE = `refs/agent-rescue/fix-${PR}`;
 /** The head the label's event named, which the run started from. */
 const HEAD = "a".repeat(40);
 /** The agent's commit on top of it. */
@@ -127,7 +127,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   PR_NUMBER: String(PR),
   BRANCH,
   HEAD_SHA: HEAD,
-  RESCUE_BRANCH: RESCUE,
+  RESCUE_REF: RESCUE,
   AGENT_RESULT: "success",
   CHECKOUT: "/checkout",
   HEAD_WAIT_SECONDS: "0",
@@ -342,7 +342,7 @@ describe("fix:publish refuses a hand-over it cannot trust, before its first writ
     [
       "a rescue note naming another branch",
       { "rescue_ignored.json": { branch: "main", movedPast: RESCUED } },
-      /rescue_ignored\.json `branch` is "main", which is not this pull request's rescue branch/,
+      /rescue_ignored\.json `branch` is "main", which is not this pull request's rescue ref/,
     ],
     [
       "more top-level comments than the runner's cap",
@@ -736,7 +736,7 @@ describe("fix:publish tolerates what the loop can live without", () => {
   });
 });
 
-describe("fix:publish and the rescue branch", () => {
+describe("fix:publish and the rescue ref", () => {
   it("deletes it under a lease on its tip as read, with the workflow's token", async () => {
     github.branches.set(RESCUE, RESCUED);
     handOver();
@@ -745,7 +745,7 @@ describe("fix:publish and the rescue branch", () => {
 
     expect(writes().find((w) => w.type === "deleteRef")).toMatchObject({
       token: "workflow",
-      args: [{ ref: `refs/heads/${RESCUE}`, lease: { tip: RESCUED } }],
+      args: [{ ref: RESCUE, lease: { tip: RESCUED } }],
     });
     expect(github.branches.has(RESCUE)).toBe(false);
   });
@@ -769,6 +769,20 @@ describe("fix:publish and the rescue branch", () => {
     expect(warnings()).toEqual([expect.stringContaining(`Could not delete ${RESCUE}. The next run sets it aside; delete it by hand.`)]);
     expect(writeTypes().at(-1)).toBe("markReadyForReview");
   });
+
+  /** ADR 0016: a `RESCUE_REF` outside `refs/agent-rescue/` stops the command, rather than deleting whatever it names. */
+  it.each([["refs/heads/main"], ["main"], ["refs/agent-rescue/"], ["refs/agent-rescue/../heads/main"]])(
+    "stops before its first write where RESCUE_REF is %s, deleting nothing",
+    async (ref) => {
+      github.branches.set(ref, RESCUED);
+      handOver();
+
+      await expect(run(INPUTS({ RESCUE_REF: ref }))).rejects.toThrow("not a ref under `refs/agent-rescue/`");
+
+      expect(writeTypes()).toEqual([]);
+      expect(github.branches.get(ref)).toBe(RESCUED);
+    },
+  );
 });
 
 describe("fix:publish on a run that did not finish", () => {

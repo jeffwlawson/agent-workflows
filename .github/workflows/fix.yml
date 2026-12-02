@@ -309,8 +309,10 @@ jobs:
       BRANCH_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       # Where a run of this pull request that stopped before it finished left
       # its commits, and where this one looks for them (#303). Fixed, so the
-      # retry finds it by name: the publish job names the same branch.
-      RESCUE_BRANCH: agent/rescue/fix-${{ github.event.pull_request.number }}
+      # retry finds it by name: the publish job names the same ref.
+      # A ref, never a branch (#924): a push to a branch would run the
+      # workflow files in the rescued commits, which publish may have refused.
+      RESCUE_REF: refs/agent-rescue/fix-${{ github.event.pull_request.number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
 
@@ -342,7 +344,7 @@ jobs:
       # run block is an "An expression was expected" startup failure. That is
       # what took this workflow down for two days; see tests/workflows.test.ts.
       #
-      # Checkout plumbing only: the rescue branch an earlier run left is
+      # Checkout plumbing only: the rescue ref an earlier run left is
       # `fix:prepare`'s to look up and fetch (#471), below.
       - name: Prepare branch and make the PR base available for diffing
         run: |
@@ -395,7 +397,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm install --prefix "$RUNNER_TEMP" --no-save @jeffwlawson/agent-workflows@0.9.21
 
-      # The rescue branch an earlier run left (#303), where there is one,
+      # The rescue ref an earlier run left (#303), where there is one,
       # fetched to `refs/rescue/` for the runner to resume from (#471). The
       # runner decides whether it still builds on this head; this only
       # fetches it. **An unreadable answer stops the run**, rather than
@@ -408,7 +410,7 @@ jobs:
       # above, and handed the workflow token, read-only in this job, and no
       # writer. Its reason file goes in a directory of its own, which the
       # hand-over below carries for `fix:conclude`'s failure comment.
-      - name: Fetch the rescue branch
+      - name: Fetch the rescue ref
         working-directory: ${{ runner.temp }}
         env:
           NPM_CONFIG_USERCONFIG: ${{ steps.npmrc.outputs.userconfig }}
@@ -664,7 +666,7 @@ jobs:
       # the hand-over below carries beside the runner's files.
       #
       # `always()` (#303): a run that failed, was cancelled or timed out hands
-      # its commits over too, for `publish` to rescue to a side branch rather
+      # its commits over too, for `publish` to rescue to a ref rather
       # than push. From the install above, run from `RUNNER_TEMP` and working
       # in the checkout, and **with no token**: the agent and the PR's code
       # have run, and the job's `GH_TOKEN` is set empty for it.
@@ -778,7 +780,9 @@ jobs:
       BRANCH: ${{ github.event.pull_request.head.ref }}
       # The agent's job's, which it looks for to resume from (#303), and
       # where `fix:conclude` rescues a stopped run's commits to.
-      RESCUE_BRANCH: agent/rescue/fix-${{ github.event.pull_request.number }}
+      # A ref, never a branch (#924): a push to a branch would run the
+      # workflow files in the rescued commits, which publish may have refused.
+      RESCUE_REF: refs/agent-rescue/fix-${{ github.event.pull_request.number }}
       GH_REPO: ${{ github.repository }}
 
     steps:
@@ -849,7 +853,7 @@ jobs:
           path: ${{ runner.temp }}/agent-fix
 
       # The success arm (#468): the rescue-set-aside note, the nothing-to-do
-      # note, the push, the rescue branch's deletion, the thread replies, the
+      # note, the push, the rescue ref's deletion, the thread replies, the
       # conversation record, the top-level comments, the out-of-scope notes,
       # then the re-review or the ready mark. Every string and marker is its
       # own, from the hand-over's data, and every id it aims a write at it
@@ -891,7 +895,7 @@ jobs:
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.21 -- agent-workflows fix:publish
 
       # Every other ending, and the label however the run ended (#469): a
-      # stopped run's commits rescued to `RESCUE_BRANCH` where nothing was
+      # stopped run's commits rescued to `RESCUE_REF` where nothing was
       # pushed to the pull request (#303), the failure comment with the reason
       # and the retry the ending calls for (#105, #220, #253), then `agent:fix`
       # off (#236), then `agent:blocked`, in the loop's one order.

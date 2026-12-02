@@ -12,7 +12,7 @@ import type { COMMANDS } from "../../shared/contract.js";
 import type { InputValues } from "../../shared/env.js";
 import { renderPrdStatus, renderProgressList, statusBlock } from "../../shared/progress-list.js";
 import { BLOCKED_LABEL, CATCH_UP_TRAILER, catchUpMessage, IMPLEMENT_LABEL, SLICE_TRAILER } from "../../shared/record.js";
-import { ignoredNote } from "../../shared/rescue.js";
+import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
 import { sliceRanges } from "../../shared/slice-ranges.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
@@ -28,7 +28,7 @@ import { REAL } from "../secret-fixtures.js";
  * writers, whose loop push is the real `gitWrites` against that repository
  * and whose other writes land on a fake GitHub. What is asserted is what it
  * did to the record: the writes it attempted, in what order and with which
- * token, the failure comment byte for byte, the rescue branch, and the PRD
+ * token, the failure comment byte for byte, the rescue ref, and the PRD
  * PR's progress list.
  *
  * The scenarios are the retired steps' (implement-prd's halves of
@@ -44,7 +44,7 @@ type Inputs = InputValues<(typeof COMMANDS)["implement-prd:conclude"]["inputs"]>
 
 const PARENT = 222;
 const PRD_BRANCH = "agent/prd-222-slices";
-const RESCUE = `agent/rescue/prd-${PARENT}`;
+const RESCUE = `refs/agent-rescue/prd-${PARENT}`;
 const SUB = 242;
 const PRD_PR = 300;
 const SUB_ISSUES = [
@@ -107,9 +107,10 @@ const bundle = (prerequisite = tip): void => {
   git(agent, "bundle", "create", "--quiet", path.join(dirOf("bundle"), "branch.bundle"), `refs/heads/${PRD_BRANCH}`, `^${prerequisite}`);
 };
 
+/** A branch's tip on the remote, or a full ref's, such as a rescue's under `refs/agent-rescue/` (#924). */
 const remoteTip = (branch: string): string | undefined => {
   try {
-    return git(origin, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
+    return git(origin, "rev-parse", "--verify", "--quiet", branch.startsWith("refs/") ? branch : `refs/heads/${branch}`);
   } catch {
     return undefined;
   }
@@ -184,7 +185,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   ISSUE_NUMBER: String(PARENT),
   BASE_REF: "main",
   RUN_URL,
-  RESCUE_BRANCH: RESCUE,
+  RESCUE_REF: RESCUE,
   CHECKOUT: work,
   REFUSED: "false",
   BUILD: "true",
@@ -467,7 +468,7 @@ describe("implement-prd:conclude says how a stopped run goes on", () => {
     );
   }, CEILING);
 
-  it("saved on the rescue branch, where nothing else was the way on", async () => {
+  it("saved on the rescue ref, where nothing else was the way on", async () => {
     commit(agent, "feat: half of it");
     bundle();
 
@@ -476,20 +477,22 @@ describe("implement-prd:conclude says how a stopped run goes on", () => {
     expect(comment()).toBe(
       stopped(
         `It timed out after 30 minutes. The repository variable \`AGENT_TIMEOUT_MINUTES\` raises the limit.${building}`,
-        "Its commits so far are saved on `agent/rescue/prd-222`. To resume from them, add `agent:implement`.",
+        `Its commits so far are saved on \`refs/agent-rescue/prd-222\` ([see them](${SERVER}/${REPO}/compare/${tip}...${remoteTip(RESCUE)})). To resume from them, add \`agent:implement\`. ` +
+          "It is a ref, not a branch, so no workflow runs from it and the branch list does not show it: `git fetch origin refs/agent-rescue/prd-222` fetches it, " +
+          "`git ls-remote origin 'refs/agent-rescue/*'` lists every saved rescue, and `git push origin :refs/agent-rescue/prd-222` deletes this one.",
       ),
     );
     expect(writes().slice(0, 4)).toEqual(["loop pushRef", ...STOPPED_WRITES]);
   }, CEILING);
 
-  it("saved on the rescue branch, beside a retry that names something else", async () => {
+  it("saved on the rescue ref, beside a retry that names something else", async () => {
     commit(agent, "feat: half of it");
     bundle();
 
     await run(AGENT_FAILED({ MERGED: "0123456789abcdef0123456789abcdef01234567" }));
 
     expect(comment()).toContain(
-      "Add `agent:review` to PRD PR #300; the chain moves on once it recommends approval. Its commits so far are saved on `agent/rescue/prd-222`, and the next `agent:implement` run resumes from them.\n",
+      `Add \`agent:review\` to PRD PR #300; the chain moves on once it recommends approval. Its commits so far are saved on \`refs/agent-rescue/prd-222\` ([see them](${SERVER}/${REPO}/compare/${tip}...${remoteTip(RESCUE)})), and the next \`agent:implement\` run resumes from them. ${rescueHowTo(RESCUE)}\n`,
     );
   }, CEILING);
 
@@ -606,7 +609,7 @@ describe("implement-prd:conclude says why a run stopped", () => {
   /** One file at a time: a file that does not read costs the comment nothing another gave it. */
   it("does not let a bad file in one directory cost the comment a good one in another", async () => {
     put("publish", "published.json", "{ not json");
-    put("runner", "rescue_ignored.json", { branch: "agent/rescue/someone-else", movedPast: "a".repeat(40) });
+    put("runner", "rescue_ignored.json", { branch: "refs/agent-rescue/someone-else", movedPast: "a".repeat(40) });
     put("runner", "failure_reason.txt", "The runner wrote this.");
     put("gate", "prd-issue.json", "[]");
 
@@ -650,7 +653,7 @@ describe("implement-prd:conclude says a rescue was set aside", () => {
     beforeEach(() => {
       git(seed, "checkout", "--quiet", "-b", "elsewhere", base);
       earlier = commit(seed, "feat: on a head since moved");
-      git(seed, "push", "--quiet", origin, `HEAD:refs/heads/${RESCUE}`);
+      git(seed, "push", "--quiet", origin, `HEAD:${RESCUE}`);
       github.branches.set(RESCUE, earlier);
       side = `${RESCUE}-set-aside-${earlier.slice(0, 7)}`;
       put("runner", "rescue_ignored.json", { branch: RESCUE, movedPast: earlier });
@@ -662,16 +665,16 @@ describe("implement-prd:conclude says a rescue was set aside", () => {
       await run(AGENT_FAILED({ AGENT_RESULT: "cancelled", TIMED_OUT: "true" }));
 
       expect(made?.writes.filter((w) => w.type === "pushRef").map((w) => [w.token, ...w.args])).toEqual([
-        ["loop", { ref: `refs/heads/${side}`, commit: earlier, lease: { absent: true } }],
-        ["loop", { ref: `refs/heads/${RESCUE}`, commit: made_, lease: { tip: earlier } }],
+        ["loop", { ref: `${side}`, commit: earlier, lease: { absent: true } }],
+        ["loop", { ref: `${RESCUE}`, commit: made_, lease: { tip: earlier } }],
       ]);
       expect(remoteTip(side)).toBe(earlier);
       expect(remoteTip(RESCUE)).toBe(made_);
       expect(comment()).toBe(
         stopped(
           `It timed out after 30 minutes. The repository variable \`AGENT_TIMEOUT_MINUTES\` raises the limit. It was building sub-issue #${SUB}.`,
-          `Its commits so far are saved on \`${RESCUE}\`. To resume from them, add \`agent:implement\`. ` +
-            `The earlier commits it set aside are kept on \`${side}\`, which nothing resumes from; delete it once you are done with them.`,
+          `Its commits so far are saved on \`${RESCUE}\` ([see them](${SERVER}/${REPO}/compare/${tip}...${made_})). To resume from them, add \`agent:implement\`. ` +
+            `The earlier commits it set aside are kept on \`${side}\`, which nothing resumes from; delete it with \`git push origin :${side}\` once you are done with them. ${rescueHowTo(RESCUE)}`,
         ),
       );
     }, CEILING);
@@ -680,14 +683,14 @@ describe("implement-prd:conclude says a rescue was set aside", () => {
       await run(AGENT_FAILED({ MERGED: "0123456789abcdef0123456789abcdef01234567" }));
 
       expect(comment()).toContain(
-        "Its commits so far are saved on `agent/rescue/prd-222`, and the next `agent:implement` run resumes from them. " +
-          `The earlier commits it set aside are kept on \`${side}\`, which nothing resumes from; delete it once you are done with them.\n`,
+        "), and the next `agent:implement` run resumes from them. " +
+          `The earlier commits it set aside are kept on \`${side}\`, which nothing resumes from; delete it with \`git push origin :${side}\` once you are done with them. ${rescueHowTo(RESCUE)}\n`,
       );
     }, CEILING);
 
     it("leaves the rescue as it was, and says the run's commits went unsaved, where the side branch cannot be pushed", async () => {
       const other = git(seed, "rev-parse", "HEAD~1");
-      git(seed, "push", "--quiet", origin, `${other}:refs/heads/${side}`);
+      git(seed, "push", "--quiet", origin, `${other}:${side}`);
 
       await run(AGENT_FAILED());
 
@@ -696,13 +699,13 @@ describe("implement-prd:conclude says a rescue was set aside", () => {
       expect(made?.writes.filter((w) => w.type === "pushRef")).toHaveLength(1);
       expect(comment()).toContain(
         `· To try again, add \`agent:implement\`. Its commits were not saved on \`${RESCUE}\`: the earlier commits this run set aside there could not be kept on \`${side}\` first, ` +
-          "so the branch was left as it was rather than lose them. GitHub refused the push, and the workflow run's log says why.\n",
+          "so the rescue was left as it was rather than lose them. GitHub refused the push, and the workflow run's log says why.\n",
       );
     }, CEILING);
 
     it("names the side branch where the set-aside commits were kept but the run's own push was then refused (#773)", async () => {
       const hook = path.join(origin, "hooks", "pre-receive");
-      fs.writeFileSync(hook, `#!/bin/sh\nwhile read old new ref; do [ "$ref" = "refs/heads/${RESCUE}" ] && exit 1; done\nexit 0\n`, { mode: 0o755 });
+      fs.writeFileSync(hook, `#!/bin/sh\nwhile read old new ref; do [ "$ref" = "${RESCUE}" ] && exit 1; done\nexit 0\n`, { mode: 0o755 });
 
       await run(AGENT_FAILED());
 
@@ -710,25 +713,25 @@ describe("implement-prd:conclude says a rescue was set aside", () => {
       expect(remoteTip(RESCUE)).toBe(earlier);
       expect(comment()).toContain(
         `· To try again, add \`agent:implement\`. Its commits were not saved on \`${RESCUE}\`: GitHub refused the push, and the workflow run's log says why. ` +
-          `The earlier commits this run set aside there are kept on \`${side}\`; delete it once you are done with them.\n`,
+          `The earlier commits this run set aside there are kept on \`${side}\`; delete it with \`git push origin :${side}\` once you are done with them.\n`,
       );
     }, CEILING);
 
     it("leaves the rescue as it was where it moved since the runner set it aside", async () => {
       const moved = commit(seed, "feat: moved since");
-      git(seed, "push", "--quiet", origin, `HEAD:refs/heads/${RESCUE}`);
+      git(seed, "push", "--quiet", origin, `HEAD:${RESCUE}`);
 
       await run(AGENT_FAILED());
 
       expect(remoteTip(RESCUE)).toBe(moved);
       expect(remoteTip(side)).toBeUndefined();
-      expect(comment()).toContain(`The branch moved since this run set it aside, to ${moved}.\n`);
+      expect(comment()).toContain(`The rescue moved since this run set it aside, to ${moved}.\n`);
     }, CEILING);
   });
 });
 
 describe("implement-prd:conclude rescues a stopped run's commits to a side branch", () => {
-  it("pushes the agent's commits to the rescue branch, and leaves the PRD branch alone", async () => {
+  it("pushes the agent's commits to the rescue ref, and leaves the PRD branch alone", async () => {
     commit(agent, "feat: one");
     const made_ = commit(agent, "feat: two");
     bundle();
@@ -743,7 +746,7 @@ describe("implement-prd:conclude rescues a stopped run's commits to a side branc
   /** A run that resumed from a rescue and stopped again holds everything the rescue held, so its own replaces it. */
   it("overwrites an earlier rescue, leased on its tip as read", async () => {
     const earlier = commit(agent, "feat: one");
-    git(agent, "push", "--quiet", origin, `HEAD:refs/heads/${RESCUE}`);
+    git(agent, "push", "--quiet", origin, `HEAD:${RESCUE}`);
     github.branches.set(RESCUE, earlier);
     const later = commit(agent, "feat: two");
     bundle();
@@ -752,7 +755,7 @@ describe("implement-prd:conclude rescues a stopped run's commits to a side branc
 
     expect(remoteTip(RESCUE)).toBe(later);
     expect(made?.writes.filter((w) => w.type === "pushRef").map((w) => w.args[0])).toEqual([
-      { ref: `refs/heads/${RESCUE}`, commit: later, lease: { tip: earlier } },
+      { ref: `${RESCUE}`, commit: later, lease: { tip: earlier } },
     ]);
   }, CEILING);
 
@@ -780,7 +783,7 @@ describe("implement-prd:conclude rescues a stopped run's commits to a side branc
 
     expect(remoteTip(RESCUE)).toBeUndefined();
     expect(warnings().some((w) => w.includes("so nothing was rescued."))).toBe(true);
-    expect(comment()).not.toContain("agent/rescue/");
+    expect(comment()).not.toContain("refs/agent-rescue/");
   }, CEILING);
 
   /** #890: against a real bundle, a secret the commits add is pushed to no branch, said as its own reason, and never repeated. */
@@ -798,7 +801,7 @@ describe("implement-prd:conclude rescues a stopped run's commits to a side branc
     expect(remoteTip(RESCUE)).toBeUndefined();
     expect(writes().filter((w) => w.includes("pushRef"))).toEqual([]);
     expect(comment()).toContain(
-      `Its commits were not saved on \`${RESCUE}\`: they hold what reads as a credential, Anthropic API key (\`fixture.test.ts\` line 1, commit ${fixture.slice(0, 7)}), so they were pushed to no branch.`,
+      `Its commits were not saved on \`${RESCUE}\`: they hold what reads as a credential, Anthropic API key (\`fixture.test.ts\` line 1, commit ${fixture.slice(0, 7)}), so they were pushed nowhere.`,
     );
     expect([...comments(), ...logged].join("\n")).not.toContain(secret);
   }, CEILING);

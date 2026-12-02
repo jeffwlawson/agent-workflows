@@ -877,11 +877,14 @@ gh label create "agent:allow-protected" --color B60205 --description "A maintain
   `implement-prd`; on the **pull request** for `fix` and `update-branch`. Added before the run's
   label with nothing staged, it is a **pre-grant**: that run's protected change is pushed at
   publish, for a change you know up front needs it, such as a pin bump.
-- **It is used up.** `implement` and `fix` take it off the issue or pull request once the push it
-  allowed lands, an approval's or a pre-granted run's, so the next protected change there is
-  staged and shown again. Nothing copies it: `implement` does not put it on the pull request it
-  opens, whose `fix` rounds stage their protected changes like any other, and `implement-prd` never
-  copies a sub-issue's onto the PRD PR. Add it to a pull request by hand to pre-grant its next run.
+- **It is used up.** `implement`, `fix` and `update-branch` (for a resolution of conflicts) take it
+  off the issue or pull request once the push it allowed lands, an approval's or a pre-granted
+  run's, so the next protected change there is staged and shown again. `implement-prd` takes it off
+  nothing: on the PRD it is a standing grant for every slice, by design, and a sub-issue's covers
+  its one slice, which lands once. Nothing copies it: `implement` does not put it on the pull
+  request it opens, whose `fix` rounds stage their protected changes like any other, and
+  `implement-prd` never copies a sub-issue's onto the PRD PR. Add it to a pull request by hand to
+  pre-grant its next run.
 - **A merge of the base is not the agent's change.** `update-branch` counts a protected path only
   where its resolution differs from both the pull request's head and the base it merged, so a
   workflow your base branch changed comes in without the label.

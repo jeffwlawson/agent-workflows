@@ -449,8 +449,10 @@ answers it, and none adds it. An orchestrator ***must*** read it at the gate, ou
 reach, and hand it to publish as `ALLOW_PROTECTED`: on the issue for `implement`, on the sub-issue a
 build builds or on the PRD for `implement-prd`, and on the pull request for `fix` and
 `update-branch`. Without it, `publish` refuses a push that changes a protected path. No publish
-copies it anywhere (#903). `implement:publish` and `fix:publish` take it off the item once a push it
-allowed lands: it is used up by one push.
+copies it anywhere (#903). `implement:publish`, `fix:publish` and, for a resolution,
+`update-branch:publish` take it off the item once a push it allowed lands: it is used up by one
+push. `implement-prd:publish` takes off neither: the PRD's covers every slice by design, and a
+sub-issue's covers the one slice that lands once.
 
 **A staged protected change** (#903): where `implement:publish` or `fix:publish` refuses a push for
 its protected paths alone, it pushes the commit to `refs/agent-staged/issue-<n>` or

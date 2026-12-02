@@ -66,7 +66,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Status door, item | The dispatcher's read-only third HTTP listener and item-grouped live status view (linking an issue and its loop PR by `branchIssue`, or a standalone PR on its own). | worker session (say job) | [The status door](#the-status-door) |
 | Fork guard, author gate | The job-level `if:` keeping a fork's head out of `pull_request_target`; and `isTrustedAuthor`, which decides whose text reaches an agent. | write access (the gate is org-adjacent or better) | [The trust boundary](#the-trust-boundary) |
 | Split | A workflow that runs an agent: a gate, the agent's job with a read-only token, and a publish job on a fresh runner that writes. | | [The agent's own runner](#the-agents-own-runner) |
-| Protected path, `agent:allow-protected` | `.github/workflows/`, `.github/actions/` and `.claude/`, which `publish` pushes no change to unless a maintainer's `agent:allow-protected` is on where the gate reads it, a grant used up by the one push; an unconditional test skip is refused at the same seam, with no label to allow it. | a trigger label (it starts nothing alone) | [What publish refuses to push](#what-publish-refuses-to-push) |
+| Protected path, `agent:allow-protected` | `.github/workflows/`, `.github/actions/` and `.claude/`, which `publish` pushes no change to unless a maintainer's `agent:allow-protected` is on where the gate reads it, a grant used up by the one push (but for `implement-prd`'s); an unconditional test skip is refused at the same seam, with no label to allow it. | a trigger label (it starts nothing alone) | [What publish refuses to push](#what-publish-refuses-to-push) |
 | Staged change, approval | A protected change `implement` or `fix` refused, kept on `refs/agent-staged/<kind>-<n>` and shown in the stop comment; a person adding `agent:allow-protected` then the trigger label, which pushes exactly that commit with no agent run. | a rescue (that is a stopped run's, and resumed by an agent) | [What publish refuses to push](#what-publish-refuses-to-push) |
 | Catch-up | `implement-prd`'s job that merges the default branch into the PRD branch before any agent runs. | | [The agent's own runner](#the-agents-own-runner) |
 | Loop's identity | Who the loop's writes are made as: its App, then `AGENT_PAT`, then the workflow token, chosen by the token resolver. | | [The loop's identity](#the-loops-identity) |
@@ -992,8 +992,11 @@ it, since without it the push is refused, which is the safe way to fail. The gat
 the agent's reach, and hands it to publish as the gate fact `ALLOW_PROTECTED` (ADR 0006): on the
 issue for `implement`; on the sub-issue a slice builds, or the PRD for every slice, for
 `implement-prd`; and on the pull request for `fix` and `update-branch`. Nothing copies it (#903),
-and **it is used up**: `implement` and `fix` take it off the item once the push it allowed lands, so
-no protected change pushes without a person having either seen it or granted it for that one run.
+and **it is used up**: `implement`, `fix` and `update-branch` (for a resolution, the one push it
+reads it for) take it off the item once the push it allowed lands, so no protected change pushes
+there without a person having either seen it or granted it for that one run. `implement-prd` is the
+exception, by design: the PRD's grant is a standing one for every slice, and a sub-issue's covers
+its one slice, which lands once.
 
 **The agent never hears of protected paths** (#903). An agent told a path is off limits designs
 around it, and the rule, not the task, chooses the design. So no prompt names them, and the agent

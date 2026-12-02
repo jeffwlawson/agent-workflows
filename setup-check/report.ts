@@ -3,7 +3,7 @@ import type { Limits } from "../engine/writer.js";
 import { issueNumber, tolerated } from "../shared/command-helpers.js";
 import type { CommandIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
-import { clean } from "../shared/clean.js";
+import { clean, onServer, type Allowed } from "../shared/clean.js";
 import type { InputValues } from "../shared/env.js";
 import { SETUP_CHECK_LABEL } from "../shared/record.js";
 
@@ -85,7 +85,7 @@ const setupCheckReport = (inputs: Inputs, sha: string | undefined): string => {
       ? `- **Checkout** of ${base}: passed${sha === undefined ? "" : `, at ${sha}`}.`
       : inputs.CHECKOUT_RESULT === "timed-out"
         ? `- **Checkout** of ${base}: timed out: it did not finish within ${limit}.`
-        : checkoutFailed(base, inputs.CHECKOUT_REASON);
+        : checkoutFailed(base, inputs.CHECKOUT_REASON, onServer(inputs.GITHUB_SERVER_URL));
 
   const steps = [checkoutLine, toolchainLine(inputs, limit), stepLine(setup, inputs, limit), stepLine(verify, inputs, limit)];
   return [`${headline(inputs, setup, verify, at)}`, "", ...steps, "", `[Run](${inputs.RUN_URL}) · To check again, add \`${SETUP_CHECK_LABEL}\` again.`, ""].join("\n");
@@ -127,7 +127,7 @@ const stepLine = (step: Step, inputs: Inputs, limit: string): string => {
     case "not-run":
       return `${named}: not run, since ${notRunBecause(step, inputs)}.`;
     case "failed":
-      return `${named}: failed${step.exit === "" ? ": it could not be started in the sandbox" : `, with exit code ${step.exit}`}. ${quoted(step.output)}`;
+      return `${named}: failed${step.exit === "" ? ": it could not be started in the sandbox" : `, with exit code ${step.exit}`}. ${quoted(step.output, onServer(inputs.GITHUB_SERVER_URL))}`;
   }
 };
 
@@ -147,7 +147,7 @@ const toolchainLine = (inputs: Inputs, limit: string): string => {
     case "not-run":
       return `${named}: not run, since the checkout did not finish.`;
     case "failed":
-      return `${named}: failed${inputs.TOOLCHAIN_EXIT === "" ? ": `mise install` could not be started" : `: \`mise install\` exited with code ${inputs.TOOLCHAIN_EXIT}`}. ${quoted(inputs.TOOLCHAIN_OUTPUT)}`;
+      return `${named}: failed${inputs.TOOLCHAIN_EXIT === "" ? ": `mise install` could not be started" : `: \`mise install\` exited with code ${inputs.TOOLCHAIN_EXIT}`}. ${quoted(inputs.TOOLCHAIN_OUTPUT, onServer(inputs.GITHUB_SERVER_URL))}`;
   }
 };
 
@@ -163,14 +163,14 @@ const notRunBecause = (step: Step, inputs: Inputs): string => {
  * The checkout's failed line: its reason, git's stderr and the branch's name,
  * fenced as a step's output is, so a mention or a link in it does not render.
  */
-const checkoutFailed = (base: string, reason: string): string => {
-  const text = clean(reason).trim();
+const checkoutFailed = (base: string, reason: string, allowed: Allowed): string => {
+  const text = clean(reason, allowed).trim();
   return text === "" ? `- **Checkout** of ${base}: failed: it gave no reason.` : `- **Checkout** of ${base}: failed. Why:\n\n${fenced(text)}`;
 };
 
 /** The end of a step's output, fenced so nothing in it renders, or that it wrote none. */
-const quoted = (output: string): string => {
-  const text = clean(output).trimEnd();
+const quoted = (output: string, allowed: Allowed): string => {
+  const text = clean(output, allowed).trimEnd();
   return text === "" ? "It wrote no output." : `The end of its output:\n\n${fenced(text)}`;
 };
 

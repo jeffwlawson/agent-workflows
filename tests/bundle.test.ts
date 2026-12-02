@@ -243,7 +243,7 @@ describe("checkBundle names a path the agent chose as code nothing in it can clo
     const found = (refused as SecretFound).found;
     expect(found).toContain("a'![x](https:evil.example/s?d=1) @someone '");
     expect(found).toMatch(/^GitHub token \(`a'!\[x\]\(https:evil\.example\/s\?d=1\) @someone '` line 1, commit [0-9a-f]{7}\)$/);
-    expect(unsavedForSecret(refused as SecretFound)).not.toContain("![");
+    expect(unsavedForSecret(refused as SecretFound, "")).not.toContain("![");
   });
 
   it("in a protected path and in a skip, on a push", async () => {

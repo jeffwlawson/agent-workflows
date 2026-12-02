@@ -1,9 +1,28 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { BODY_LIMIT, clean, cleaning, closingReferences, code, describeChange, fitted, TRUNCATED, visible, type Cleaned, type Code } from "../shared/clean.js";
+import {
+  BODY_LIMIT,
+  clean as cleanOn,
+  cleaning as cleaningOn,
+  closingReferences,
+  code,
+  describeChange,
+  fitted,
+  onServer,
+  TRUNCATED,
+  visible,
+  type Allowed,
+  type Cleaned,
+  type Code,
+} from "../shared/clean.js";
 import { CASES } from "./fixtures/github-markdown/cases.js";
 import { FINAL_SUMMARY_MARK, FOLLOW_UPS_MARKER, PROGRESS_START, summaryHeadMark } from "../shared/record.js";
+
+/** github.com's links alone, as where `GITHUB_SERVER_URL` is empty: what most cases here clean with. */
+const GITHUB_ONLY: Allowed = { hosts: [] };
+const clean = (text: string, allowed: Allowed = GITHUB_ONLY): Cleaned => cleanOn(text, allowed);
+const cleaning = (text: string, allowed: Allowed = GITHUB_ONLY) => cleaningOn(text, allowed);
 
 describe("clean", () => {
   it("leaves text with no comment as it is", () => {
@@ -248,6 +267,14 @@ describe("clean's prose rules (#391)", () => {
     it("keeps github.com, its subdomains, and relative links", () => {
       const text = "https://github.com/o/r, [docs](https://docs.github.com/en), www.github.com and [here](./README.md)";
       expect(clean(text)).toBe(text);
+    });
+
+    it("reads GITHUB_SERVER_URL as its host, and an empty or malformed one as none", () => {
+      expect(onServer("https://ghe.example.com")).toEqual({ hosts: ["ghe.example.com"] });
+      expect(onServer("https://GHE.example.com:8443/")).toEqual({ hosts: ["ghe.example.com"] });
+      expect(onServer("")).toEqual({ hosts: [] });
+      expect(onServer("not an address")).toEqual({ hosts: [] });
+      expect(clean("https://ghe.example.com/o/r", onServer("https://ghe.example.com"))).toBe("https://ghe.example.com/o/r");
     });
 
     it("keeps the hosts it is given, such as GITHUB_SERVER_URL's, and no others", () => {

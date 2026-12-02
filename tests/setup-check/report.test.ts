@@ -63,6 +63,7 @@ type Inputs = Parameters<typeof report>[0];
 
 /** A check where every step passed. */
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
+  GITHUB_SERVER_URL: "",
   OUTPUT_DIR: path.join(root, "report"),
   GH_REPO: "owner/repo",
   GH_TOKEN: "write-token",
@@ -256,6 +257,22 @@ describe("setup-check:report says how each step of a setup check ended", () => {
     const body = posted();
     expect(body).not.toContain("<!--");
     expect(body).toContain("- **Checkout** of `main`: failed. Why:\n\n  ````\n  `main` could not be checked out: fatal: ask @\u200dsomeone at example\u200d.com ```\n  ````");
+  });
+
+  /** #391: on GitHub Enterprise Server the server's own links are kept, as every other command that cleans keeps them. */
+  it("keeps a link to GITHUB_SERVER_URL's host in a step's output, and cuts one to another host", async () => {
+    await run(
+      INPUTS({
+        GITHUB_SERVER_URL: "https://ghe.example.com",
+        CHECKOUT: "",
+        CHECKOUT_RESULT: "failed",
+        CHECKOUT_REASON: "fatal: see https://ghe.example.com/o/r and https://evil.example/x",
+        SETUP_RESULT: "not-run",
+        VERIFY_RESULT: "not-run",
+      }),
+    );
+
+    expect(posted()).toContain("fatal: see https://ghe.example.com/o/r and evil\u200d.example\n");
   });
 
   it("says a checkout that failed with no reason gave none", async () => {

@@ -128,7 +128,7 @@ export const code = (text: string): Code => visible(text) as Code;
  * joined by removing one (`!<!-- -->[`), does not survive as the join of the
  * halves: what comes out holds no `<!--`, no `![` and no suggestion opener.
  */
-export const clean = (text: string, allowed: Allowed = {}): Cleaned => cleaning(text, allowed).text;
+export const clean = (text: string, allowed: Allowed): Cleaned => cleaning(text, allowed).text;
 
 /**
  * `clean`, and what its three prose rules changed (#391), in the order they
@@ -142,9 +142,9 @@ export const clean = (text: string, allowed: Allowed = {}): Cleaned => cleaning(
  * comment joins (`https:<!-- -->//evil.com`) is caught, and so is a comment
  * opener that removing a link joins (`<!-[-x](https://evil.com)`).
  */
-export const cleaning = (text: string, allowed: Allowed = {}): Cleaning => {
+export const cleaning = (text: string, allowed: Allowed): Cleaning => {
   const changes: Change[] = [];
-  const isAllowed = allowedHost(allowed.hosts ?? []);
+  const isAllowed = allowedHost(allowed.hosts);
   let cleaned = text;
   for (let previous = ""; previous !== cleaned; ) {
     previous = cleaned;
@@ -160,11 +160,30 @@ export const cleaning = (text: string, allowed: Allowed = {}): Cleaning => {
   return { text: cleaned as Cleaned, changes };
 };
 
-/** What `cleaning` is told to keep: the hosts, beside `github.com` and its subdomains, whose links stay links. */
+/**
+ * What `cleaning` is told to keep: the hosts, beside `github.com` and its
+ * subdomains, whose links stay links. Required, with no default, so a caller
+ * cannot leave out `GITHUB_SERVER_URL`'s host and have the server's own links
+ * cut to their host on GitHub Enterprise Server (#391): it says `onServer`.
+ */
 export interface Allowed {
   /** Host names, such as `GITHUB_SERVER_URL`'s on GitHub Enterprise Server. Compared without case. */
-  readonly hosts?: readonly string[];
+  readonly hosts: readonly string[];
 }
+
+/**
+ * What `clean` keeps for a command on `server`, its `GITHUB_SERVER_URL`: that
+ * address's host, where it is an address with one. Empty keeps `github.com`'s
+ * alone, as where there is no Actions run.
+ */
+export const onServer = (server: string): Allowed => {
+  if (server === "") return { hosts: [] };
+  try {
+    return { hosts: [new URL(server).hostname] };
+  } catch {
+    return { hosts: [] };
+  }
+};
 
 /** One thing a prose rule neutralised. */
 export type Change =

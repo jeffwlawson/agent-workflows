@@ -305,7 +305,7 @@ const rescueCommits = async (
   } catch (error) {
     console.log(`::warning::${describe(error)}`);
     // A secret is said in the comment, so its commits are not taken for none (#890).
-    return error instanceof SecretFound ? { kind: "unsaved", why: unsavedForSecret(error) } : { kind: "none" };
+    return error instanceof SecretFound ? { kind: "unsaved", why: unsavedForSecret(error, inputs.GITHUB_SERVER_URL) } : { kind: "none" };
   }
 
   let lease: Lease;

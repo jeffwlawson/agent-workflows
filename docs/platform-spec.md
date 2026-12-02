@@ -3992,6 +3992,7 @@ with nothing filed.
 |---|---|---|---|
 | `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts, a comma-separated list, recognised beside `github-actions[bot]` (§4.1). Empty is that one alone. This is trust. |
 | `PR_NUMBER` | required | | The merged pull request. |
+| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in a post-merge checklist item are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 
 #### Outputs
 
@@ -4631,6 +4632,7 @@ failure of the command itself writes `failure_reason.txt`, as every subcommand d
 | `VERIFY_RESULT` | required | | How `AGENT_VERIFY` ended, as `SETUP_RESULT`. |
 | `VERIFY_EXIT` | optional | `""` | As `SETUP_EXIT`, for the verify command. |
 | `VERIFY_OUTPUT` | optional | `""` | As `SETUP_OUTPUT`, for the verify command. |
+| `GITHUB_SERVER_URL` | optional | `""` | Its host's links in a step's output and the checkout's reason are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 
 #### Outputs
 

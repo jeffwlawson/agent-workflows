@@ -40,7 +40,7 @@ const recorded: readonly Rendered[] = fs.existsSync(file) ? (JSON.parse(fs.readF
 /** Every text the recording holds, raw or cleaned, to the HTML GitHub answered for it. */
 const known = new Map<string, string>(recorded.flatMap(({ raw, cleaned, rawHtml, cleanedHtml }) => [[raw, rawHtml], [cleaned, cleanedHtml]] as const));
 
-const texts = CASES.map(({ name, fields }) => ({ name, raw: fields.join("\n\n"), cleaned: fields.map((field) => clean(field)).join("\n\n") }));
+const texts = CASES.map(({ name, fields }) => ({ name, raw: fields.join("\n\n"), cleaned: fields.map((field) => clean(field, { hosts: [] })).join("\n\n") }));
 const toRender = [...new Set(texts.flatMap(({ raw, cleaned }) => [raw, cleaned]))].filter((text) => !known.has(text));
 console.log(`${toRender.length} text(s) to render, of ${texts.length * 2}.`);
 

@@ -87,7 +87,7 @@ export const file = async (inputs: Inputs, io: Io): Promise<void> => {
   let checklistFailed: Error | undefined;
   if (pull.merged) {
     try {
-      await postChecklist(io.github, workflow, pr, pull.body, accounts);
+      await postChecklist(io.github, workflow, pr, pull.body, accounts, inputs.GITHUB_SERVER_URL);
     } catch (error) {
       checklistFailed = error instanceof Error ? error : new Error(String(error));
       console.log(`::warning::${checklistFailed.message} Filing goes on.`);
@@ -185,7 +185,7 @@ const LIMITS: Limits = { createIssue: FOLLOW_UPS_LIST_LIMIT, comment: 2 + FOLLOW
  * be read otherwise fails the run, after the filing, rather than leaving its
  * items out of a checklist that would then look whole.
  */
-const postChecklist = async (github: GitHubReader, workflow: Writer, pr: number, body: string, accounts: LoopAccounts): Promise<void> => {
+const postChecklist = async (github: GitHubReader, workflow: Writer, pr: number, body: string, accounts: LoopAccounts, server: string): Promise<void> => {
   const linked = LINKED_ISSUE.exec(body)?.[1];
   if (linked === undefined) {
     console.log(`#${pr} links no issue, so there is no post-merge checklist.`);
@@ -218,7 +218,7 @@ const postChecklist = async (github: GitHubReader, workflow: Writer, pr: number,
   }
   const existing = await reading(`the comments on #${pr}`, () => github.authoredComments(pr));
 
-  const plan = planChecklist({ issues, existing }, accounts);
+  const plan = planChecklist({ issues, existing }, accounts, server);
   if (plan.kind === "none") {
     console.log("No linked brief names a check for after the merge, so there is no post-merge checklist.");
     return;

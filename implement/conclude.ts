@@ -327,7 +327,7 @@ const rescueCommits = async (
     tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), inputs.BRANCH, inputs.BASE_SHA, { unless: "rescued", on: `\`${inputs.BASE_REF}\`` });
   } catch (error) {
     console.log(`::warning::${describe(error)}`);
-    return { kind: "unsaved", why: error instanceof SecretFound ? unsavedForSecret(error) : UNCHECKED(inputs.BASE_REF) };
+    return { kind: "unsaved", why: error instanceof SecretFound ? unsavedForSecret(error, inputs.GITHUB_SERVER_URL) : UNCHECKED(inputs.BASE_REF) };
   }
 
   let lease: Lease;

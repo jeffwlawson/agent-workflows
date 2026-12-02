@@ -523,6 +523,7 @@ const FOLLOW_UPS_FILE = {
     ...EVERY_SUBCOMMAND,
     ...LOOP_ACCOUNTS,
     PR_NUMBER: REQUIRED,
+    ...SERVER,
   },
   outputs: [...EVERY_SUBCOMMAND_OUTPUTS, WRITE_LOG],
 } as const satisfies CommandContract;
@@ -1593,6 +1594,7 @@ export const COMMANDS = {
       VERIFY_RESULT: SETUP_CHECK_STEP,
       VERIFY_EXIT: EMPTY,
       VERIFY_OUTPUT: EMPTY,
+      ...SERVER,
     },
     outputs: [...EVERY_SUBCOMMAND_OUTPUTS, WRITE_LOG],
   },

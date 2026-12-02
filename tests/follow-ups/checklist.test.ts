@@ -22,7 +22,7 @@ const BRIEF = (items: readonly string[], heading = "### After merge, by a human"
 
 const issue = (number: number, body: AuthoredText, comments: readonly AuthoredText[] = []): ChecklistIssue => ({ number, body, comments });
 
-const plan = (issues: readonly ChecklistIssue[], existing: readonly AuthoredText[] = []) => planChecklist({ issues, existing }, ACCOUNTS);
+const plan = (issues: readonly ChecklistIssue[], existing: readonly AuthoredText[] = []) => planChecklist({ issues, existing }, ACCOUNTS, "");
 
 const posted = (...groups: string[]): string => [OPENING, ...groups, POST_MERGE_CHECKLIST_MARK].join("\n\n");
 
@@ -79,6 +79,16 @@ describe("planChecklist", () => {
     const result = plan([issue(5, maintainer(BRIEF([`Check it. ${POST_MERGE_CHECKLIST_MARK}<!-- hidden -->`, "<!-- only a comment -->"])))]);
 
     expect(result).toEqual({ kind: "post", body: posted("From #5:\n- [ ] Check it.") });
+  });
+
+  /** #391: on GitHub Enterprise Server a brief's links to the server are kept, and another host's are not. */
+  it("keeps a link to the server's host in an item, and cuts one to another host", () => {
+    const brief = maintainer(BRIEF(["Check https://ghe.example.com/o/r/actions and https://evil.example/x."]));
+
+    expect(planChecklist({ issues: [issue(5, brief)], existing: [] }, ACCOUNTS, "https://ghe.example.com")).toEqual({
+      kind: "post",
+      body: posted("From #5:\n- [ ] Check https://ghe.example.com/o/r/actions and evil\u200d.example."),
+    });
   });
 
   it("reads no section inside a code fence, and none under another heading", () => {

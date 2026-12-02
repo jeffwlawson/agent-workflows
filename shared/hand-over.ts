@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { cleaning, code as asCode, describeChange, type Change, type Cleaned, type Code } from "./clean.js";
+import { cleaning, code as asCode, describeChange, onServer, type Change, type Cleaned, type Code } from "./clean.js";
 import type { DirectoryFiles, DirectoryInput } from "./contract.js";
 import { findSecrets, foundIn, NOT_REPEATED, SecretFound } from "./secrets.js";
 
@@ -304,7 +304,7 @@ export const readDirectory = <F extends DirectoryFiles, const P extends FilePars
   options: ReadOptions,
 ): HandOver<F, P> => {
   const changes: FieldChange[] = [];
-  const hosts = serverHosts(options.server);
+  const { hosts } = onServer(options.server);
   const read = Object.fromEntries(
     Object.entries(declared.files).map(([name, presence]) => {
       const where = `${declared.producer}'s ${name}`;
@@ -331,12 +331,3 @@ export const readDirectory = <F extends DirectoryFiles, const P extends FilePars
   return read;
 };
 
-/** `server`'s host, where it is an address with one. */
-const serverHosts = (server: string): readonly string[] => {
-  if (server === "") return [];
-  try {
-    return [new URL(server).hostname];
-  } catch {
-    return [];
-  }
-};

@@ -170,6 +170,10 @@ jobs:
       # `false`: the permission publish holds a push that changes a
       # protected path to, read by the gate, where the agent cannot reach.
       allow-protected: ${{ steps.state.outputs.allowProtected }}
+      # The staged protected change a person approved (#903), empty where
+      # there is none: where set, no agent runs, and publish pushes exactly
+      # that commit.
+      approved: ${{ steps.state.outputs.approved }}
       started: ${{ steps.clock.outputs.started }}
       # The sentence `implement:gate` failed with, where it failed after
       # claiming the run (the probe, or a read after it), for the failure
@@ -274,7 +278,9 @@ jobs:
 
   implement:
     needs: gate
-    if: vars.AGENT_ORCHESTRATOR != 'service' && needs.gate.outputs.refused == 'false'
+    # Not on an approval (#903): the change is already made and shown, and
+    # publish pushes it with no agent.
+    if: vars.AGENT_ORCHESTRATOR != 'service' && needs.gate.outputs.refused == 'false' && needs.gate.outputs.approved == ''
     runs-on: ubuntu-latest
     # The repository variable `AGENT_TIMEOUT_MINUTES` where it is set (#220),
     # shared by the four jobs that run an agent to write code, and 30 where it
@@ -801,7 +807,7 @@ jobs:
       # `implement:conclude`, told this step's outcome, still has to run.
       - name: Fetch what the agent handed over
         id: fetch
-        if: always() && needs.gate.outputs.refused == 'false'
+        if: always() && needs.gate.outputs.refused == 'false' && needs.gate.outputs.approved == ''
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -834,7 +840,8 @@ jobs:
       # its own, which `implement:conclude` reads.
       - name: Publish the PR
         id: publish
-        if: needs.implement.result == 'success' && success()
+        # After the agent, or on an approval (#903), where no agent ran.
+        if: (needs.implement.result == 'success' || (needs.implement.result == 'skipped' && needs.gate.outputs.approved != '')) && success()
         working-directory: ${{ runner.temp }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -850,6 +857,7 @@ jobs:
           BASE_SHA: ${{ needs.gate.outputs.base }}
           BRANCH_TIP: ${{ needs.gate.outputs.tip }}
           ALLOW_PROTECTED: ${{ needs.gate.outputs.allow-protected }}
+          APPROVED: ${{ needs.gate.outputs.approved }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.21 -- agent-workflows implement:publish
 
       # Every ending, success included, and the label however the run ended
@@ -905,6 +913,7 @@ jobs:
           DOWNLOAD_OUTCOME: ${{ steps.fetch.outcome }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
           BUNDLE_OUTCOME: ${{ needs.implement.outputs.bundled }}
+          APPROVED: ${{ needs.gate.outputs.approved }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.21 -- agent-workflows implement:conclude
 
       # Every write the two commands made, one line each as it landed, and a

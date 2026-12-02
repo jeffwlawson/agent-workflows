@@ -4813,6 +4813,7 @@ describe("agent-implement's gate is `implement:gate`, before any checkout", () =
       base: "${{ steps.state.outputs.base }}",
       tip: "${{ steps.state.outputs.tip }}",
       "allow-protected": "${{ steps.state.outputs.allowProtected }}",
+      approved: "${{ steps.state.outputs.approved }}",
       started: "${{ steps.clock.outputs.started }}",
       "failure-reason": "${{ steps.state.outputs.failure-reason }}",
     });
@@ -7132,8 +7133,9 @@ describe("the adoption doc gives every label a lifecycle, in a column", () => {
     "marker, removed on success",
     // `agent:merge` (#588, ADR 0009): a standing authorisation, not a run's label.
     "armed until merged or disarmed",
-    // `agent:allow-protected` (#891): a maintainer's permission, read by the gate.
-    "permission, which no run takes off",
+    // `agent:allow-protected` (#891): a maintainer's permission, read by the
+    // gate, and used up by the push it allowed (#903).
+    "permission for one push",
   ];
 
   const cellsOf = (row: string): readonly string[] =>
@@ -9840,7 +9842,8 @@ describe("a split run keeps every write off the agent's runner", () => {
     >
   > = {
     "implement.yml": {
-      agentIf: "needs.gate.outputs.refused == 'false'",
+      // Not on an approval (#903), which pushes the staged commit with no agent.
+      agentIf: "needs.gate.outputs.refused == 'false' && needs.gate.outputs.approved == ''",
       agentPermissions: { contents: "read", issues: "read", packages: "read" },
       gateWrites: ["issues"],
       group: `agent-implement-issue-\${{ github.event.issue.number }}${otherLabel("agent:implement")}`,
@@ -9850,7 +9853,7 @@ describe("a split run keeps every write off the agent's runner", () => {
       patJobs: ["publish"],
     },
     "fix.yml": {
-      agentIf: "needs.gate.outputs.refused == 'false'",
+      agentIf: "needs.gate.outputs.refused == 'false' && needs.gate.outputs.approved == ''",
       // `issues: read` for a PRD's sub-issues, which place the fix round (#348).
       agentPermissions: { contents: "read", issues: "read", packages: "read", "pull-requests": "read" },
       gateWrites: ["pull-requests"],
@@ -10956,7 +10959,7 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
     const publish = (jobNamed(IMPLEMENT, "publish").steps ?? []).find((s) => s.id === "publish");
 
     expect(COMMANDS["implement:publish"].inputs).toHaveProperty("RESCUE_REF");
-    expect(publish?.if).toBe("needs.implement.result == 'success' && success()");
+    expect(publish?.if).toBe("(needs.implement.result == 'success' || (needs.implement.result == 'skipped' && needs.gate.outputs.approved != '')) && success()");
   });
 
   /**
@@ -11888,7 +11891,7 @@ describe("fix's publish job posts the round with fix:publish and ends it with fi
     const flat = (command()?.if ?? "").replace(/\s+/g, " ").trim();
 
     expect(flat).toBe(
-      "always() && steps.token.outcome == 'success' && needs.fix.result != 'skipped' && (needs.fix.result != 'success' || !cancelled())",
+      "always() && steps.token.outcome == 'success' && (needs.fix.result != 'skipped' || needs.gate.outputs.approved != '') && (needs.fix.result != 'success' || !cancelled())",
     );
     expect(command()?.env?.["OUTPUT_DIR"]).toBe("${{ runner.temp }}/publish");
     expect(conclude()?.env?.["PUBLISH_DIR"]).toBe("${{ runner.temp }}/publish");
@@ -11983,7 +11986,7 @@ describe("implement's publish job publishes the PR with implement:publish and en
 
   it("runs implement:publish, from RUNNER_TEMP, at the pin, in the checkout, where the agent's job succeeded", () => {
     expect(command()?.["working-directory"]).toBe("${{ runner.temp }}");
-    expect(command()?.if).toBe("needs.implement.result == 'success' && success()");
+    expect(command()?.if).toBe("(needs.implement.result == 'success' || (needs.implement.result == 'skipped' && needs.gate.outputs.approved != '')) && success()");
     expect(command()?.env).toMatchObject({
       NODE_AUTH_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
       GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
@@ -12039,7 +12042,7 @@ describe("implement's publish job publishes the PR with implement:publish and en
   it("fetches the hand-over into a directory of its own, so the mint's reason file is never the runner's", () => {
     const fetch = steps().find((s) => s.id === "fetch");
 
-    expect(fetch?.if).toBe("always() && needs.gate.outputs.refused == 'false'");
+    expect(fetch?.if).toBe("always() && needs.gate.outputs.refused == 'false' && needs.gate.outputs.approved == ''");
     expect(fetch?.["continue-on-error"]).toBe(true);
     expect(fetch?.with?.["path"]).toBe("${{ runner.temp }}/agent-implement");
   });
@@ -12111,6 +12114,7 @@ describe("implement's publish job publishes the PR with implement:publish and en
       DOWNLOAD_OUTCOME: "${{ steps.fetch.outcome }}",
       PUBLISH_OUTCOME: "${{ steps.publish.outcome }}",
       BUNDLE_OUTCOME: "${{ needs.implement.outputs.bundled }}",
+      APPROVED: "${{ needs.gate.outputs.approved }}",
     });
     // Each prerequisite of conclude runs `always()` too, so it never reads an empty workspace.
     for (const step of steps().slice(0, at)) {

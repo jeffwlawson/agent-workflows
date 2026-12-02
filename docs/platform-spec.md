@@ -1128,7 +1128,8 @@ add fails the command, naming it.
 > **Actions orchestrator:** the publish job mints the loop's token at its start, then checks the
 > default branch out, with no credential left in it, `always()` where the gate claimed the run,
 > and sets up Node. `implement:publish` runs from `RUNNER_TEMP`, working in the checkout, where the
-> agent's job succeeded and every step before it did. It is handed the workflow token as
+> agent's job succeeded and every step before it did, or where the gate job's `approved` is set
+> (#903), when the agent's job and the download are skipped and `APPROVED` is that output. It is handed the workflow token as
 > `GH_TOKEN` and the loop's. `BRANCH`, `BASE_SHA` and `BRANCH_TIP` are the gate job's `branch`,
 > `base` and `tip` outputs, never a file the agent's job wrote; `BUNDLE_DIR` is where the agent's
 > artifact puts `implement:bundle`'s directory, and `OUTPUT_DIR` a directory of its own under
@@ -3258,8 +3259,9 @@ the command; every other write is tolerated, a warning where GitHub refuses it.
 
 > **Actions orchestrator:** the publish job mints the loop's token at its start, then checks the
 > head out once, with no credential left in it, and sets up Node. `fix:publish` runs from
-> `RUNNER_TEMP`, working in the checkout, on a mint that succeeded wherever the agent's job ran, and
-> never on a finished agent's run being cancelled. It is the one step of the success arm handed a
+> `RUNNER_TEMP`, working in the checkout, on a mint that succeeded wherever the agent's job ran, or
+> where the gate job's `approved` is set (#903), when the agent's job and the download are skipped
+> and `APPROVED` is that output, and never on a finished agent's run being cancelled. It is the one step of the success arm handed a
 > token, the workflow's as `GH_TOKEN` and the loop's, beside `fix:conclude`; the job sets none. `HEAD_SHA` is the label's
 > event's, `AGENT_RESULT` the agent's job's result, `FIX_DIR` and `BUNDLE_DIR` where the agent's
 > artifact is downloaded, and `OUTPUT_DIR` a directory of its own under `runner.temp`, which

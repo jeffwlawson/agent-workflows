@@ -1559,12 +1559,16 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
     return done();
   }
 
-  // 2. The agent's job, where the gate succeeded and claimed the run.
+  // 2. The agent's job, where the gate succeeded and claimed the run, and
+  // found no approval (#903): an approved staged change is pushed by publish
+  // with no agent, as the gate job's `approved` skips the agent's job.
   const minutes = fixTimeLimit(job.variables.AGENT_TIMEOUT_MINUTES);
   const agent: { result: JobResult; timedOut: boolean } = { result: "skipped", timedOut: false };
   const fixDir = outputDir("fix");
   const bundleDir = outputDir("fix:bundle");
-  if (gateResult === "success" && refused === "false") {
+  const approved = gate["approved"] ?? "";
+  const approving = gateResult === "success" && refused === "false" && approved !== "";
+  if (gateResult === "success" && refused === "false" && approved === "") {
     agent.result = "success";
     const agentLimit = limit(minutes);
     /** The agent's job ran past its time limit, which ends it as Actions ends a job at its `timeout-minutes`. */
@@ -1645,6 +1649,8 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
     else if (!bundled.ok && agent.result === "success") agent.result = "failure";
   }
   const agentRan = agent.result !== "skipped";
+  /** Whether publish runs: after the agent's job, or on an approval, where none ran. */
+  const publishing = agentRan || approving;
 
   // 3. The publish job's token, then, where the gate claimed the round, a
   // checkout of the head of its own, which publish checks the bundle in and
@@ -1676,13 +1682,13 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
   // or its cancel where it ran out of time.
   let publishOutcome = "";
   const publishDir = outputDir("fix:publish");
-  if (push !== undefined && agentRan && checkoutFailed !== undefined) {
+  if (push !== undefined && publishing && checkoutFailed !== undefined) {
     publishOutcome = checkoutFailed.timedOut ? "cancelled" : "failure";
     if (!checkoutFailed.timedOut) {
       notStarted("fix:publish", `The pull request's head could not be checked out to publish the fix: ${checkoutFailed.why}`);
     }
   }
-  if (push !== undefined && agentRan && checkedOut) {
+  if (push !== undefined && publishing && checkedOut) {
     const published = await run(
       "fix:publish",
       {
@@ -1694,8 +1700,9 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
         RESCUE_REF: rescueRef,
         AGENT_RESULT: agent.result,
         CHECKOUT: publishCheckout,
-        // The gate job's `allow-protected` (#891), as its glue copies it.
+        // The gate job's `allow-protected` (#891) and `approved` (#903), as its glue copies them.
         ALLOW_PROTECTED: gate["allowProtected"],
+        APPROVED: approved,
         FIX_DIR: fixDir,
         BUNDLE_DIR: bundleDir,
       },
@@ -1737,6 +1744,7 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
       MINT_OUTCOME: mintOutcome,
       DOWNLOAD_OUTCOME: agentRan ? "success" : "",
       PUBLISH_OUTCOME: publishOutcome,
+      APPROVED: approved,
       PUBLISH_DIR: publishDir,
       PREPARE_DIR: outputDir("fix:prepare"),
       FIX_DIR: fixDir,
@@ -2162,7 +2170,11 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
   // How `implement:bundle` ended, as the bundle step's `outcome`: one stopped
   // at its limit writes nothing, which conclude must not read as no commits.
   let bundleOutcome = "";
-  if (gateResult === "success" && refused === "false") {
+  // An approved staged change (#903) is pushed by publish with no agent, as
+  // the gate job's `approved` skips the agent's job.
+  const approved = gate["approved"] ?? "";
+  const approving = gateResult === "success" && refused === "false" && approved !== "";
+  if (gateResult === "success" && refused === "false" && approved === "") {
     agent.result = "success";
     const agentLimit = limit(minutes);
     /** The agent's job ran past its time limit, which ends it as Actions ends a job at its `timeout-minutes`. */
@@ -2277,7 +2289,7 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
   }
   let publishOutcome = "";
   const publishDir = outputDir("implement:publish");
-  if (push !== undefined && agent.result === "success") {
+  if (push !== undefined && (agent.result === "success" || approving)) {
     if (checkoutFailed !== undefined) {
       publishOutcome = checkoutFailed.timedOut ? "cancelled" : "failure";
       if (!checkoutFailed.timedOut) {
@@ -2295,8 +2307,9 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
           BRANCH: branch,
           BASE_SHA: base,
           BRANCH_TIP: gate["tip"],
-          // The gate job's `allow-protected` (#891), as its glue copies it.
+          // The gate job's `allow-protected` (#891) and `approved` (#903), as its glue copies them.
           ALLOW_PROTECTED: gate["allowProtected"],
+          APPROVED: approved,
           RESCUE_REF: rescueRef,
           CHECKOUT: publishCheckout,
           BUNDLE_DIR: bundleDir,
@@ -2344,6 +2357,7 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
       DOWNLOAD_OUTCOME: agentRan ? "success" : "",
       PUBLISH_OUTCOME: publishOutcome,
       BUNDLE_OUTCOME: bundleOutcome,
+      APPROVED: approved,
       PUBLISH_DIR: publishDir,
       PREPARE_DIR: outputDir("implement:prepare"),
       IMPLEMENT_DIR: outputDir("implement"),

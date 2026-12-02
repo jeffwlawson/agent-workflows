@@ -1,5 +1,7 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { isProtected, protectedIn } from "../shared/protected-paths.js";
+import { isProtected, PROTECTED_ROOTS, protectedIn } from "../shared/protected-paths.js";
 
 /** The protected paths at the publish seam (#891), as git names them from the repository's root. */
 describe("isProtected", () => {
@@ -26,5 +28,26 @@ describe("isProtected", () => {
 
   it("keeps the order it was handed", () => {
     expect(protectedIn(["src/a.ts", ".claude/settings.json", ".github/workflows/ci.yml"])).toEqual([".claude/settings.json", ".github/workflows/ci.yml"]);
+  });
+});
+
+/**
+ * #903: the agent never hears of protected paths. An agent told a path is
+ * off limits designs around it, so the rule, not the task, chooses the
+ * design; a refused change is staged for a maintainer's approval instead.
+ */
+describe("no agent prompt names a protected path", () => {
+  const prompts = fs
+    .readdirSync(".", { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules")
+    .flatMap((dir) => fs.readdirSync(dir.name).filter((name) => name.endsWith(".md") && (name === "prompt.md" || name === "extraction.md")).map((name) => path.join(dir.name, name)));
+
+  it("finds the prompts", () => {
+    expect(prompts).toEqual(expect.arrayContaining(["implement/prompt.md", "fix/prompt.md"]));
+  });
+
+  it.each(prompts.map((prompt) => [prompt]))("%s names no protected root, the label or the staged ref", (prompt) => {
+    const text = fs.readFileSync(prompt, "utf8");
+    for (const named of [...PROTECTED_ROOTS, "allow-protected", "protected path", "agent-staged"]) expect(text, named).not.toContain(named);
   });
 });

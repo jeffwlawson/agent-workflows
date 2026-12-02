@@ -14,7 +14,7 @@ import { choice, json, matching, object, optional, readDirectory, text, NO_TEXT 
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, FIX_LABEL, fixStagedRef, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { checkRescueRef, keepSetAside, rescueCompareUrl, rescueHowTo, savedOn, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
-import { stagedParser, stagedSection } from "../shared/staging.js";
+import { STAGED_STOP, stagedParser, stagedSection } from "../shared/staging.js";
 import { limitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 
@@ -132,18 +132,20 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
     );
     return;
   }
-  // A protected change publish staged for approval (#903), shown under the
-  // reason with how to approve it and the marker the gate reads it from.
+  // A protected change publish staged for approval (#903), shown in a section
+  // under the opening, with publish's reason, how to approve it and the marker
+  // the gate reads it from. The opening says only that it waits: the section
+  // is cut out of every comment an agent is handed, and the rest is not.
   const staged = state?.staged;
   const compare = staged === undefined ? undefined : rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, started, staged.sha);
   const shown =
     staged === undefined
       ? ""
-      : `\n${stagedSection({ staged, trigger: FIX_LABEL, then: "asks for the re-review", ...(compare === undefined ? {} : { compare }) })}\n`;
+      : `\n${stagedSection({ reason, staged, trigger: FIX_LABEL, then: "asks for the re-review", ...(compare === undefined ? {} : { compare }) })}\n`;
   const comment =
     limited === undefined
       ? fitted(
-          (part) => failureComment(inputs, part(reason as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_REF)),
+          (part) => failureComment(inputs, part((staged === undefined ? reason : STAGED_STOP) as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_REF)),
           BODY_LIMIT - shown.length,
         ) + shown
       : USAGE_LIMIT.waits(FIX_LABEL, limited.until, workflowRunUrl(inputs));

@@ -1267,6 +1267,8 @@ export const COMMANDS = {
   "fix:gate": {
     inputs: {
       ...EVERY_SUBCOMMAND,
+      ...LOOP_IF_MINTED,
+      ...LOOP_ACCOUNTS,
       PR_NUMBER: REQUIRED,
       BRANCH: REQUIRED,
       HEAD_SHA: REQUIRED,
@@ -1339,6 +1341,8 @@ export const COMMANDS = {
   "implement:gate": {
     inputs: {
       ...EVERY_SUBCOMMAND,
+      ...LOOP_IF_MINTED,
+      ...LOOP_ACCOUNTS,
       ISSUE_NUMBER: REQUIRED,
       ISSUE_TITLE: REQUIRED,
       ISSUE_STATE: REQUIRED,

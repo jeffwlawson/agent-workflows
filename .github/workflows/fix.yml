@@ -202,6 +202,23 @@ jobs:
           scope: "@jeffwlawson"
           package-manager-cache: false
 
+      # The loop's token (#903), minted here for one read: who added
+      # `agent:allow-protected` where a protected change is staged, and their
+      # permission, which the gate reads with it as `merge:gate` reads its
+      # labeller's, since whether the workflow token may ask is #77's open
+      # question. The gate writes nothing with it, and this job runs no agent.
+      # `continue-on-error`, so a mint that fails stops only an approval,
+      # which the gate then refuses, saying why, never the run itself.
+      - name: Resolve the loop's token
+        id: token
+        continue-on-error: true
+        uses: jeffwlawson/agent-workflows/.github/actions/loop-token@v0.9.21
+        with:
+          app-id: ${{ secrets.AGENT_APP_ID }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          agent-pat: ${{ secrets.AGENT_PAT }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       # Everything this job settles before the agent's job, as one command
       # (#470): the pre-flight, which refuses a closed or merged pull request,
       # a branch that is gone, and a live head it cannot read or that is not
@@ -226,6 +243,9 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OUTPUT_DIR: ${{ runner.temp }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Read with, never written with: empty where the mint failed.
+          LOOP_TOKEN: ${{ steps.token.outputs.token }}
+          LOOP_TOKEN_SOURCE: ${{ steps.token.outputs.source }}
         # `npm exec --prefix` rather than a bare `npx`: see the long note on
         # the runner step below.
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.21 -- agent-workflows fix:gate

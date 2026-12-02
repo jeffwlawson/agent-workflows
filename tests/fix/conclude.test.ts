@@ -9,7 +9,7 @@ import type { Limits } from "../../engine/writer.js";
 import { conclude, MINT_FAILED } from "../../fix/conclude.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
-import { BLOCKED_LABEL, FIX_LABEL } from "../../shared/record.js";
+import { BLOCKED_LABEL, FIX_LABEL, withoutStagedSection } from "../../shared/record.js";
 import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
@@ -975,6 +975,28 @@ describe("fix:conclude shows a staged protected change", () => {
     expect(body).toContain("```diff\n+a\n+b\n```");
     expect(body).toContain("add `agent:allow-protected`, then `agent:fix`. That pushes exactly commit `bbbbbbb` and runs no agent, then asks for the re-review");
     expect(body.trimEnd().endsWith(`<!-- agent:staged ${TIP} -->`)).toBe(true);
+  });
+
+  /** #903: the agent never hears of protected paths, so what it is later handed of this comment names none. */
+  it("opens with a sentence naming no protected path, and keeps publish's reason inside the section an agent is never handed", async () => {
+    bundled();
+    put("publish", "published.json", {
+      pushed: false,
+      notesPosted: false,
+      nothingToDo: false,
+      rescueNoted: false,
+      staged: { sha: TIP, ref: `refs/agent-staged/fix-${PR}`, files: [{ path: ".claude/settings.json", added: 2, removed: 0 }], diff: "+a\n+b\n" },
+    });
+    put("publish", "failure_reason.txt", "The agent's commits change protected paths, `.claude/settings.json`, so nothing was pushed. The change is staged for approval, as said below.");
+
+    await run(INPUTS({ PUBLISH_OUTCOME: "failure" }));
+
+    const body = comment();
+    expect(body).toMatch(/^\*\*`agent:fix` stopped:\*\* Nothing was pushed: the change waits for a maintainer's approval, as said below\./);
+    expect(body).toContain("<!-- agent:staged-section -->\nThe agent's commits change protected paths, `.claude/settings.json`, so nothing was pushed.");
+    const handed = withoutStagedSection(body);
+    expect(handed).toMatch(/^\*\*`agent:fix` stopped:\*\*/);
+    for (const named of [".claude", ".github/", "protected", "allow-protected", "agent-staged"]) expect(handed, named).not.toContain(named);
   });
 });
 

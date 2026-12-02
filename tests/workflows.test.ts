@@ -1477,14 +1477,16 @@ describe("PR workflows refuse a closed or merged PR", () => {
   it("fix.yml: the gate is the first work after its Node, ungated, and hands on its decision as `state`", () => {
     const steps = stepsOf(FIX);
 
-    expect(steps.slice(0, 4).map((s) => [s.name, s.id, s.if])).toEqual([
+    expect(steps.slice(0, 5).map((s) => [s.name, s.id, s.if])).toEqual([
       ["Set up Node for the gate", undefined, undefined],
+      // The loop's token, read with and never written with (#903).
+      ["Resolve the loop's token", "token", undefined],
       ["Refuse or claim the pull request", "gate", undefined],
       ["Hand the gate's decision to the job", "state", "always()"],
       ["Start the agent's clock", "clock", "steps.state.outputs.proceed == 'true'"],
     ]);
-    expect(steps[1]?.run ?? "").toMatch(/-- agent-workflows fix:gate$/);
-    expect(jobNamed(FIX, "gate").steps).toHaveLength(4);
+    expect(steps[2]?.run ?? "").toMatch(/-- agent-workflows fix:gate$/);
+    expect(jobNamed(FIX, "gate").steps).toHaveLength(5);
   });
 
   /**
@@ -1729,9 +1731,18 @@ describe("agent-fix's gate is `fix:gate`, handed the event's head", () => {
     expect(stepsOf(FIX).find((s) => s.id === "publish")?.env?.["HEAD_SHA"]).toBe("${{ github.event.pull_request.head.sha }}");
     // The wait's bound is the command's default, not a setting of this file's.
     expect(gateStep()?.env?.["POST_WAIT_SECONDS"]).toBeUndefined();
-    // Nothing the gate writes has to start a run, so it holds no loop token.
-    expect(COMMANDS["fix:gate"].inputs).not.toHaveProperty("LOOP_TOKEN");
-    expect(JSON.stringify(gate)).not.toMatch(/AGENT_PAT|AGENT_APP|loop-token/);
+    // Nothing the gate writes has to start a run, but it reads who approved a
+    // staged change with the loop's token (#903), as `merge:gate` reads its
+    // labeller's: minted in a step of its own, and a mint that fails leaves
+    // the input empty rather than failing the run.
+    expect(COMMANDS["fix:gate"].inputs.LOOP_TOKEN).toEqual({ required: false, default: "" });
+    expect(gateStep()?.env?.["LOOP_TOKEN"]).toBe("${{ steps.token.outputs.token }}");
+    expect(gateStep()?.env?.["LOOP_TOKEN_SOURCE"]).toBe("${{ steps.token.outputs.source }}");
+    const mint = (gate.steps ?? []).find((s) => s.id === "token");
+    expect(mint?.["continue-on-error"]).toBe(true);
+    for (const step of (gate.steps ?? []).filter((s) => s.id !== "token")) {
+      expect(JSON.stringify(step), step.name).not.toMatch(/AGENT_PAT|AGENT_APP|loop-token/);
+    }
   });
 
   /**
@@ -4726,11 +4737,13 @@ describe("agent-implement's gate is `implement:gate`, before any checkout", () =
 
     expect(steps.map((s) => [s.name, s.id, s.if])).toEqual([
       ["Set up Node for the gate", undefined, undefined],
+      // The loop's token, read with and never written with (#903).
+      ["Resolve the loop's token", "token", undefined],
       ["Refuse or claim the issue", "gate", undefined],
       ["Hand the gate's decision to the job", "state", "always()"],
       ["Start the agent's clock", "clock", "steps.state.outputs.proceed == 'true'"],
     ]);
-    expect(steps[1]?.run).toBe(
+    expect(steps[2]?.run).toBe(
       `npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@${PIN.slice(1)} -- agent-workflows implement:gate`,
     );
     expect(stepsOf(FILE).map((s) => s.name)).not.toContain("Transition labels");
@@ -4748,14 +4761,22 @@ describe("agent-implement's gate is `implement:gate`, before any checkout", () =
     expect(gate.env).toBeUndefined();
     expect(gateStep()?.env?.["GH_TOKEN"]).toBe("${{ secrets.GITHUB_TOKEN }}");
     expect(gateStep()?.env?.["NODE_AUTH_TOKEN"]).toBe("${{ secrets.GITHUB_TOKEN }}");
-    for (const step of steps.filter((s) => s.id !== "gate")) {
+    for (const step of steps.filter((s) => s.id !== "gate" && s.id !== "token")) {
       expect(step.run ?? "", step.name).not.toMatch(/\bgh |\bgit |GH_TOKEN|secrets\./);
       expect(JSON.stringify(step.env ?? {}), step.name).not.toMatch(/secrets\./);
       expect(JSON.stringify(step.with ?? {}), step.name).not.toMatch(/secrets\./);
     }
-    expect(JSON.stringify(gate)).not.toMatch(/AGENT_PAT|AGENT_APP|loop-token/);
-    // Nothing the gate writes has to start a run, so it holds no loop token.
-    expect(COMMANDS["implement:gate"].inputs).not.toHaveProperty("LOOP_TOKEN");
+    for (const step of steps.filter((s) => s.id !== "token")) {
+      expect(JSON.stringify(step), step.name).not.toMatch(/AGENT_PAT|AGENT_APP|loop-token/);
+    }
+    // Nothing the gate writes has to start a run, but it reads who approved a
+    // staged change with the loop's token (#903), as `merge:gate` reads its
+    // labeller's: minted in a step of its own, and a mint that fails leaves
+    // the input empty rather than failing the run.
+    expect(COMMANDS["implement:gate"].inputs.LOOP_TOKEN).toEqual({ required: false, default: "" });
+    expect(gateStep()?.env?.["LOOP_TOKEN"]).toBe("${{ steps.token.outputs.token }}");
+    expect(gateStep()?.env?.["LOOP_TOKEN_SOURCE"]).toBe("${{ steps.token.outputs.source }}");
+    expect(steps.find((s) => s.id === "token")?.["continue-on-error"]).toBe(true);
   });
 
   it("hands the command the issue as the label's event saw it, the base and the run's link", () => {
@@ -5913,10 +5934,14 @@ describe("the two implement workflows partition issue shapes", () => {
     [PRD, "implement-prd:gate"],
   ])("%s: partitions in its gate's command, before anything else is done", (file, command) => {
     const steps = jobNamed(file, "gate").steps ?? [];
+    // The first step that runs anything; before it, only actions: the Node,
+    // and in `implement.yml` the loop's token the gate reads with (#903).
+    const at = steps.findIndex((s) => s.run !== undefined);
 
     expect(steps[0]?.name).toBe("Set up Node for the gate");
-    expect(steps[1]?.run ?? "").toMatch(new RegExp(` -- agent-workflows ${command}$`));
-    expect(steps[1]?.if).toBeUndefined();
+    expect(steps.slice(1, at).map((s) => s.id)).toEqual(file === IMPLEMENT ? ["token"] : []);
+    expect(steps[at]?.run ?? "").toMatch(new RegExp(` -- agent-workflows ${command}$`));
+    expect(steps[at]?.if).toBeUndefined();
   });
 });
 
@@ -9849,8 +9874,9 @@ describe("a split run keeps every write off the agent's runner", () => {
       group: `agent-implement-issue-\${{ github.event.issue.number }}${otherLabel("agent:implement")}`,
       bundleIf: "success()",
       branch: "BRANCH",
-      // The push is `implement:publish`'s (#492), whose tests hold its checks.
-      patJobs: ["publish"],
+      // The push is `implement:publish`'s (#492), whose tests hold its checks;
+      // the gate mints the loop's token to read an approval with (#903).
+      patJobs: ["gate", "publish"],
     },
     "fix.yml": {
       agentIf: "needs.gate.outputs.refused == 'false' && needs.gate.outputs.approved == ''",
@@ -9861,7 +9887,7 @@ describe("a split run keeps every write off the agent's runner", () => {
       // However the job ended (#303): a stopped run's commits are rescued.
       bundleIf: "always()",
       branch: "BRANCH",
-      patJobs: ["publish"],
+      patJobs: ["gate", "publish"],
     },
     "update-branch.yml": {
       agentIf: "needs.gate.outputs.refused == 'false' && needs.gate.outputs.status == 'conflicts'",
@@ -9927,10 +9953,13 @@ describe("a split run keeps every write off the agent's runner", () => {
     for (const id of SPLIT_RUNS[file] ?? []) expect(runs(id), id).toBe(id === agent);
   });
 
-  it.each(splits)("%s: names no PAT anywhere in the agent's job, nor in the gate", (_, file) => {
+  it.each(splits)("%s: names no PAT anywhere in the agent's job, nor in the gate but in its loop token's mint", (_, file) => {
     const { gate, agent } = rolesOf(file);
-    for (const id of [gate, agent]) {
-      expect(JSON.stringify(jobNamed(file, id)), id).not.toMatch(PAT_REFERENCE);
+    expect(JSON.stringify(jobNamed(file, agent)), agent).not.toMatch(PAT_REFERENCE);
+    // `implement` and `fix` mint the loop's token in the gate, which reads who
+    // approved a staged change with it (#903), in that step alone.
+    for (const step of (jobNamed(file, gate).steps ?? []).filter((s) => s.id !== "token")) {
+      expect(JSON.stringify(step), `${gate} ${step.name}`).not.toMatch(PAT_REFERENCE);
     }
   });
 
@@ -10092,11 +10121,12 @@ describe("the loop resolves its token in the jobs that write", () => {
    * posting jobs, and never the agent's.
    */
   const MINTING: Readonly<Record<string, readonly string[]>> = {
-    [IMPLEMENT]: ["publish"],
+    // The gate reads who approved a staged change with it (#903).
+    [IMPLEMENT]: ["gate", "publish"],
     // The catch-up pushes the default branch's merge before the agent runs.
     [PRD]: ["catch_up", "publish"],
     [REVIEW]: ["post-review", "advance"],
-    [path.join(WORKFLOW_DIR, "fix.yml")]: ["publish"],
+    [path.join(WORKFLOW_DIR, "fix.yml")]: ["gate", "publish"],
     [path.join(WORKFLOW_DIR, "update-branch.yml")]: ["publish"],
     // The one job of a workflow that runs no agent at all (#588), which arms
     // and merges with it.
@@ -10209,8 +10239,10 @@ describe("the loop resolves its token in the jobs that write", () => {
         expect(steps[at]?.if).toBe("needs.review.outputs.proceed == 'true' && needs.review.result == 'success'");
         continue;
       }
-      if (id === "advance") {
-        expect(steps.slice(0, at).map((s) => s.uses)).toEqual(["actions/setup-node@v7"]);
+      // `implement`'s and `fix`'s gate resolve it after the gate's Node, ahead
+      // of the gate's command, which reads with it (#903).
+      if (id === "advance" || id === "gate") {
+        expect(steps.slice(0, at).map((s) => s.uses), id).toEqual(["actions/setup-node@v7"]);
         expect(steps[at]?.if).toBeUndefined();
         continue;
       }

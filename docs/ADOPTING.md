@@ -657,7 +657,7 @@ has is a **column**:
 | `agent:implement` on a PRD parent | **cursor** | each run, as it ends, and put back by review's advance when a slice round on the PRD PR ends on an approval, which never happens after the final review |
 | `agent:follow-ups` on a pull request | **marker, removed on success** | the filing run, on any run that reached a verdict — or you, to opt out |
 | `agent:merge` on a pull request | **armed until merged or disarmed** | the merge; a disarm, where the head gained anything but a clean merge of its base; a refusal or a stopped run; or you, to take the decision back |
-| `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission for one push** | you, and it starts nothing alone; `implement` and `fix` take it off once the push it allowed lands, and with it then the trigger label approves a staged change (*Letting the agent change workflows*, below) |
+| `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission for one push** | you, and it starts nothing alone; `implement`, `fix` and `update-branch` (for a resolution) take it off once the push it allowed lands, and with it then the trigger label approves a staged change (*Letting the agent change workflows*, below) |
 
 **Fill the column in when you add a label.** Written as prose this said "consumed on entry, except
 on a PRD parent, and also except for the marker" — which is read as "consumed on entry", and the
@@ -859,7 +859,8 @@ for a change of any size. `agent:blocked` goes on as for any stopped run.
   draft pull request and asks for its review, `fix` asks for the re-review. It refuses, pushing
   nothing, if the branch moved since the change was staged, or if the staged ref no longer holds
   the commit shown. Only a person with write access can approve: a label the loop's App or an
-  account without write access added is refused, saying so.
+  account without write access added is refused, saying so. Only the loop's own stop comment
+  counts as showing the change: the same marker in another bot's comment is not one.
 - **To decline it, do nothing.** Adding the trigger label without `agent:allow-protected` runs the
   agent again, and a protected change it makes is staged in place of the old one; the new stop
   comment says which it replaced, and an approval is always of the latest change shown. A staged

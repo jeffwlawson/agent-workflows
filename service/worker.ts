@@ -1541,7 +1541,10 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
     const gateLimit = limit(FIX_GATE_MINUTES);
     const gated = await run(
       "fix:gate",
-      { ...common, GH_TOKEN: claiming, HEAD_SHA: job.headSha, PR_STATE: job.state, PR_MERGED: String(job.merged) },
+      // The loop's token, the App's as the claiming one is, for the labeller
+      // an approval of a staged change is read for (#903), as the gate job's
+      // mint hands it on Actions.
+      { ...common, GH_TOKEN: claiming, LOOP_TOKEN: claiming, LOOP_TOKEN_SOURCE: TOKEN_SOURCE, HEAD_SHA: job.headSha, PR_STATE: job.state, PR_MERGED: String(job.merged) },
       edges.runDir,
       gateLimit.signal,
     );
@@ -2139,7 +2142,15 @@ const runImplement = async (job: ImplementJob, edges: JobEdges): Promise<readonl
     note("implement:gate", "not run: the dispatcher granted no token to claim the issue with");
   } else {
     const gateLimit = limit(IMPLEMENT_GATE_MINUTES);
-    const gated = await run("implement:gate", { ...common, GH_TOKEN: claiming, ISSUE_STATE: job.state }, edges.runDir, gateLimit.signal);
+    // The loop's token, the App's as the claiming one is, for the labeller an
+    // approval of a staged change is read for (#903), as the gate job's mint
+    // hands it on Actions.
+    const gated = await run(
+      "implement:gate",
+      { ...common, GH_TOKEN: claiming, LOOP_TOKEN: claiming, LOOP_TOKEN_SOURCE: TOKEN_SOURCE, ISSUE_STATE: job.state },
+      edges.runDir,
+      gateLimit.signal,
+    );
     gateLimit.clear();
     gate = decisions(gated.dir, "gate.json");
     gateResult = gated.timedOut ? "cancelled" : gated.ok ? "success" : "failure";

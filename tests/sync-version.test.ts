@@ -211,17 +211,17 @@ const REF_COUNT = 2 * Object.values(CALLERS_PER_FILE).reduce((sum, n) => sum + n
  *
  * Each file's, by action, one entry per step naming it: each job that
  * resolves the loop's token names `loop-token` (#319, #320): implement's
- * publish job, implement-prd's catch-up and publish jobs, fix's and
- * update-branch's publish jobs, review's `time-limit`, `post-review` and
- * `advance` jobs, and merge's one job (#588). Nine, beside the thirty-four
- * `npm exec` pins, the six `npm install`s and the thirteen callers, so the
- * release rewrites sixty-two pins in eleven files. Review's advance named `advance-prd` too, until it became
+ * gate and publish jobs, implement-prd's catch-up and publish jobs, fix's
+ * gate and publish jobs and update-branch's publish job, review's
+ * `time-limit`, `post-review` and `advance` jobs, and merge's one job (#588).
+ * The two gates' read who approved a staged change (#903). Eleven, beside the
+ * `npm exec` pins, the `npm install`s and the callers. Review's advance named `advance-prd` too, until it became
  * `review:advance` (#423).
  */
 const ACTION_SITES: Readonly<Record<string, readonly string[]>> = {
-  ".github/workflows/fix.yml": ["loop-token"],
+  ".github/workflows/fix.yml": ["loop-token", "loop-token"],
   ".github/workflows/implement-prd.yml": ["loop-token", "loop-token"],
-  ".github/workflows/implement.yml": ["loop-token"],
+  ".github/workflows/implement.yml": ["loop-token", "loop-token"],
   ".github/workflows/merge.yml": ["loop-token"],
   ".github/workflows/review.yml": ["loop-token", "loop-token", "loop-token"],
   ".github/workflows/update-branch.yml": ["loop-token"],

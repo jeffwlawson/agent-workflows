@@ -460,12 +460,17 @@ its protected paths alone, it pushes the commit to `refs/agent-staged/issue-<n>`
 comment shows the change and ends in `<!-- agent:staged <sha> -->`. A ref under
 `refs/agent-staged/` fires no workflow, as a rescue's does not. **The approval** is the flag, then
 the trigger: where `implement:gate` or `fix:gate` finds `agent:allow-protected` on the item, last
-added by a person with write access (never an account ending `[bot]`), and the newest such marker
-in a comment an account ending `[bot]` posted names the commit the staged ref holds, it hands that
+added by a person with write access (never an account ending `[bot]`), who added it and their
+permission read with the loop's token, as `merge:gate` reads its labeller's, and the newest such
+marker in a comment one of the loop's accounts (§4.1) posted, and no other bot, names the commit
+the staged ref holds, it hands that
 commit on as `approved`; an orchestrator ***must*** then skip the agent and run publish with it as
 `APPROVED`, which pushes exactly that commit, deletes the staged ref and carries on as the run that
 staged it would have. Where a change is staged but the flag is not such an approval, the gate
-refuses; with nothing staged, the flag is the pre-grant it always was.
+refuses; with nothing staged, the flag is the pre-grant it always was. **No agent is handed the
+stop comment's staged section**: it opens with `<!-- agent:staged-section -->` and runs to the
+marker, and every path that hands an agent an item's comments cuts it out and keeps the rest,
+since the agent never hears of protected paths. The comment's opening sentence names none.
 
 A repository ***must*** be served by one orchestrator, for every label. Two listening for the same
 label on the same repository would run the same step twice, on the same branch, and post twice.
@@ -892,6 +897,9 @@ reads either as undecided, an empty `refused`.
 | `ISSUE_STATE` | required | | The issue's state as the event saw it: `open` or `closed`. |
 | `BASE_REF` | required | | The branch the work is cut from, whose commit it reads. |
 | `RUN_URL` | required | | The run's page, which the start comment links. |
+| `LOOP_TOKEN` | optional | `""` | The loop's token, read with and never written with: who added `agent:allow-protected` where a change is staged, and their permission (#903). Empty where it was not minted, and an approval is then refused. |
+| `LOOP_TOKEN_SOURCE` | optional | `""` | Where `LOOP_TOKEN` came from: `app`, `pat` or `workflow`. |
+| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts, a comma-separated list, recognised beside `github-actions[bot]` (§4.1). Empty is that one alone. Read only for the staged-change marker, honoured only in a comment one of them posted. |
 
 #### Outputs
 
@@ -908,13 +916,16 @@ reads either as undecided, an empty `refused`.
 - The issues it is blocked by, and whether each is open.
 - The open pull requests' bodies, for one that closes the issue.
 - The tip of `agent/issue-<n>-<slug>` (§4.3), or that there is none.
-- Where the issue carries `agent:allow-protected`: the tip of `refs/agent-staged/issue-<n>`, who
-  last added the label and their permission, and the issue's comments, for the staged-change marker.
+- Where the issue carries `agent:allow-protected`: the tip of `refs/agent-staged/issue-<n>`; who
+  last added the label and their permission, with `LOOP_TOKEN`; and the issue's comments, for the
+  staged-change marker in one the loop's accounts posted.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
 > **Actions orchestrator:** the gate job's first work, after a Node set up for it, since nothing is
-> checked out yet; no adopter step runs in that job. `ISSUE_STATE` and `ISSUE_TITLE` are the
+> checked out yet, and the loop's token minted, `continue-on-error`, whose token and source are
+> `LOOP_TOKEN` and `LOOP_TOKEN_SOURCE`, empty where the mint failed (#903); no adopter step runs in
+> that job. `ISSUE_STATE` and `ISSUE_TITLE` are the
 > label's event's, and `GH_TOKEN` is the job's own, with `issues: write`, held by this step alone.
 > `OUTPUT_DIR` is `runner.temp`. A glue step copies `gate.json` into step outputs, `always()`, and
 > the job's `refused` output is `false` where `proceed` is `true`, `true` where it is `false`, and
@@ -1166,7 +1177,10 @@ orchestrator ran before it, and it works out the ending from them. Each is one o
   of each protected file with its lines added and removed; the diff, fenced, where publish kept it,
   or a sentence saying it is too long; how to approve it (`agent:allow-protected`, then
   `agent:implement`) and what that does, and that declining is doing nothing; and last
-  `<!-- agent:staged <sha> -->`, the marker `implement:gate` reads.
+  `<!-- agent:staged <sha> -->`, the marker `implement:gate` reads. That section opens with
+  `<!-- agent:staged-section -->` and publish's reason, and the comment's opening sentence is
+  then ``Nothing was pushed: the change waits for a maintainer's approval, as said below.``,
+  naming no protected path, since the section is cut out of what any agent is handed (#903).
 
 **The rescue** (#270): where `BUNDLE_DIR` holds `branch.bundle`, its tip is pushed to
 `<RESCUE_REF>`, a ref under `refs/agent-rescue/` and never a branch (#924), with `LOOP_TOKEN`, leased on the rescue's tip as read, or on there
@@ -3043,6 +3057,9 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 | `PR_MERGED` | optional | `""` | `true` where the event saw it merged. |
 | `POST_WAIT_SECONDS` | optional | `"600"` | How long it waits while a review is posting: a review's posting job's own time limit. |
 | `POST_POLL_SECONDS` | optional | `"10"` | How often it asks meanwhile. |
+| `LOOP_TOKEN` | optional | `""` | The loop's token, read with and never written with: who added `agent:allow-protected` where a change is staged, and their permission (#903). Empty where it was not minted, and an approval then stops the command. |
+| `LOOP_TOKEN_SOURCE` | optional | `""` | Where `LOOP_TOKEN` came from: `app`, `pat` or `workflow`. |
+| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts, a comma-separated list, recognised beside `github-actions[bot]` (§4.1). Empty is that one alone. Read only for the staged-change marker, honoured only in a comment one of them posted. |
 
 #### Outputs
 
@@ -3058,13 +3075,16 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 - `BRANCH`'s tip, against `HEAD_SHA`.
 - The labels on the pull request `PR_NUMBER` names, for `agent:review`, while it waits, and then
   for `agent:allow-protected`.
-- Where it carries `agent:allow-protected`: the tip of `refs/agent-staged/fix-<pr>`, who last added
-  the label and their permission, and the pull request's comments, for the staged-change marker.
+- Where it carries `agent:allow-protected`: the tip of `refs/agent-staged/fix-<pr>`; who last added
+  the label and their permission, with `LOOP_TOKEN`; and the pull request's comments, for the
+  staged-change marker in one the loop's accounts posted.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
 > **Actions orchestrator:** the gate job's first work, after a Node set up for it, since nothing is
-> checked out yet; no adopter step runs in that job. `HEAD_SHA`, `PR_STATE` and `PR_MERGED` are the
+> checked out yet, and the loop's token minted, `continue-on-error`, whose token and source are
+> `LOOP_TOKEN` and `LOOP_TOKEN_SOURCE`, empty where the mint failed (#903); no adopter step runs in
+> that job. `HEAD_SHA`, `PR_STATE` and `PR_MERGED` are the
 > label's event's, and `GH_TOKEN` is the job's own, with `pull-requests: write`. `OUTPUT_DIR` is
 > `runner.temp`. A glue step copies `gate.json` into the step output `proceed`, `always()`, and the
 > job's `refused` output is `false` where it is `true`, `true` where it is `false`, and empty where
@@ -3797,6 +3817,8 @@ A check that fails fails the command, naming it, and nothing is written. A fetch
 too, with git's reason.
 
 The order: the push to `refs/heads/<BRANCH>`, leased on `HEAD_SHA`, with the loop's token. Then, on
+a resolution where `ALLOW_PROTECTED` is `true`, `agent:allow-protected` off, with the workflow token,
+tolerated, since the push used it up (#903); a clean merge reads no grant, and leaves it on. Then, on
 a clean merge, the verdict carried over and then the arm (below). Then the comment, with the workflow token:
 `` `agent:update-branch`: already up to date with `<BASE_REF>`, so no merge was needed. ``, `` `agent:update-branch`: merged `<BASE_REF>` (`<BASE_SHA>`'s first seven) cleanly, with no conflicts. ``,
 or, on a resolution, the runner's `update_comment.md`, cleaned (§4.3: no HTML comment the agent
@@ -3843,7 +3865,7 @@ warns, as the verdict's does.
 | `BASE_SHA` | required | | The base commit `update-branch:merge` merged, its `merge.json`'s `base`: a gate fact. |
 | `AGENT_RESULT` | required | | How the agent's job ended: `success`, `failure`, `cancelled` or `skipped`. On `conflicts`, only `success` publishes. |
 | `CHECKOUT` | required | | A checkout of the repository, at `HEAD_SHA`, the merge is made in, the bundle checked in, and both pushed from. |
-| `ALLOW_PROTECTED` | required | | `update-branch:gate`'s `allowProtected`: `true` where the pull request carries `agent:allow-protected`, and then a resolution may change a protected path; `false` otherwise. |
+| `ALLOW_PROTECTED` | required | | `update-branch:gate`'s `allowProtected`: `true` where the pull request carries `agent:allow-protected`, and then a resolution may change a protected path, and the label comes off once it lands (#903); `false` otherwise. |
 | `LOOP_LOGIN` | optional | `""` | The account `LOOP_TOKEN` writes as, in REST's spelling, as `merge:gate` takes it: the arm is carried only where this account posted it. Empty carries none. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |

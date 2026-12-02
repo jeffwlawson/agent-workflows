@@ -22,7 +22,8 @@ import { listed, namedPath, type ProtectedChange } from "./bundle.js";
 import type { Cleaned, Code } from "./clean.js";
 import { describe, inWriteLog, tolerated } from "./command-helpers.js";
 import { code, count, list, matching, object, optional, target, text } from "./hand-over.js";
-import { ALLOW_PROTECTED_LABEL, STAGED_REF_PREFIX, stagedMark, stagedMarks } from "./record.js";
+import { isWorkflowBot, type LoopAccounts } from "./loop-accounts.js";
+import { ALLOW_PROTECTED_LABEL, STAGED_REF_PREFIX, STAGED_SECTION_START, stagedMark, stagedMarks } from "./record.js";
 
 /**
  * The protected change's changed lines, added and removed together, at or
@@ -133,8 +134,18 @@ export const stageChange = async (opts: {
 export const refusedSentence = (refused: ProtectedChange): string =>
   `The agent's commits change protected paths, ${listed(refused.paths.map(namedPath))}, so nothing was pushed.`;
 
+/**
+ * What a stop comment's opening says where the run staged a change (#903), in
+ * place of publish's refusal, which names the protected paths: the opening is
+ * the part of the comment an agent is handed later, and the section below it,
+ * which says the rest, is cut out first (`withoutStagedSection`).
+ */
+export const STAGED_STOP = "Nothing was pushed: the change waits for a maintainer's approval, as said below.";
+
 /** What a stop comment says of a staged change, beside what the run staged. */
 export interface StagedComment {
+  /** Why publish refused it, as its `failure_reason.txt` says: the section's first sentence. */
+  readonly reason: string;
   readonly staged: {
     readonly sha: string;
     readonly ref: string;
@@ -151,12 +162,14 @@ export interface StagedComment {
 }
 
 /**
- * **The stop comment's staged section** (#903): every protected file with its
- * lines added and removed, the diff inline where `stageChange` kept it, the
- * compare link, how to approve and what approving does, and last the marker
- * the gate reads the staged commit from.
+ * **The stop comment's staged section** (#903): opened by
+ * `STAGED_SECTION_START`, then publish's refusal, every protected file with
+ * its lines added and removed, the diff inline where `stageChange` kept it,
+ * the compare link, how to approve and what approving does, and last the
+ * marker the gate reads the staged commit from, which closes it. No agent is
+ * handed any of it (`withoutStagedSection`).
  */
-export const stagedSection = ({ staged, trigger, then, compare }: StagedComment): string => {
+export const stagedSection = ({ reason, staged, trigger, then, compare }: StagedComment): string => {
   const short = staged.sha.slice(0, 7);
   const shown = staged.files.slice(0, LISTED_FILES);
   const more = staged.files.length - shown.length;
@@ -164,6 +177,9 @@ export const stagedSection = ({ staged, trigger, then, compare }: StagedComment)
     ({ path, added, removed }) => `| ${namedPath(path).replaceAll("|", "\\|")} | ${added === undefined ? "binary" : `+${added}`} | ${removed === undefined ? "binary" : `-${removed}`} |`,
   );
   const lines = [
+    STAGED_SECTION_START,
+    reason.trim(),
+    "",
     `**The change is staged for your approval** as commit \`${short}\` on \`${staged.ref}\`${compare === undefined ? "" : ` ([compare](${compare}))`}.` +
       (staged.replaced === undefined
         ? ""
@@ -213,14 +229,28 @@ const WRITERS: ReadonlySet<string> = new Set(["admin", "maintain", "write"]);
  *   (`admin`, `maintain` or `write`): never an account ending `[bot]`, the
  *   loop's App among them, and never one whose permission could not be read;
  * - the newest staged-change marker in a comment the loop posted (its author
- *   an account ending `[bot]`) names the commit `ref` holds now, so what is
- *   pushed is what the comment showed.
+ *   one of the loop's `accounts`, and no other bot's) names the commit `ref`
+ *   holds now, so what is pushed is what the comment showed.
+ *
+ * Who added the label, and their permission, are read with `loopGithub`, the
+ * reader over the loop's token, as `merge:gate` reads its labeller's: whether
+ * the workflow token may ask is #77's open question. `undefined` is a loop
+ * token the gate was not handed, and refuses, since the labeller cannot then
+ * be checked. The staged ref and the comments are read with `github`.
  *
  * Anything else is a refusal, never an agent run: a maintainer who meant to
  * approve a change is told why it was not taken as one. A read that fails
  * throws a sentence.
  */
-export const stagedApproval = async (github: GitHubReader, item: number, ref: string, trigger: string): Promise<Approval> => {
+export const stagedApproval = async (opts: {
+  readonly github: GitHubReader;
+  readonly loopGithub: GitHubReader | undefined;
+  readonly accounts: LoopAccounts;
+  readonly item: number;
+  readonly ref: string;
+  readonly trigger: string;
+}): Promise<Approval> => {
+  const { github, loopGithub, accounts, item, ref, trigger } = opts;
   let tip: string;
   try {
     tip = await github.refTip(ref);
@@ -229,7 +259,13 @@ export const stagedApproval = async (github: GitHubReader, item: number, ref: st
     throw new Error(`Couldn't read whether a protected change is staged on \`${ref}\`, so nothing was started. ${describe(error)}`, { cause: error });
   }
   const again = `Remove \`${ALLOW_PROTECTED_LABEL}\`, then add \`${trigger}\` to have the agent build it again.`;
-  const by = await readOrThrow(`who added \`${ALLOW_PROTECTED_LABEL}\``, () => github.labellers(item, ALLOW_PROTECTED_LABEL));
+  if (loopGithub === undefined) {
+    return {
+      kind: "refused",
+      sentence: `A protected change is staged on \`${ref}\`, but the loop's token was not minted for this run, so who added \`${ALLOW_PROTECTED_LABEL}\` could not be checked, and it was not taken as an approval. Check the loop's App or \`AGENT_PAT\`, then add \`${trigger}\` again. ${again}`,
+    };
+  }
+  const by = await readOrThrow(`who added \`${ALLOW_PROTECTED_LABEL}\``, () => loopGithub.labellers(item, ALLOW_PROTECTED_LABEL));
   const login = by.at(-1) ?? "";
   if (login === "" || login.toLowerCase().endsWith("[bot]")) {
     return {
@@ -239,7 +275,7 @@ export const stagedApproval = async (github: GitHubReader, item: number, ref: st
   }
   let permission: string;
   try {
-    permission = await github.permission(login);
+    permission = await loopGithub.permission(login);
   } catch (error) {
     console.log(`::warning::Could not read ${login}'s permission. ${describe(error)}`);
     permission = "unknown";
@@ -252,7 +288,7 @@ export const stagedApproval = async (github: GitHubReader, item: number, ref: st
   }
   const comments = await readOrThrow("the comments", () => github.authoredComments(item));
   const shown = comments
-    .filter((comment) => comment.author.toLowerCase().endsWith("[bot]"))
+    .filter((comment) => isWorkflowBot(comment.author, accounts))
     .flatMap((comment) => stagedMarks(comment.body))
     .at(-1);
   if (shown !== tip) {

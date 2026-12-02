@@ -9,7 +9,7 @@ import { conclude, MINT_FAILED } from "../../implement/conclude.js";
 import type { BundleHead, GitFetcher } from "../../engine/git.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
-import { BLOCKED_LABEL, IMPLEMENT_LABEL } from "../../shared/record.js";
+import { BLOCKED_LABEL, IMPLEMENT_LABEL, withoutStagedSection } from "../../shared/record.js";
 import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
@@ -1036,7 +1036,8 @@ describe("implement:conclude shows a staged protected change", () => {
     await run(stopped());
 
     const body = comment();
-    expect(body).toMatch(/^\*\*`agent:implement` stopped:\*\* The agent's commits change protected paths/);
+    expect(body).toMatch(/^\*\*`agent:implement` stopped:\*\* Nothing was pushed: the change waits for a maintainer's approval, as said below\./);
+    expect(body).toContain("<!-- agent:staged-section -->\nThe agent's commits change protected paths, `.github/workflows/agent-issue.yml`, so nothing was pushed.");
     expect(body).toContain(`**The change is staged for your approval** as commit \`${TIP.slice(0, 7)}\` on \`${STAGED}\` ([compare](https://github.com/acme/widgets/compare/${BASE}...${TIP})).`);
     expect(body).toContain("| `.github/workflows/agent-issue.yml` | +1 | -1 |");
     expect(body).toContain("```diff\n-uses: x@1\n+uses: x@2\n```");
@@ -1045,6 +1046,18 @@ describe("implement:conclude shows a staged protected change", () => {
     );
     expect(body.trimEnd().endsWith(`<!-- agent:staged ${TIP} -->`)).toBe(true);
     expect(writes().slice(-2)).toEqual([`workflow removeLabel ${ISSUE} ${IMPLEMENT_LABEL}`, `workflow addLabel ${ISSUE} agent:blocked`]);
+  });
+
+  /** #903: the agent never hears of protected paths, so what it is later handed of this comment names none. */
+  it("leaves nothing naming a protected path or the label outside the section an agent is never handed", async () => {
+    staging();
+
+    await run(stopped());
+
+    const handed = withoutStagedSection(comment());
+    expect(handed).toMatch(/^\*\*`agent:implement` stopped:\*\* Nothing was pushed/);
+    expect(handed).toContain("[Workflow run]");
+    for (const named of [".github/", ".claude", "protected", "allow-protected", "agent-staged"]) expect(handed, named).not.toContain(named);
   });
 
   it("says where the diff is too long to show, and which earlier staging it replaced", async () => {

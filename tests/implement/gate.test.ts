@@ -3,7 +3,7 @@ import { GitHubError } from "../../engine/github.js";
 import type { GitHubReader } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../implement/gate.js";
-import type { CommandIo, Token } from "../../shared/command-io.js";
+import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
 import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, IMPLEMENT_LABEL } from "../../shared/record.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
@@ -32,6 +32,8 @@ let made: ReturnType<typeof fakeWriters<Token>> | undefined;
 let asked: Limits | undefined;
 let reader: GitHubReader;
 let reads: ReturnType<typeof fakeReader>["reads"];
+/** What was read with the loop's token (#903). */
+let loopReads: ReturnType<typeof fakeReader>;
 let decided: unknown;
 let logged: string[];
 
@@ -43,6 +45,7 @@ beforeEach(() => {
   made = undefined;
   asked = undefined;
   ({ reader, reads } = fakeReader(github));
+  loopReads = fakeReader(github);
   decided = undefined;
   logged = [];
   vi.spyOn(console, "log").mockImplementation((line: unknown) => {
@@ -60,6 +63,9 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   OUTPUT_DIR: "/out",
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",
+  LOOP_TOKEN: "loop-token",
+  LOOP_TOKEN_SOURCE: "app",
+  AGENT_LOOP_LOGINS: "",
   ISSUE_NUMBER: String(ISSUE),
   ISSUE_TITLE: TITLE,
   ISSUE_STATE: "open",
@@ -70,13 +76,14 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
 
 /** The CLI's half: the io, the call, and the log's last line however it ended. */
 const run = async (inputs: Inputs = INPUTS(), github_: GitHubReader = reader): Promise<void> => {
-  const io: CommandIo<(typeof COMMANDS)["implement:gate"]["outputs"]> = {
+  const io: LoopReadingIo<(typeof COMMANDS)["implement:gate"]["outputs"]> = {
     writers: (limits) => {
       asked = limits;
       made = fakeWriters(github, ["loop", "workflow"] as const, limits);
       return made.writers;
     },
     github: github_,
+    loopGithub: loopReads.reader,
     outputs: {
       writeJson: (name, value) => {
         expect(name).toBe("gate.json");
@@ -470,6 +477,41 @@ describe("implement:gate on a staged protected change", () => {
 
     expect(decided).toEqual({ proceed: "false" });
     expect(comments()[0]).toContain("no stop comment here shows it");
+  });
+
+  /** #903: as `merge:gate` reads its labeller's, since whether the workflow token may ask is #77's open question. */
+  it("reads who added the grant, and their permission, with the loop's token alone", async () => {
+    await run();
+
+    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "permission"]));
+    expect(reads.map((r) => r.method)).not.toContain("permission");
+    expect(reads.map((r) => r.method)).not.toContain("labellers");
+  });
+
+  it("refuses, and blocks, where the gate was handed no loop token to read the labeller with", async () => {
+    await run(INPUTS({ LOOP_TOKEN: "", LOOP_TOKEN_SOURCE: "" }));
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]).toContain("the loop's token was not minted for this run");
+    expect(loopReads.reads).toEqual([]);
+  });
+
+  /** #903: the marker is honoured only from the loop's own accounts, never any `[bot]`'s. */
+  it("refuses where only another bot's comment shows the commit", async () => {
+    github.discussion.set(ISSUE, [{ ...stopComment(SHOWN), author: "dependabot[bot]" }]);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]).toContain("no stop comment here shows it");
+  });
+
+  it("takes the marker from an account AGENT_LOOP_LOGINS names, as the service's App posts it", async () => {
+    github.discussion.set(ISSUE, [{ ...stopComment(SHOWN), author: "my-loop[bot]" }]);
+
+    await run(INPUTS({ AGENT_LOOP_LOGINS: "my-loop" }));
+
+    expect(decided).toMatchObject({ approved: SHOWN });
   });
 
   it("refuses an approval the loop's own App gave", async () => {

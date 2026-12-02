@@ -1056,7 +1056,9 @@ describe("the worker's fix job, on a round that goes ahead", () => {
     await runJob(FIX_JOB, s.edges);
 
     expect(s.asked).toEqual(["write", "read", "read", "push"]);
-    expect(tokensIn(s.env("fix:gate"))).toEqual(["write-token-1"]);
+    // The App's write token, read with as the loop's too (#903): who approved a staged change.
+    expect(tokensIn(s.env("fix:gate"))).toEqual(["write-token-1", "write-token-1"]);
+    expect(s.env("fix:gate")).toMatchObject({ GH_TOKEN: "write-token-1", LOOP_TOKEN: "write-token-1", LOOP_TOKEN_SOURCE: "app" });
     expect(tokensIn(s.env("fix:prepare"))).toEqual(["read-token-2"]);
     expect(tokensIn(s.env("fix"))).toEqual(["read-token-3"]);
     expect(tokensIn(s.env("fix:bundle"))).toEqual([]);
@@ -1973,7 +1975,9 @@ describe("the worker's implement job, on a run that goes ahead", () => {
     await runJob(IMPLEMENT_JOB, s.edges);
 
     expect(s.asked).toEqual(["write", "read", "read", "push"]);
-    expect(tokensIn(s.env("implement:gate"))).toEqual(["write-token-1"]);
+    // The App's write token, read with as the loop's too (#903): who approved a staged change.
+    expect(tokensIn(s.env("implement:gate"))).toEqual(["write-token-1", "write-token-1"]);
+    expect(s.env("implement:gate")).toMatchObject({ GH_TOKEN: "write-token-1", LOOP_TOKEN: "write-token-1", LOOP_TOKEN_SOURCE: "app" });
     // The agent's job's read token, which it fetches the rescue with (#270).
     expect(tokensIn(s.env("implement:prepare"))).toEqual(["read-token-2"]);
     expect(tokensIn(s.env("implement"))).toEqual(["read-token-3"]);

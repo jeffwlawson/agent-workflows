@@ -2,16 +2,18 @@ import { GitHubError } from "../engine/github.js";
 import type { GitHubReader } from "../engine/read.js";
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
 import { describe, pullRequestNumber, seconds, tolerated } from "../shared/command-helpers.js";
-import type { CommandIo } from "../shared/command-io.js";
+import type { LoopReadingIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
+import { loopAccounts } from "../shared/loop-accounts.js";
 import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, fixStagedRef } from "../shared/record.js";
 import { stagedApproval } from "../shared/staging.js";
 import { waitForReviewPosting } from "../shared/review-posting.js";
 
 type Declared = (typeof COMMANDS)["fix:gate"];
 type Inputs = InputValues<Declared["inputs"]>;
-type Io = CommandIo<Declared["outputs"]>;
+/** With a reader over the loop's token, which reads who approved a staged change (#903). */
+type Io = LoopReadingIo<Declared["outputs"]>;
 
 /**
  * `fix:gate` (#470): everything the gate job settles before the agent's job,
@@ -38,6 +40,7 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
   const pr = pullRequestNumber(inputs.PR_NUMBER);
   const waitSeconds = seconds(inputs.POST_WAIT_SECONDS, "POST_WAIT_SECONDS");
   const pollSeconds = seconds(inputs.POST_POLL_SECONDS, "POST_POLL_SECONDS");
+  const accounts = loopAccounts(inputs.AGENT_LOOP_LOGINS);
   const decided: { proceed?: "true" | "false"; allowProtected?: "true" | "false"; approved?: string } = {};
   // Written the moment it is decided, and again however this ends: a cancel
   // reaches Node as a signal, which ends the process without running a
@@ -94,7 +97,14 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
     // change staged that it cannot approve stops the run, saying why, rather
     // than run the agent the maintainer meant to skip.
     if (decided.allowProtected === "true") {
-      const approval = await stagedApproval(io.github, pr, fixStagedRef(pr), FIX_LABEL);
+      const approval = await stagedApproval({
+        github: io.github,
+        loopGithub: inputs.LOOP_TOKEN === "" ? undefined : io.loopGithub,
+        accounts,
+        item: pr,
+        ref: fixStagedRef(pr),
+        trigger: FIX_LABEL,
+      });
       if (approval.kind === "refused") {
         decided.allowProtected = "false";
         io.outputs.writeJson("gate.json", decided);

@@ -3,7 +3,7 @@ import { GitHubError } from "../../engine/github.js";
 import type { GitHubReader } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../fix/gate.js";
-import type { CommandIo, Token } from "../../shared/command-io.js";
+import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
 import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL } from "../../shared/record.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
@@ -32,6 +32,8 @@ let made: ReturnType<typeof fakeWriters<Token>> | undefined;
 let asked: Limits | undefined;
 let reader: GitHubReader;
 let reads: ReturnType<typeof fakeReader>["reads"];
+/** What was read with the loop's token (#903). */
+let loopReads: ReturnType<typeof fakeReader>;
 let decided: unknown;
 let logged: string[];
 
@@ -41,6 +43,7 @@ beforeEach(() => {
   made = undefined;
   asked = undefined;
   ({ reader, reads } = fakeReader(github));
+  loopReads = fakeReader(github);
   decided = undefined;
   logged = [];
   vi.spyOn(console, "log").mockImplementation((line: unknown) => {
@@ -58,6 +61,9 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   OUTPUT_DIR: "/out",
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",
+  LOOP_TOKEN: "loop-token",
+  LOOP_TOKEN_SOURCE: "app",
+  AGENT_LOOP_LOGINS: "",
   PR_NUMBER: String(PR),
   BRANCH,
   HEAD_SHA: HEAD,
@@ -70,13 +76,14 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
 
 /** The CLI's half: the io, the call, and the log's last line however it ended. */
 const run = async (inputs: Inputs = INPUTS(), github_: GitHubReader = reader): Promise<void> => {
-  const io: CommandIo<(typeof COMMANDS)["fix:gate"]["outputs"]> = {
+  const io: LoopReadingIo<(typeof COMMANDS)["fix:gate"]["outputs"]> = {
     writers: (limits) => {
       asked = limits;
       made = fakeWriters(github, ["loop", "workflow"] as const, limits);
       return made.writers;
     },
     github: github_,
+    loopGithub: loopReads.reader,
     outputs: {
       writeJson: (name, value) => {
         expect(name).toBe("gate.json");
@@ -434,6 +441,28 @@ describe("fix:gate on a staged protected change", () => {
     github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "agent-loop[bot]" }]);
 
     await expect(run()).rejects.toThrow("was added by `agent-loop[bot]`, not by a person, so it was not taken as an approval");
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+
+  /** #903: as `merge:gate` reads its labeller's, since whether the workflow token may ask is #77's open question. */
+  it("reads who added the grant, and their permission, with the loop's token alone", async () => {
+    await run();
+
+    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "permission"]));
+    expect(reads.map((r) => r.method)).not.toContain("permission");
+    expect(reads.map((r) => r.method)).not.toContain("labellers");
+  });
+
+  it("stops where the gate was handed no loop token to read the labeller with", async () => {
+    await expect(run(INPUTS({ LOOP_TOKEN: "", LOOP_TOKEN_SOURCE: "" }))).rejects.toThrow("the loop's token was not minted for this run");
+    expect(loopReads.reads).toEqual([]);
+  });
+
+  /** #903: the marker is honoured only from the loop's own accounts, never any `[bot]`'s. */
+  it("stops where only another bot's comment shows the commit", async () => {
+    github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "dependabot[bot]", association: "NONE" }]);
+
+    await expect(run()).rejects.toThrow("no stop comment here shows it");
     expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 

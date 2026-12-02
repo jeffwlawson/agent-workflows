@@ -999,8 +999,9 @@ exception, by design: the PRD's grant is a standing one for every slice, and a s
 its one slice, which lands once.
 
 **The agent never hears of protected paths** (#903). An agent told a path is off limits designs
-around it, and the rule, not the task, chooses the design. So no prompt names them, and the agent
-makes the change the task needs; what changes is the step after the refusal. **A refused change is
+around it, and the rule, not the task, chooses the design. So no prompt names them, no comment an
+agent is handed does (a stop comment's staged section, below, is cut out of every one, and its
+opening names none), and the agent makes the change the task needs; what changes is the step after the refusal. **A refused change is
 staged**: `implement:publish` and `fix:publish` check protected paths last, so a refusal there is a
 bundle every other check passed, and push its tip to `refs/agent-staged/issue-<n>` or
 `refs/agent-staged/fix-<pr>`, a namespace beside the rescue's that fires no workflow either and that
@@ -1008,8 +1009,10 @@ no later run touches but one staging a newer change on the same item, which repl
 so. The stop comment shows each protected file with its line counts, the diff when it is at most
 100 changed lines, the compare link, and how to approve, and ends in `<!-- agent:staged <sha> -->`.
 **The approval is the flag, then the trigger**: where the gate finds `agent:allow-protected` last
-added by a person with write access (never a `[bot]` account, the loop's App among them) and the
-newest such marker in a loop's comment naming the commit the staged ref still holds, it hands that
+added by a person with write access (never a `[bot]` account, the loop's App among them), read with
+the loop's token as `merge:gate` reads its labeller's, and the newest such marker in a comment one
+of the loop's own accounts posted, never another bot's, naming the commit the staged ref still
+holds, it hands that
 commit on as `approved`; the agent's job is skipped, and publish pushes exactly that commit under the
 usual lease and every check but the protected one, then carries on as the run that staged it would
 have. A moved branch, or a staged ref that no longer holds the commit shown, refuses and pushes

@@ -709,6 +709,25 @@ describe("review:publish says why a review checked no acceptance criteria", () =
     expect(posted()?.body).toBe(renderDecided({ ...decide({ criteria: [CRITERION] }).decisions, runUrl: RUN_URL }));
   });
 
+  /** The list's source is in the body, so a list that shrank to one comment's shows it (#929). */
+  it("posts where the criteria came from, with a link to each comment", async () => {
+    const SECOND = { id: "C2", text: "Docs say so.", status: "met" as const };
+    const criteriaSources = [
+      { from: "body", count: 1, url: "https://github.com/o/r/issues/5" },
+      { from: "comment", count: 1, url: "https://github.com/o/r/issues/5#issuecomment-1" },
+    ] as const;
+    handOver(decide({ criteria: [CRITERION, SECOND], linkedIssue: { kind: "read", number: 5 }, criteriaSources }));
+
+    await run();
+
+    expect(posted()?.body).toContain(
+      "_Read from [the issue's body](https://github.com/o/r/issues/5) (1), and [a comment](https://github.com/o/r/issues/5#issuecomment-1) (1)._",
+    );
+    expect(posted()?.body).toBe(
+      renderDecided({ ...decide({ criteria: [CRITERION, SECOND], linkedIssue: { kind: "read", number: 5 }, criteriaSources }).decisions, runUrl: RUN_URL }),
+    );
+  });
+
   it("posts neither on a PRD's final review, which hands over no case", async () => {
     handOver(decide({ criteria: [] }), { header: { scope: { kind: "final" }, number: 2 } });
     put("pr_summary.json", prSummary());
@@ -726,6 +745,15 @@ describe("review:publish says why a review checked no acceptance criteria", () =
     ["criteria found, with none listed", { criteriaCase: { kind: "criteria found" } }],
     ["criteria listed under a case that says there are none", { criteriaCase: { kind: "no linked issue" }, criteria: [CRITERION] }],
     ["criteria listed with no case", { criteria: [CRITERION] }],
+    [
+      "sources that count other than the criteria listed",
+      { criteria: [CRITERION], criteriaCase: { kind: "criteria found", sources: [{ from: "comment", count: 2 }] } },
+    ],
+    [
+      "a source that is not a link",
+      { criteria: [CRITERION], criteriaCase: { kind: "criteria found", sources: [{ from: "comment", count: 1, url: "javascript:x" }] } },
+    ],
+    ["sources on a case that found none", { criteriaCase: { kind: "no linked issue", sources: [] } }],
   ])("refuses %s", async (_case, change) => {
     handOver(decide({ criteria: [] }));
     const body = JSON.parse(fs.readFileSync(path.join(dir, "review_body.json"), "utf8")) as Record<string, unknown>;

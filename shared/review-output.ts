@@ -1634,18 +1634,30 @@ export type LinkedIssue =
   | { readonly kind: "untrusted"; readonly number: number };
 
 /**
+ * Which text of the linked issue some of a review's criteria came from, and
+ * how many, in the order they were handed over (#929): its body, or a trusted
+ * comment, each with its link where GitHub gave one. The body says so, so a
+ * list that shrank to one comment's is visible.
+ */
+export interface CriteriaSource {
+  readonly from: "body" | "comment";
+  readonly count: number;
+  readonly url?: string;
+}
+
+/**
  * Why a review was or was not handed criteria (#435): a choice, with the issue
  * it names where it names one, so the sentence is publish's to write.
  */
 export type CriteriaCase =
-  | { readonly kind: "criteria found" }
+  | { readonly kind: "criteria found"; readonly sources?: readonly CriteriaSource[] }
   | { readonly kind: "none in the issue"; readonly issue: number }
   | { readonly kind: "no linked issue" }
   | { readonly kind: "untrusted issue"; readonly issue: number };
 
 /** The case the runner hands over, from the linked issue and how many criteria came out of it. */
-export const criteriaCase = (issue: LinkedIssue, criteria: number): CriteriaCase => {
-  if (criteria > 0) return { kind: "criteria found" };
+export const criteriaCase = (issue: LinkedIssue, criteria: number, sources?: readonly CriteriaSource[]): CriteriaCase => {
+  if (criteria > 0) return sources === undefined || sources.length === 0 ? { kind: "criteria found" } : { kind: "criteria found", sources };
   if (issue.kind === "none") return { kind: "no linked issue" };
   return issue.kind === "read" ? { kind: "none in the issue", issue: issue.number } : { kind: "untrusted issue", issue: issue.number };
 };
@@ -1704,6 +1716,8 @@ export interface ReviewDecisions {
    * handed no criteria on purpose.
    */
   readonly linkedIssue?: LinkedIssue | undefined;
+  /** Which text the criteria came from (#929), from the context; handed over with the case that found them. */
+  readonly criteriaSources?: readonly CriteriaSource[] | undefined;
   /** What the since-the-brief check found (#541), where it was asked; the ruling is `output.sinceBrief`. */
   readonly sinceBrief?: SinceBrief | undefined;
 }
@@ -1756,7 +1770,7 @@ export const reviewBodyHandOver = (decisions: ReviewDecisions): ReviewBodyHandOv
     criteria: decisions.criteria ?? [],
     ...(decisions.linkedIssue === undefined
       ? {}
-      : { criteriaCase: criteriaCase(decisions.linkedIssue, decisions.criteria?.length ?? 0) }),
+      : { criteriaCase: criteriaCase(decisions.linkedIssue, decisions.criteria?.length ?? 0, decisions.criteriaSources) }),
     // The ruling is kept only where there was anything to rule on.
     ...(decisions.sinceBrief === undefined
       ? {}
@@ -1904,7 +1918,11 @@ const renderBody = (
       // ones it made, in the place the resolved group has (#257).
       renderGroup(UNCLOSED_GROUP.title, cut(resolved.unclosed), UNCLOSED_GROUP.open, UNCLOSED_GROUP.subtitle),
       renderGroup(RESOLVED_GROUP.title, cut(resolved.closed), RESOLVED_GROUP.open),
-      renderCriteriaGroup(parts.criteria, shed.titles) ?? criteriaNote(parts.criteriaCase),
+      renderCriteriaGroup(
+        parts.criteria,
+        shed.titles,
+        parts.criteriaCase?.kind === "criteria found" ? parts.criteriaCase.sources : undefined,
+      ) ?? criteriaNote(parts.criteriaCase),
       renderSinceBrief(parts.sinceBrief, shed.titles),
       renderNotChecked(parts.notChecked, shed.titles),
       renderFollowUpsGroup(followUps, parts.droppedFollowUps, !shed.followUpTitles, parts.followUpsCap, parts.followUpsCarried),
@@ -2965,6 +2983,21 @@ const CRITERION_STATUS: readonly [CriterionResult["status"], string, string][] =
 ];
 
 /**
+ * Where the criteria came from (#929), as the first line of their group: each
+ * text and how many it gave, linked where the review was handed its link. The
+ * review of #927 ruled on the one criterion of a later comment, of sixteen, and
+ * nothing in its body said the list had shrunk.
+ */
+const criteriaSourcesLine = (sources: readonly CriteriaSource[]): string => {
+  const named = sources.map(({ from, count, url }) => {
+    const name = from === "body" ? "the issue's body" : "a comment";
+    return `${url === undefined ? name : `[${name}](${url})`} (${count})`;
+  });
+  const listed = named.length < 2 ? named.join("") : `${named.slice(0, -1).join(", ")}, and ${named.at(-1) ?? ""}`;
+  return `_Read from ${listed}._`;
+};
+
+/**
  * The linked issue's acceptance criteria, one line each with what the review
  * said (#214), or `undefined` where there are none, where the body says why
  * in a line instead (#435).
@@ -2980,6 +3013,7 @@ const CRITERION_STATUS: readonly [CriterionResult["status"], string, string][] =
 export const renderCriteriaGroup = (
   criteria: readonly CriterionResult[],
   shorten = false,
+  sources?: readonly CriteriaSource[],
 ): string | undefined => {
   if (criteria.length === 0) return undefined;
   const label = new Map(CRITERION_STATUS.map(([status, word]) => [status, word]));
@@ -3002,6 +3036,7 @@ export const renderCriteriaGroup = (
     `<details${expanded ? " open" : ""}>`,
     `<summary><b>Acceptance criteria</b> (${criteria.length}) · ${counts}</summary>`,
     "",
+    ...(sources === undefined || sources.length === 0 ? [] : [criteriaSourcesLine(sources), ""]),
     ...items,
     "",
     "</details>",

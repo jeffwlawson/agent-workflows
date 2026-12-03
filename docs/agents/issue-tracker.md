@@ -236,14 +236,30 @@ and what broke were criteria naming *where* (such as "`tests/workflows.test.ts` 
   A brief with no such part, or no read-at commit in it, is not reconstructed: the review says the
   check could not run.
 
-Two placement rules follow from how the review reads criteria. The review takes acceptance criteria
-from a heading (or a bold label on its own line) containing "Acceptance criteria", and when a
-comment carries one, **it replaces the issue body's list for review rather than adding to it**:
+The review takes acceptance criteria from a heading, or a bold label on its own line (with nothing
+after it but a colon, or a parenthetical and a colon), containing "Acceptance". It reads the body and then each
+trusted comment in order, and **a section restates the list or adds to it by its title** (#929):
+
+- **A section that restates the list replaces every criterion before it**: an *Agent Brief*'s
+  "Acceptance criteria", or any acceptance heading that does not say it adds. A comment that
+  carries one replaces the issue body's list for review rather than adding to it, and a revised
+  brief restates the whole list.
+- **To add a criterion after the brief, title the section as an addition**:
+  `**Acceptance addition:**`, `**Acceptance additions** (beside the ones above):`, `### Added
+  acceptance criterion`, or `**Additional acceptance criteria:**`. Its items are appended to the
+  list in force, in order, and the review grades them together. A decision comment that lists one
+  new item under a plain "Acceptance criteria" heading throws the brief's list away: #927's review
+  graded one criterion of sixteen that way.
+
+The review's *Acceptance criteria* group opens with where its criteria came from, the body or each
+comment with a link and how many from each, so a list that shrank shows there. Two placement rules
+follow from the same reading:
 
 - ***Where things are* sits outside the acceptance-criteria heading**, after it under its own
   heading, or a bold label alone on its line, or the review grades file locations as if they were
-  criteria. The date goes on the next line, not beside a bold label: a label with anything after
-  it is not read as one, so it does not end the criteria section.
+  criteria. The date goes on the next line, not beside a bold label: the read-at commit is read
+  from the part's lines, not its label, and a label followed by anything but text ending in a
+  colon is not read as one, so it does not end the criteria section.
 - **An optional *Test seam* part sits outside the acceptance-criteria heading too** (#619), under
   its own heading, or a bold label alone on its line, naming "Test seam", so the review does not
   read it as a criterion. It names the surface the criteria are observed through **as behaviour,

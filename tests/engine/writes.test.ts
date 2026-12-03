@@ -647,6 +647,38 @@ describe("githubReader", () => {
     ]);
   });
 
+  it("reads every page of a pull request's threads, with whether each is resolved and its first comment's body (#919)", async () => {
+    const { transport, sent } = recording((s) => {
+      const after = "variables" in s ? s.variables["after"] : undefined;
+      return {
+        repository: {
+          pullRequest: {
+            reviewThreads:
+              after === null
+                ? {
+                    nodes: [
+                      { id: "T1", isResolved: false, comments: { nodes: [{ body: "Medium <!-- agent-finding f-1 -->" }] } },
+                      { id: "T2", isResolved: true, comments: { nodes: [{ body: null }] } },
+                    ],
+                    pageInfo: { hasNextPage: true, endCursor: "c1" },
+                  }
+                : { nodes: [{ id: "T3", isResolved: false, comments: { nodes: [] } }], pageInfo: { hasNextPage: false, endCursor: null } },
+          },
+        },
+      };
+    });
+
+    expect(await githubReader(REPO, transport).reviewThreadStates(7)).toEqual([
+      { id: "T1", isResolved: false, opening: "Medium <!-- agent-finding f-1 -->" },
+      { id: "T2", isResolved: true, opening: "" },
+      { id: "T3", isResolved: false, opening: "" },
+    ]);
+    expect(sent.map((s) => ("variables" in s ? s.variables : undefined))).toEqual([
+      { owner: "o", name: "r", number: 7, after: null },
+      { owner: "o", name: "r", number: 7, after: "c1" },
+    ]);
+  });
+
   it("reads every page of a pull request's conversation comments, with their authors and links", async () => {
     const { transport, sent } = recording((s) => {
       const after = "variables" in s ? s.variables["after"] : undefined;

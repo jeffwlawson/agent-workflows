@@ -506,7 +506,8 @@ reviews, fix rounds and a diff of its slice range, and the final review's row; r
 state by every build run, including one that stops, and at every ending of a round; edited in place
 only where a job that runs no toolchain writes exactly what the render would, a building slice's row
 and the final review's, held equal to it by a test; and holding the final review's mark), set off from the summary block by a second rule; and the `Closes` line at the bottom. The status
-line is rendered beside the table on a PRD PR, and by the review's posting job on a regular one. The
+line is rendered beside the table on a PRD PR, and by the review's posting job on a regular one,
+which a fix run that hands the pull request back rewrites to parked, since no review follows it (#919). The
 review writes the summary block and the title, and nothing else in the body: a maintainer's notes outside
 the markers survive every round byte for byte. The rule is **anything pushed since the summary was
 last written rewrites both** (the first build, a maintainer's push, a conflict resolution and a fix

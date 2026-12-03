@@ -104,6 +104,15 @@ export interface WorkflowRun {
 }
 
 /** A comment on a pull request's conversation, as far as a record naming it needs it. */
+/** A review thread as its status is read: whether it is open, and what its first comment says. */
+export interface ReviewThreadState {
+  /** Its node id. */
+  readonly id: string;
+  readonly isResolved: boolean;
+  /** Its first comment's body, `""` where it has none: where a finding's marker sits. */
+  readonly opening: string;
+}
+
 export interface ConversationComment {
   /** Its node id. */
   readonly id: string;
@@ -263,6 +272,12 @@ export interface GitHubReader {
   commitStatuses(sha: string): Promise<readonly CommitStatus[]>;
   /** The node id of every review thread on the pull request: what a thread target is checked against (#403). */
   reviewThreadIds(number: number): Promise<ReadonlySet<string>>;
+  /**
+   * Every review thread on the pull request, with whether it is resolved and
+   * its first comment's body (#919): what a count of the findings still open
+   * is taken from. The body is raw; which marker it carries is the caller's.
+   */
+  reviewThreadStates(number: number): Promise<readonly ReviewThreadState[]>;
   /** Every review on the pull request, oldest first, as the endpoint documents. */
   reviews(number: number): Promise<readonly Review[]>;
   /**
@@ -431,6 +446,27 @@ interface ThreadPage {
 const THREAD_IDS = `query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
     reviewThreads(first:100,after:$after){nodes{id} pageInfo{hasNextPage endCursor}}
+  }}
+}`;
+
+interface ThreadStatePage {
+  readonly repository: {
+    readonly pullRequest: {
+      readonly reviewThreads: {
+        readonly nodes: readonly {
+          readonly id: string;
+          readonly isResolved: boolean;
+          readonly comments: { readonly nodes: readonly { readonly body: string | null }[] };
+        }[];
+        readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null };
+      };
+    };
+  };
+}
+
+const THREAD_STATES = `query($owner:String!,$name:String!,$number:Int!,$after:String){
+  repository(owner:$owner,name:$name){pullRequest(number:$number){
+    reviewThreads(first:100,after:$after){nodes{id isResolved comments(first:1){nodes{body}}} pageInfo{hasNextPage endCursor}}
   }}
 }`;
 
@@ -738,6 +774,18 @@ export const githubReader = (repo: string, transport: Transport): GitHubReader =
         const threads = data.repository.pullRequest.reviewThreads;
         for (const node of threads.nodes) ids.add(node.id);
         if (!threads.pageInfo.hasNextPage || threads.pageInfo.endCursor === null) return ids;
+        after = threads.pageInfo.endCursor;
+      }
+    },
+    reviewThreadStates: async (number) => {
+      const states: ReviewThreadState[] = [];
+      for (let after: string | null = null; ; ) {
+        const data = (await transport.graphql(THREAD_STATES, { owner, name, number, after })) as ThreadStatePage;
+        const threads = data.repository.pullRequest.reviewThreads;
+        states.push(
+          ...threads.nodes.map((node) => ({ id: node.id, isResolved: node.isResolved, opening: node.comments.nodes[0]?.body ?? "" })),
+        );
+        if (!threads.pageInfo.hasNextPage || threads.pageInfo.endCursor === null) return states;
         after = threads.pageInfo.endCursor;
       }
     },

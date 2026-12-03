@@ -987,13 +987,91 @@ describe("the repository's setup, as a phase primitive", () => {
       },
     ]);
   });
+});
 
-  it("is not run by a review, whatever AGENT_SETUP says, as review.yml runs no setup", async () => {
+/**
+ * #940: the review job runs the repository's setup between the budget and
+ * the CI wait, as `review.yml`'s *Install dependencies* step does, so the
+ * review's agent can run the tests a change touches.
+ */
+describe("the worker's review job, and the repository's setup (#940)", () => {
+  const WITH_SETUP: ReviewJob = { ...JOB, variables: { ...JOB.variables, AGENT_SETUP: "npm ci" } };
+
+  it("runs AGENT_SETUP in the sandbox in the checkout, after the checkout and before the runner, which runs in the same checkout", async () => {
     const s = setup();
-    await runJob({ ...JOB, variables: { ...JOB.variables, AGENT_SETUP: "npm ci" } }, s.edges);
+    await runJob(WITH_SETUP, s.edges);
+
+    const checkout = path.join(s.runDir, "checkout");
+    expect(s.sandboxed.map(({ variable, script, dir }) => ({ variable, script, dir }))).toEqual([{ variable: "AGENT_SETUP", script: "npm ci", dir: checkout }]);
+    expect(s.events).toEqual([
+      "read token",
+      "review:gate",
+      "checkout",
+      "review:budget",
+      "sandbox",
+      "ci token",
+      "review:collect-checks",
+      "read token",
+      "review",
+      "resolve token",
+      "review:publish",
+      "review:conclude",
+    ]);
+    expect(s.launched.find(({ subcommand }) => subcommand === "review")?.cwd).toBe(checkout);
+  });
+
+  it("hands the setup no token, and the runner a read token minted after it", async () => {
+    const s = setup();
+    await runJob(WITH_SETUP, s.edges);
+
+    expect(s.asked).toEqual(["read", "ci", "read", "resolve"]);
+    const { signal: _signal, ...handed } = s.sandboxed[0]!;
+    expect(JSON.stringify(handed)).not.toMatch(/-token-/);
+    expect(s.env("review")["GH_TOKEN"]).toBe("read-token-3");
+  });
+
+  it("ends the review as a failure where the setup failed, starts no runner, and tells conclude the setup's reason", async () => {
+    const s = setup(ORDINARY, { setupRun: { exit: 2, output: "npm ERR! missing script\n" } });
+    await runJob(WITH_SETUP, s.edges);
+
+    expect(s.events).not.toContain("review");
+    expect(s.events).not.toContain("review:collect-checks");
+    expect(s.events).not.toContain("review:publish");
+    expect(s.events.at(-1)).toBe("review:conclude");
+    expect(s.env("review:conclude")).toMatchObject({ REVIEW_RESULT: "failure", PROCEED: "true", TIMED_OUT: "false" });
+    expect(s.env("review:conclude")["FAILURE_REASON"]).toMatch(/^The repository's setup \(`AGENT_SETUP`\) exited with status 2\./);
+  });
+
+  it("ends a setup still running at the review's time limit as a timeout, and tells conclude so", async () => {
+    const s = setup(ORDINARY, { minuteMs: 5, setupRun: { hangs: true } });
+    const phases = await runJob(WITH_SETUP, s.edges);
+
+    expect(s.sandboxed).toHaveLength(1);
+    expect(s.sandboxed[0]?.signal.aborted).toBe(true);
+    expect(s.events).not.toContain("review");
+    expect(s.events.at(-1)).toBe("review:conclude");
+    expect(phases.filter(({ outcome }) => outcome === "timed out")).toHaveLength(1);
+    expect(s.env("review:conclude")).toMatchObject({
+      REVIEW_RESULT: "cancelled",
+      TIMED_OUT: "true",
+      TIMEOUT_MINUTES: String(CI_WAIT_SECONDS / 60 + DEFAULT_REVIEW_MINUTES),
+    });
+  });
+
+  it("runs no setup where the gate does not go ahead", async () => {
+    const s = setup({ ...ORDINARY, "review:gate": { files: { "gate.json": { proceed: "false", refusal: "The PR changed.", blocked: "false" } } } });
+    await runJob(WITH_SETUP, s.edges);
 
     expect(s.sandboxed).toEqual([]);
     expect(s.events).not.toContain("sandbox");
+  });
+
+  it("runs no sandbox where AGENT_SETUP is empty and the checkout has no mise.toml, and notes the setup skipped", async () => {
+    const s = setup();
+    const phases = await runJob(JOB, s.edges);
+
+    expect(s.sandboxed).toEqual([]);
+    expect(phases).toContainEqual({ name: SETUP_PHASE, outcome: "skipped: AGENT_SETUP is unset" });
   });
 });
 
@@ -3219,6 +3297,7 @@ describe("the toolchain, before the setup (#822)", () => {
   });
 
   it.each<[string, Job, Readonly<Partial<Record<Subcommand, Canned>>>, Subcommand | undefined]>([
+    ["review", { ...JOB, variables: { ...JOB.variables, AGENT_SETUP: "npm ci" } }, ORDINARY, "review"],
     ["fix", { ...FIX_JOB, variables: { ...FIX_JOB.variables, AGENT_SETUP: "npm ci" } }, FIX_ORDINARY, "fix"],
     ["update-branch", { ...UPDATE_BRANCH_JOB, variables: { ...UPDATE_BRANCH_JOB.variables, AGENT_SETUP: "npm ci" } }, UB_CONFLICTS, "update-branch"],
     ["implement-prd", { ...PRD_JOB, variables: { ...PRD_JOB.variables, AGENT_SETUP: "npm ci" } }, PRD_BUILD, "implement-prd"],

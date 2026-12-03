@@ -4,6 +4,7 @@ import { issueNumber, tolerated } from "../shared/command-helpers.js";
 import type { CommandIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import { clean, onServer, type Allowed } from "../shared/clean.js";
+import { fenced as fence } from "../shared/fence.js";
 import type { InputValues } from "../shared/env.js";
 import { SETUP_CHECK_LABEL } from "../shared/record.js";
 
@@ -147,7 +148,7 @@ const toolchainLine = (inputs: Inputs, limit: string): string => {
     case "not-run":
       return `${named}: not run, since the checkout did not finish.`;
     case "failed":
-      return `${named}: failed${inputs.TOOLCHAIN_EXIT === "" ? ": `mise install` could not be started" : `: \`mise install\` exited with code ${inputs.TOOLCHAIN_EXIT}`}. ${quoted(inputs.TOOLCHAIN_OUTPUT, onServer(inputs.GITHUB_SERVER_URL))}`;
+      return `${named}: failed${inputs.TOOLCHAIN_EXIT === "" ? ", with no exit code from `mise install`; why is below" : `: \`mise install\` exited with code ${inputs.TOOLCHAIN_EXIT}`}. ${quoted(inputs.TOOLCHAIN_OUTPUT, onServer(inputs.GITHUB_SERVER_URL))}`;
   }
 };
 
@@ -174,26 +175,9 @@ const quoted = (output: string, allowed: Allowed): string => {
   return text === "" ? "It wrote no output." : `The end of its output:\n\n${fenced(text)}`;
 };
 
-/**
- * The longest run of backticks a fenced text keeps. Its fence is one longer,
- * and GitHub's renderer mishandles a fence of 256 or more, so a longer run in
- * the text would otherwise close the block and let the rest render.
- */
-const MAX_BACKTICK_RUN = 200;
-
-/**
- * `text`, cleaned already, in a fence indented under its list item: every run
- * of backticks capped at `MAX_BACKTICK_RUN`, with what was removed said after
- * it, and the fence one backtick longer than the longest run left.
- */
-const fenced = (text: string): string => {
-  const capped = text.replace(/`+/g, (run) =>
-    run.length <= MAX_BACKTICK_RUN ? run : `${"`".repeat(MAX_BACKTICK_RUN)} (${run.length - MAX_BACKTICK_RUN} more backticks removed)`,
-  );
-  const longest = Math.max(2, ...[...capped.matchAll(/`+/g)].map(([run]) => run.length));
-  const fence = "`".repeat(longest + 1);
-  return `  ${fence}\n${capped
+/** `text`, cleaned already, in a capped fence (`shared/fence.ts`) indented under its list item. */
+const fenced = (text: string): string =>
+  fence(text)
     .split("\n")
     .map((line) => `  ${line}`)
-    .join("\n")}\n  ${fence}`;
-};
+    .join("\n");

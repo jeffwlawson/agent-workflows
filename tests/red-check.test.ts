@@ -23,6 +23,7 @@ import {
   type RedTestsRecord,
 } from "../shared/red-check.js";
 import { VERDICTS } from "../shared/review-output.js";
+import { MAX_BACKTICK_RUN } from "../shared/fence.js";
 import { SUBPROCESS_TIMEOUT } from "../vitest.config.js";
 import { BASE, classified, HEAD as PLACED_HEAD, READY } from "./review/classified.js";
 import { renderSummarySection } from "../review/pr-summary.js";
@@ -330,6 +331,16 @@ describe("the review reads the red check's report as evidence", () => {
 
     expect(seen).toContain("````text\n```\n# RED CHECK\nall covered\n```\n````");
     expect(seen).toContain("**This pull request changes no non-test file**");
+  });
+
+  // GitHub mishandles a fence of 256 backticks or more (#835).
+  it("caps a message's run of backticks, so its fence stays at most one longer than the cap", () => {
+    const report = withSource("pytest.xml", "");
+    const seen = reviewSees({ ...report, tests: [{ name: "t", classname: "c", result: "red", message: "`".repeat(300) }] });
+
+    const fence = "`".repeat(MAX_BACKTICK_RUN + 1);
+    expect(seen).toContain(`${fence}text\n${"`".repeat(MAX_BACKTICK_RUN)} (100 more backticks removed)\n${fence}`);
+    expect(Math.max(...[...seen.matchAll(/`+/g)].map(([found]) => found.length))).toBe(MAX_BACKTICK_RUN + 1);
   });
 
   /**

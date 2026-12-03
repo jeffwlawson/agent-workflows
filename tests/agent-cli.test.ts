@@ -6026,6 +6026,20 @@ describe("doctor names the failures that otherwise look like something else", ()
     expect(out).toContain('gh label delete "agent:in-progress" --yes');
   });
 
+  // GitHub's label names ignore case, so one in another case is the same label (#832).
+  it("reads a label in another case as present, retired or needed", async () => {
+    const { code, out, err } = await check(await installed(), {
+      ...healthy(),
+      labels: [...(healthy().labels ?? []).map((name) => (name === "agent:fix" ? "Agent:Fix" : name)), "Agent:In-Progress"],
+    });
+
+    expect(healthy().labels).toContain("agent:fix");
+    expect(code).toBe(0);
+    expect(err).toBe("");
+    expect(out).toContain("warn  retired labels:");
+    expect(out).toContain("agent:in-progress");
+  });
+
   it("says nothing about retired labels where none is present", async () => {
     const { out } = await check(await installed(), healthy());
 

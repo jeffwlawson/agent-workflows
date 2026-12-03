@@ -4873,11 +4873,11 @@ failure of the command itself writes `failure_reason.txt`, as every subcommand d
 | `CHECKOUT_RESULT` | required | | How the checkout ended: `passed`, `failed` or `timed-out`. |
 | `CHECKOUT_REASON` | optional | `""` | Why the checkout failed. |
 | `TOOLCHAIN_RESULT` | required | | How the toolchain step (`mise install` from `mise.toml`, #822) ended: `passed`, `failed`, `timed-out`, `skipped` (no `mise.toml`) or `not-run`. |
-| `TOOLCHAIN_EXIT` | optional | `""` | Its exit code, where it failed. Empty where it could not be started, mise missing from the box among them. |
-| `TOOLCHAIN_OUTPUT` | optional | `""` | The end of its output, raw and redacted, or why it could not be started. |
+| `TOOLCHAIN_EXIT` | optional | `""` | Its exit code, where it failed. Empty where it could not be started, mise missing from the box among them, or where it installed and what `mise bin-paths` wrote could not be read (#838). |
+| `TOOLCHAIN_OUTPUT` | optional | `""` | The end of its output, raw and redacted, or why it gave no exit code. |
 | `SETUP_RESULT` | required | | How `AGENT_SETUP` ended: `passed`, `failed`, `timed-out`, `unset` or `not-run`. |
 | `SETUP_EXIT` | optional | `""` | Its exit code, where it failed. Empty where it could not be started. |
-| `SETUP_OUTPUT` | optional | `""` | The end of its output, raw and redacted, or why it could not be started. |
+| `SETUP_OUTPUT` | optional | `""` | The end of its output, raw and redacted, or why it gave no exit code. |
 | `VERIFY_RESULT` | required | | How `AGENT_VERIFY` ended, as `SETUP_RESULT`. |
 | `VERIFY_EXIT` | optional | `""` | As `SETUP_EXIT`, for the verify command. |
 | `VERIFY_OUTPUT` | optional | `""` | As `SETUP_OUTPUT`, for the verify command. |

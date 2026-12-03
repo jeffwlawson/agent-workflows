@@ -21,7 +21,7 @@ import {
   type InstalledCaller,
 } from "./callers.js";
 import { labelCommand, labelDeleteCommand, labelSpecsFor } from "./init.js";
-import { RETIRED_LABELS, TRIGGER_LABELS, type LabelSpec } from "../shared/loop-labels.js";
+import { RETIRED_LABELS, sameLabelName, TRIGGER_LABELS, type LabelSpec } from "../shared/loop-labels.js";
 import {
   asVisibility,
   policyBody,
@@ -1500,7 +1500,9 @@ const labelFindings = (needed: readonly LabelSpec[], labels: readonly string[] |
       fix: `Create them by hand:\n       ${needed.map(labelCommand).join("\n       ")}`,
     });
   } else {
-    const absent = needed.filter((label) => !labels.includes(label.name));
+    // GitHub's label names ignore case (#832), so `Agent:Fix` is `agent:fix`.
+    const present = (name: string): boolean => labels.some((label) => sameLabelName(label, name));
+    const absent = needed.filter((label) => !present(label.name));
     if (absent.length > 0) {
       findings.push({
         severity: "error",
@@ -1516,7 +1518,7 @@ const labelFindings = (needed: readonly LabelSpec[], labels: readonly string[] |
     // A label the loop retired (#236) breaks nothing by being there, so this
     // is a thing to know rather than a failure. `init` deletes one nothing
     // open carries; one still here is either in use or from before `init` ran.
-    const retired = RETIRED_LABELS.filter((name) => labels.includes(name));
+    const retired = RETIRED_LABELS.filter(present);
     if (retired.length > 0) {
       findings.push({
         severity: "warning",

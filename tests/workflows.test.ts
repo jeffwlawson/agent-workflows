@@ -36,6 +36,7 @@ import {
   ORCHESTRATOR_VARIABLE,
   PRD_BRANCH_PREFIX,
   prdBranch,
+  prdBranchParent,
   PROGRESS_END,
   PROGRESS_START,
   RESCUE_REF_PREFIX,
@@ -1847,12 +1848,11 @@ describe("agent-review tells a slice round from the final review on a PRD PR", (
    * `tests/review/gate.test.ts`.
    */
   it("recognises a PRD PR by the prefix implement-prd names its branch with, and nothing else", () => {
-    const prefix = /^agent\/prd-(\d+)-/;
-
     expect(prdBranch(171, "PRD slice PRs")).toBe("agent/prd-171-prd-slice-prs");
-    expect(runner()).toContain("/^agent\\/prd-(\\d+)-/");
-    expect(prefix.test("agent/issue-179-integration-review")).toBe(false);
-    expect(prefix.test("agent/prd-171-prd-slice-prs")).toBe(true);
+    // One reader of a PRD branch's parent (#644).
+    expect(runner()).toContain("prdBranchParent(BRANCH)");
+    expect(prdBranchParent("agent/issue-179-integration-review")).toBeUndefined();
+    expect(prdBranchParent("agent/prd-171-prd-slice-prs")).toBe(171);
     expect(PRD_BRANCH_PREFIX).toBe("agent/prd-");
     expect(jobOf(REVIEW).env?.["BRANCH"]).toBe("${{ github.event.pull_request.head.ref }}");
   });

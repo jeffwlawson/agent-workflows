@@ -642,6 +642,15 @@ export const branchIssue = (branch: string): number | undefined => {
 };
 
 /**
+ * The parent of a PRD branch, `agent/prd-<parent>-<slug>`, read off its name;
+ * undefined for any other branch, an issue branch included, and for a parent
+ * with a leading zero, as `branchIssue` reads it. The one reader of a PRD
+ * branch's parent (#644).
+ */
+export const prdBranchParent = (branch: string): number | undefined =>
+  branch.startsWith(PRD_BRANCH_PREFIX) ? branchIssue(branch) : undefined;
+
+/**
  * The PRD branch a chain's first run names for parent `parent`, its slug from
  * `title` as `issueBranch`'s is. Only ever the name of a branch that does not
  * exist yet: a chain already started is found by `prdBranchStem`.

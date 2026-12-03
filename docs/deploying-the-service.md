@@ -818,8 +818,8 @@ its order and under its conditions (spec §6 for `implement.yml`, §7 for `imple
 `fix.yml`, §10 for `update-branch.yml`, §11 for `follow-ups.yml`), each a child process of the worker's own
 install, with an environment built from its declaration in the contract and the host's `PATH`,
 `HOME` and `LANG`, and nothing else of the worker's. Not run, at this release: the red check. The
-repository's setup is run by a fix job, an implement job, on either path where it builds, and an update-branch job whose merge
-conflicted, before its runner, and not by a review, as on Actions.
+repository's setup is run by a review job, a fix job, an implement job, on either path where it builds, and an update-branch job whose merge
+conflicted, before its runner, as on Actions.
 
 The fix-round budget is the repository's `AGENT_MAX_FIX_ROUNDS`, read as on Actions: a review
 asking for changes under a budget with a round left adds `agent:fix`, which the dispatcher answers
@@ -984,7 +984,7 @@ answers. It changes nothing and prints no secret. `runs.sh` on the box says how 
 every repository the service serves (*The upgrade routine*, below).
 
 Every phase has a time limit, as every job on Actions does, so a hung agent cannot hold the queue.
-The gate, the checkout, the budget, the CI wait and the runner share the review's: 15 minutes of CI
+The gate, the checkout, the budget, the setup, the CI wait and the runner share the review's: 15 minutes of CI
 wait plus `AGENT_REVIEW_TIMEOUT_MINUTES` (5 where unset). `review:publish` and `review:conclude`
 get 10 minutes each, and `review:advance` 5. A phase still running at its limit is ended, with every process it started,
 and the pull request's ending says the review timed out. A fix job's gate gets 15 minutes; the
@@ -1027,7 +1027,8 @@ worker hands it to the sandbox's shell through the environment, as written, and 
 into a command line. Unset or empty, the setup is skipped. A fix job runs it after `fix:prepare`
 and before its runner, an implement job after `implement:prepare`, or after
 `implement-prd:prepare` on the PRD path, and an update-branch job after `update-branch:prepare`, only where its merge
-conflicted; a review runs none, as `review.yml` runs none; a setup check runs it after its
+conflicted; a review after `review:budget` and before the CI wait, as `review.yml`'s *Install
+dependencies* step does (#940); a setup check runs it after its
 checkout, and the verify command after it ([*The setup check*](#the-setup-check)). A setup that fails starts no
 runner, and the round's failure comment quotes the end of its output.
 
@@ -1072,8 +1073,8 @@ python = "3.12"
 node = "22"
 ```
 
-Every job that runs the setup (fix, update-branch on a conflict, implement, implement-prd and the
-setup check) runs a **`toolchain`** phase right before it: `mise install`, with the box's mise, in
+Every job that runs the setup (review, fix, update-branch on a conflict, implement, implement-prd
+and the setup check) runs a **`toolchain`** phase right before it: `mise install`, with the box's mise, in
 the sandbox the setup gets, in the checkout at the agent's path, with no token and the proxy its
 only way out, under the setup's own time limit. It is logged to the run's `logs/toolchain.log`
 and named in the run's summary. mise's data directory is `.agent-toolchain` in the checkout,

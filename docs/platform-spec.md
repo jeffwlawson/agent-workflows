@@ -2328,7 +2328,9 @@ text, and `review:publish` and `review:advance` write every final string from th
 > asks the dispatcher for a `read` token and runs `review:gate` with the head commit, state and
 > merged flag the label's event carried, and the repository's variables. Where the gate went ahead
 > it checks out the settled commit as `BRANCH`, fetches `BASE_REF` and the repository's tags, the token passed with each
-> fetch and never stored in the checkout, then runs `review:budget`, and `review:collect-checks`
+> fetch and never stored in the checkout, then runs `review:budget`, the toolchain and the
+> repository's setup, `AGENT_SETUP`, in the bwrap sandbox in the checkout with no token, as the
+> review job's *Install dependencies* step runs the caller's `setup:` (#940), and `review:collect-checks`
 > with a `ci` token, `read`'s permissions with Actions: read for the failed runs' logs (#632), or
 > the gate's `read` token where that is refused, and the runner, in the sandbox its settings name, with a fresh `read` token as `GH_TOKEN`. Where the
 > review finished it asks for a `resolve` token, `write`'s permissions with Contents: write, without
@@ -2354,8 +2356,8 @@ text, and `review:publish` and `review:advance` write every final string from th
 >   `GITHUB_RUN_ID` are unset, and so is `SELF_RUN_ID`.
 > - **The download is a success** wherever the review finished: the hand-over is on the worker's
 >   disk, and there is nothing to fetch.
-> - **The time limits are the jobs'.** The gate, the checkout, the budget, the CI wait and the
->   runner share the review's time limit, the CI wait plus `AGENT_REVIEW_TIMEOUT_MINUTES`, as the
+> - **The time limits are the jobs'.** The gate, the checkout, the budget, the setup, the CI wait
+>   and the runner share the review's time limit, the CI wait plus `AGENT_REVIEW_TIMEOUT_MINUTES`, as the
 >   review job's `timeout-minutes` does, and `review:publish` and `review:conclude` get the posting
 >   job's 10 minutes each, and `review:advance` the advance job's 5. A phase still running at its
 >   limit is ended with every process it started. One of the review's is then `REVIEW_RESULT`
@@ -2363,7 +2365,8 @@ text, and `review:publish` and `review:advance` write every final string from th
 >   timeout; a publish ended so is `PUBLISH_OUTCOME` `cancelled`.
 > - **The failures are the reusable's.** Conclude runs however the phases before it ended and is
 >   told each one's real outcome: a runner that failed is `REVIEW_RESULT` `failure` with the
->   `FAILURE_REASON` its `failure_reason.txt` gave; a `read` token not granted is a review that
+>   `FAILURE_REASON` its `failure_reason.txt` gave; a setup that failed is `REVIEW_RESULT` `failure`
+>   with the setup's reason as `FAILURE_REASON`, and no runner starts; a `read` token not granted is a review that
 >   failed, saying so; neither a `resolve` nor a `write` token granted for publish is `MINT_OUTCOME` `failure`; a
 >   publish that failed is `PUBLISH_OUTCOME` `failure`. Where no token is granted to conclude
 >   either, nothing can write to the pull request, and the worker's log says why the run ended.
@@ -2371,8 +2374,7 @@ text, and `review:publish` and `review:advance` write every final string from th
 >   a summary of the job, each phase's outcome and each subcommand's environment, with every token
 >   redacted.
 >
-> Not run: the red check, so `RED_CHECK_CONFIGURED` is unset; the repository's own install and
-> setup commands, so the agent reviews a checkout without its dependencies.
+> Not run: the red check, so `RED_CHECK_CONFIGURED` is unset.
 
 ### `review:gate`
 

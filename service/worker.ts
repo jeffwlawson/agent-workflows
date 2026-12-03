@@ -1134,26 +1134,31 @@ const shownOf = (job: Job): { readonly title?: string; readonly branch?: string 
  * under its conditions, which the `Actions orchestrator:` blocks of spec §8
  * describe.
  *
- * 1. A `read` token, then `review:gate`. Where it does not go ahead, on to 6.
+ * 1. A `read` token, then `review:gate`. Where it does not go ahead, on to 7.
  * 2. The checkout of the commit the gate settled, as `BRANCH`, with the base.
  * 3. `review:budget`, with the budget the gate settled from `AGENT_MAX_FIX_ROUNDS`.
- *    The runner, in 5, is handed the threshold it settled from `AGENT_FIX_MIN_SEVERITY`.
- * 4. A `ci` token, then `review:collect-checks`, whose failure the review
+ *    The runner, in 6, is handed the threshold it settled from `AGENT_FIX_MIN_SEVERITY`.
+ * 4. The repository's setup, through `setup`: the toolchain from `mise.toml`,
+ *    then `AGENT_SETUP`, in the sandbox, in the checkout, with no token, as
+ *    the review job's *Install dependencies* step runs the caller's `setup:`
+ *    (#940). A failed setup fails the review with its reason, and the runner
+ *    does not start.
+ * 5. A `ci` token, then `review:collect-checks`, whose failure the review
  *    reads as checks unknown. Where the `ci` token is refused, it reads with
  *    the gate's `read` token, without the failed runs' logs.
- * 5. A fresh `read` token, then the runner, with it as `GH_TOKEN`.
- * 6. A `resolve` token, then `review:publish`, where the review finished:
+ * 6. A fresh `read` token, then the runner, with it as `GH_TOKEN`.
+ * 7. A `resolve` token, then `review:publish`, where the review finished:
  *    `write`'s permissions and Contents: write, without which a thread on a
  *    pull request a person opened cannot be resolved (#571). Where it is
  *    refused, a `write` token instead: the review posts, and the threads it
  *    found fixed stay open and are listed so.
- * 7. Publish's token, `resolve` or the `write` it fell back to, where
+ * 8. Publish's token, `resolve` or the `write` it fell back to, where
  *    publish got one, or else a fresh `write` token, then `review:conclude`,
  *    however the phases before it ended, told how each did. Conclude marks a
  *    finished review's pull request ready, which needs Contents: write as
  *    well (#904): with the `write` fallback the ready mark is refused, and
  *    conclude warns so and runs on.
- * 8. On a PRD pull request, where the gate went ahead, the head did not
+ * 9. On a PRD pull request, where the gate went ahead, the head did not
  *    move and conclude does not say the review resumes after the plan's
  *    usage limit, a `write` token and `review:advance`, told how the review
  *    and the posting ended.
@@ -1165,13 +1170,13 @@ const shownOf = (job: Job): { readonly title?: string; readonly branch?: string 
  * log, since nothing on the pull request will say it.
  *
  * **Every phase has a time limit**, as every job on Actions does. Phases 1 to
- * 5 share the review's, its CI wait plus `AGENT_REVIEW_TIMEOUT_MINUTES`
+ * 6 share the review's, its CI wait plus `AGENT_REVIEW_TIMEOUT_MINUTES`
  * (`reviewTimeLimit`), and one still running at it is ended and told to
  * conclude as a timeout. Publish and conclude get `POSTING_MINUTES` each, and
  * advance `ADVANCE_MINUTES`.
  */
 const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phase[]> => {
-  const { note, limit, outputDir, checkout, ask, run, runAgent, done } = startRun(job, edges);
+  const { note, limit, outputDir, checkout, ask, run, runAgent, setup, done } = startRun(job, edges);
 
   /** What every phase of this job is told: the pull request, and the loop's account, the App's login (spec §4.1). */
   const common = {
@@ -1197,8 +1202,8 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   };
 
   // The review job's time limit, `review.yml`'s `time-limit` sum, over the
-  // phases that job runs: the gate, the checkout, the budget, the CI wait and
-  // the runner. A phase still running at it is ended, and conclude is told
+  // phases that job runs: the gate, the checkout, the budget, the setup, the
+  // CI wait and the runner. A phase still running at it is ended, and conclude is told
   // the review timed out, so a hung agent neither holds the queue nor leaves
   // the pull request without an ending.
   const minutes = reviewTimeLimit(job.variables.AGENT_REVIEW_TIMEOUT_MINUTES);
@@ -1237,8 +1242,9 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   const proceeds = read !== undefined && review.result === "success" && gate["proceed"] === "true";
   const sha = gate["sha"] ?? "";
 
-  // 2 to 5: the checkout, the budget, the CI wait and the runner, each only
-  // where everything before it succeeded, as the review job's steps run.
+  // 2 to 6: the checkout, the budget, the setup, the CI wait and the runner,
+  // each only where everything before it succeeded, as the review job's
+  // steps run.
   let budget: Readonly<Record<string, string>> = {};
   let verdict: Readonly<Record<string, string>> = {};
   let reviewDir = outputDir("review");
@@ -1283,6 +1289,15 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
     if (counted.timedOut) timedOut();
     else if (!counted.ok) failed(reason(counted.dir, "failure_reason.txt"));
   }
+  // The toolchain and the repository's setup, with no token, as the review
+  // job's *Install dependencies* step runs the caller's `setup:` before the
+  // agent starts, so the agent can run the tests a change touches (#940). A
+  // failed one fails the job, as that step does, and the runner never starts.
+  if (proceeds && review.result === "success") {
+    const set = await setup(job.variables.AGENT_SETUP, reviewLimit.signal);
+    if (set.timedOut) timedOut();
+    else if (!set.ok) failed(set.failureReason ?? "The repository's setup (`AGENT_SETUP`) failed.");
+  }
   if (proceeds && read !== undefined && review.result === "success") {
     // Its failure fails nothing: the runner reads checks it has no word for
     // as unknown, as on Actions, where the step continues on error. It reads
@@ -1301,8 +1316,9 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
     if (checks.timedOut) timedOut();
   }
   // The runner gets a `read` token of its own, minted as it starts: one
-  // installation token lasts an hour, and the CI wait before it can take a
-  // quarter of that, so the gate's could expire while the agent still reads.
+  // installation token lasts an hour, and the setup and the CI wait before it
+  // can take much of that, so the gate's could expire while the agent still
+  // reads.
   const runnerToken = proceeds && review.result === "success" ? await ask("read") : undefined;
   if (proceeds && review.result === "success" && runnerToken === undefined) {
     failed("The service's dispatcher granted no token for the review to read the pull request with.");
@@ -1334,7 +1350,7 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   }
   reviewLimit.clear();
 
-  // 6. The posting phase's token, then publish, only where the review
+  // 7. The posting phase's token, then publish, only where the review
   // finished. There is nothing to download: the hand-over is on this disk,
   // so the download the reusable's posting job makes is always a success.
   // Publish is handed `resolve`, the one phase that resolves threads, and
@@ -1377,7 +1393,7 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
     }
   }
 
-  // 7. Conclude, however the run ended. It writes, so it needs a token that
+  // 8. Conclude, however the run ended. It writes, so it needs a token that
   // writes even where publish never asked for one, and publish's where it
   // got one: `resolve`, so the ready mark can be made (#904).
   const concluding = posting ?? (await ask("write"));
@@ -1423,7 +1439,7 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   concludeLimit.clear();
   const ended = decisions(concluded.dir, "ended.json");
 
-  // 8. The PRD chain's advance, on a PRD pull request only, where the gate
+  // 9. The PRD chain's advance, on a PRD pull request only, where the gate
   // went ahead, since a refusal ended no round, and where the head did not
   // move, since the review of the new head decides. Every job is from this
   // repository: the dispatcher refuses a fork.

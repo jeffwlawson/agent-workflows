@@ -11,7 +11,8 @@ import type { Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import type { InputValues } from "../../shared/env.js";
 import { renderPrdStatus, renderProgressList, statusBlock } from "../../shared/progress-list.js";
-import { BLOCKED_LABEL, CATCH_UP_TRAILER, catchUpMessage, IMPLEMENT_LABEL, SLICE_TRAILER } from "../../shared/record.js";
+import { BLOCKED_LABEL, CATCH_UP_TRAILER, catchUpMessage, IMPLEMENT_LABEL, SLICE_TRAILER, withoutStagedSection } from "../../shared/record.js";
+import { UNSTAGED_STOP } from "../../shared/staging.js";
 import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
 import { sliceRanges } from "../../shared/slice-ranges.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
@@ -195,6 +196,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   SUB: String(SUB),
   BASE_SHA: tip,
   MERGED: "",
+  APPROVED: "",
   GATE_RESULT: "success",
   GATE_REASON: "",
   CATCH_UP_RESULT: "success",
@@ -1034,4 +1036,64 @@ describe("implement-prd:conclude ends a build the plan's usage limit stopped (#6
     },
     CEILING,
   );
+});
+
+/**
+ * #928: a slice publish staged for approval, shown on the PRD under an
+ * opening that names no protected path, as `implement:conclude` shows a
+ * change; #931: one that could not be staged either names its paths only in
+ * the part no agent is handed; and an approval, which ran no catch-up and no
+ * agent, ends as a run that finished.
+ */
+describe("implement-prd:conclude shows a staged slice", () => {
+  const STAGED = `refs/agent-staged/prd-${PARENT}`;
+  const SHA = "d".repeat(40);
+  const stoppedInPublish = () => INPUTS({ PUBLISH_OUTCOME: "failure" });
+
+  it("lists the file, links the compare view, says how to approve and what that does, and ends in the marker", async () => {
+    put("publish", "published.json", {
+      pushed: false,
+      requested: false,
+      handedOver: false,
+      staged: { sha: SHA, ref: STAGED, files: [{ path: ".github/workflows/ci.yml", added: 1, removed: 0 }], diff: "+on: push\n" },
+    });
+    put("publish", "failure_reason.txt", `The agent's commits change protected paths, \`.github/workflows/ci.yml\`, so nothing was pushed. Sub-issue #${SUB}'s slice is staged for approval, as said below.`);
+
+    await run(stoppedInPublish());
+
+    const body = comment();
+    expect(body).toMatch(/^\*\*`agent:implement` stopped:\*\* Nothing was pushed: the change waits for a maintainer's approval, as said below\./);
+    expect(body).toContain(`as commit \`${SHA.slice(0, 7)}\` on \`${STAGED}\` ([compare](${SERVER}/${REPO}/compare/${tip}...${SHA}))`);
+    expect(body).toContain(`add \`agent:allow-protected\`, then \`agent:implement\`. That pushes exactly commit \`ddddddd\` and runs no agent, then pushes it to the PRD branch as sub-issue #${SUB}'s slice and asks for its review`);
+    expect(body.trimEnd().endsWith(`<!-- agent:staged ${SHA} -->`)).toBe(true);
+    const handed = withoutStagedSection(body);
+    for (const named of [".github/", ".claude", "protected", "allow-protected", "agent-staged"]) expect(handed, named).not.toContain(named);
+  }, CEILING);
+
+  it("names no protected path in what an agent is handed where the slice could not be staged either", async () => {
+    const paths = [".github/workflows/ci.yml", ".github/actions/a/action.yml", ".claude/settings.json"];
+    put("publish", "published.json", { pushed: false, requested: false, handedOver: false });
+    put(
+      "publish",
+      "failure_reason.txt",
+      `${UNSTAGED_STOP} The agent's commits change protected paths, ${paths.map((p) => `\`${p}\``).join(", ")}, so nothing was pushed. It could not be staged for approval either: GitHub refused the push to \`${STAGED}\`.`,
+    );
+
+    await run(stoppedInPublish());
+
+    const body = comment();
+    for (const file of paths) expect(body, file).toContain(file);
+    const handed = withoutStagedSection(body);
+    expect(handed).toContain(UNSTAGED_STOP);
+    for (const named of [...paths, ".github/", ".claude", "protected", "allow-protected", "agent-staged"]) expect(handed, named).not.toContain(named);
+  }, CEILING);
+
+  it("ends an approval that pushed as a finished run, though no catch-up and no agent ran", async () => {
+    put("publish", "published.json", { pushed: true, head: SHA, pr: PRD_PR, requested: true, handedOver: false });
+
+    await run(INPUTS({ APPROVED: SHA, BASE_SHA: "", CATCH_UP_RESULT: "skipped", AGENT_RESULT: "skipped", DOWNLOAD_OUTCOME: "skipped" }));
+
+    expect(writes()).toEqual([`workflow removeLabel ${IMPLEMENT_LABEL}`]);
+    expect(comments()).toEqual([]);
+  }, CEILING);
 });

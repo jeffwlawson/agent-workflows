@@ -12,11 +12,11 @@ import { MAX_OUT_OF_SCOPE_NOTES, renderOutOfScopeNote } from "../shared/fix-note
 import { MAX_TOP_LEVEL_COMMENTS, renderConversationOutcomes, renderTopLevelComment } from "../shared/fix-output.js";
 import { choice, json, list, matching, object, optional, NO_TEXT, readDirectory, target, text, type Parser } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
-import { FIX_LABEL, fixStagedRef, PRD_BRANCH_PREFIX, REVIEW_LABEL } from "../shared/record.js";
+import { FIX_LABEL, fixStagedRef, PRD_BRANCH_PREFIX, pullRequestStagedRefs, REVIEW_LABEL } from "../shared/record.js";
 import { headed, ROUND_HEADER } from "../shared/round-header.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 import { checkRescueRef } from "../shared/rescue.js";
-import { deleteStaged, fetchStaged, refusedSentence, stageChange, useUpGrant, type Staged } from "../shared/staging.js";
+import { clearStaged, deleteStaged, expireStaged, fetchStaged, refusedSentence, stageChange, useUpGrant, type Staged } from "../shared/staging.js";
 
 type Declared = (typeof COMMANDS)["fix:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -189,8 +189,10 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   }
 
   // Step 4: a run that succeeded leaves no rescue ref behind (#303),
-  // whether it resumed from it or set it aside.
+  // whether it resumed from it or set it aside, and no staged change (#928):
+  // it ended well without staging, which declines what an earlier run staged.
   await deleteRescue(io, workflow, rescueRef);
+  await clearStaged(io.github, loop, pullRequestStagedRefs(pr));
 
   // Step 5: a reply in every thread the agent reported on, resolving **none**
   // of them (#111, and #109 decision 1). A thread closes when a review has read
@@ -302,9 +304,18 @@ const approve = async (inputs: Inputs, io: Io, pr: number, started: string, resc
     throw new Error(`Couldn't tell whether the approved commit builds on the PR's head, so nothing was pushed: ${describe(error)}`, { cause: error });
   }
   if (!builds) {
-    throw new Error(
-      `PR #${pr}'s head moved since the protected change was staged, so the approved commit \`${tip.slice(0, 7)}\` was not pushed over it. Remove \`agent:allow-protected\` and add \`${FIX_LABEL}\` to have the agent work from the head as it is now.`,
-    );
+    // Never pushable now, so it ends here (#928).
+    const { loop, workflow } = io.writers({ deleteRef: 1, removeLabel: 1 });
+    return await expireStaged({
+      loop,
+      workflow,
+      ref,
+      sha: tip,
+      item: pr,
+      where: `PR #${pr}`,
+      trigger: FIX_LABEL,
+      moved: `PR #${pr}'s head moved since the protected change was staged, so the approved commit \`${tip.slice(0, 7)}\` was not pushed over it.`,
+    });
   }
   await checkStaged(io.git, tip, [started], closedBy((await read(`PR #${pr}'s body`, () => io.github.issueBody(pr))).body, inputs.GH_REPO));
 
@@ -332,6 +343,8 @@ const approve = async (inputs: Inputs, io: Io, pr: number, started: string, resc
   }
   await useUpGrant(workflow, pr, `PR #${pr}`);
   await deleteStaged(loop, ref, tip);
+  // A resolution staged on the same branch builds on the head this replaced (#928).
+  await clearStaged(io.github, loop, pullRequestStagedRefs(pr).filter((other) => other !== ref));
   await deleteRescue(io, workflow, rescueRef, tip);
   await requestReview(inputs, io, pr, loop, workflow, state.head);
 };
@@ -455,7 +468,7 @@ const requestReview = async (
 
 /**
  * What `fix:publish` may write, and how many of each (ADR 0005): one push,
- * one rescue deletion and, on an approval, the staged ref's; a reply per
+ * one rescue deletion and the pull request's two staged refs' (#928); a reply per
  * thread on the pull request, and no resolve; a comment each for the rescue
  * note, the nothing-to-do note, the conversation record and the note that no
  * review will start, and the runner's caps of top-level comments and notes;
@@ -464,7 +477,7 @@ const requestReview = async (
  */
 const limits = (threads: number): Limits => ({
   pushRef: 1,
-  deleteRef: 2,
+  deleteRef: 3,
   reply: threads,
   comment: 4 + MAX_TOP_LEVEL_COMMENTS + MAX_OUT_OF_SCOPE_NOTES,
   removeLabel: 3,

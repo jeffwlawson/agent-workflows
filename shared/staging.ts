@@ -1,16 +1,19 @@
 /**
- * A refused protected change, staged for a maintainer's approval (#903).
+ * A refused protected change, staged for a maintainer's approval (#903, #928).
  *
  * Without `agent:allow-protected`, publish refuses commits that change a
- * protected path (`shared/protected-paths.ts`). `implement` and `fix` then
- * stage them: the commit is pushed to a ref of its own under
+ * protected path (`shared/protected-paths.ts`). `implement`, `fix`,
+ * `update-branch` (a resolution) and `implement-prd` (a slice) then stage
+ * them: the commit is pushed to a ref of its own under
  * `refs/agent-staged/`, which fires no workflow, and the stop comment shows the
  * protected change and records the commit in a marker. A person with write
  * access approves it by adding `agent:allow-protected` and then the trigger
  * label: the gate finds the staged commit the comment recorded, the agent's
  * job is skipped, and publish pushes exactly that commit, under the usual
  * lease and every check but the protected one, and carries on as the run that
- * staged it would have.
+ * staged it would have. The flag has to be added after that comment, and a
+ * staged change ends rather than block its item (`expireStaged`,
+ * `clearStaged`).
  *
  * The agent never hears of any of it: no prompt names a protected path.
  */
@@ -93,7 +96,7 @@ export const stageChange = async (opts: {
 }): Promise<Staged> => {
   const { git, github, loop, ref, from, refused } = opts;
   const unstaged = (why: string, cause?: unknown): Error =>
-    new Error(`${refusedSentence(refused)} It could not be staged for approval either: ${why}`, { cause });
+    new Error(`${UNSTAGED_STOP} ${refusedSentence(refused)} It could not be staged for approval either: ${why}`, { cause });
 
   let counts: readonly LineCount[];
   let diff: string | undefined;
@@ -141,6 +144,73 @@ export const refusedSentence = (refused: ProtectedChange): string =>
  * which says the rest, is cut out first (`withoutStagedSection`).
  */
 export const STAGED_STOP = "Nothing was pushed: the change waits for a maintainer's approval, as said below.";
+
+/**
+ * How publish's reason opens where a refused protected change could not be
+ * staged either (#931), and what a stop comment's opening says of it: that a
+ * protected change was refused, and nothing more. The rest of the reason,
+ * which names each protected path and the staged ref, goes in a section
+ * `withoutStagedSection` cuts out (`stopParts`), so no agent is handed it.
+ */
+export const UNSTAGED_STOP = "Nothing was pushed: the agent's commits make a change only a maintainer can allow, and it could not be staged for approval, as said below.";
+
+/**
+ * How the gate's reason opens where a change is staged and this run was not
+ * taken as its approval (#928): who added the flag, when, or what the stop
+ * comment showed. The rest names the flag and the staged ref.
+ */
+export const UNAPPROVED_STOP = "Nothing was started: a change waits for a maintainer's approval, and this run was not taken as one, as said below.";
+
+/** How the gate's reason opens where what an approval needs could not be read (#928). The rest names the flag or the staged ref. */
+export const APPROVAL_UNREAD_STOP = "Nothing was started: whether this run approves a change that waits for a maintainer could not be read, as said below.";
+
+/**
+ * How publish's reason opens where an approved change was not pushed (#928):
+ * it was not the commit approved, could not be fetched, or no longer builds on
+ * the branch (`expireStaged`). The rest names the staged ref and the flag.
+ */
+export const APPROVAL_UNPUSHED_STOP = "Nothing was pushed: the change a maintainer approved could not be pushed, as said below.";
+
+/**
+ * Every opening a reason naming the flag, the staged ref or a protected path
+ * starts with (#931, #928), with what `stopParts` adds below the rest of it.
+ * The opening is all an agent is handed of such a reason.
+ */
+const HELD_BACK: readonly (readonly [opening: string, after: string])[] = [
+  [
+    UNSTAGED_STOP,
+    `\n\nNothing is staged, so there is nothing to approve: add \`${ALLOW_PROTECTED_LABEL}\` before the trigger label to let the next run push its protected change, or add the trigger label alone to have it staged for your approval.`,
+  ],
+  [UNAPPROVED_STOP, ""],
+  [APPROVAL_UNREAD_STOP, ""],
+  [APPROVAL_UNPUSHED_STOP, ""],
+];
+
+/** `details` under `opening`, one of `HELD_BACK`'s, as a reason `stopParts` splits. */
+const heldBack = (opening: string, details: string): string => `${opening} ${details}`;
+
+/**
+ * **A stop comment's reason, split where an agent may be handed it** (#903,
+ * #931): the opening, which agents read, and the section after it, which they
+ * never do. With `section`, the staged section of a change publish staged, the
+ * opening is `STAGED_STOP`. With a reason opening with one of `HELD_BACK`'s
+ * sentences, `UNSTAGED_STOP` for a change that could not be staged, or a
+ * refused or failed approval's (#928), the opening is that sentence alone, and
+ * the rest of the reason, naming the paths, the flag or the staged ref, goes
+ * below it after `STAGED_SECTION_START`, which `withoutStagedSection` cuts to
+ * the end of the comment. Any other reason is the opening, with nothing below.
+ * A gate that posts its own refusal splits it here too.
+ *
+ * `shown` is what goes at the end of the comment, `""` or a section with a
+ * newline either side, so `BODY_LIMIT - shown.length` is what the rest may fill.
+ */
+export const stopParts = (reason: string, section?: string): { readonly opening: string; readonly shown: string } => {
+  if (section !== undefined) return { opening: STAGED_STOP, shown: `\n${section}\n` };
+  const held = HELD_BACK.find(([opening]) => reason.startsWith(opening));
+  if (held === undefined) return { opening: reason, shown: "" };
+  const [opening, after] = held;
+  return { opening, shown: `\n${STAGED_SECTION_START}\n${reason.slice(opening.length).trim()}${after}\n` };
+};
 
 /** What a stop comment says of a staged change, beside what the run staged. */
 export interface StagedComment {
@@ -193,8 +263,9 @@ export const stagedSection = ({ reason, staged, trigger, then, compare }: Staged
     ...(staged.diff === undefined
       ? [compare === undefined ? "The protected part of the diff is too long to show here." : "The protected part of the diff is too long to show here; the compare link shows it.", ""]
       : [fenced(staged.diff, "diff"), ""]),
-    `**To approve it**, add \`${ALLOW_PROTECTED_LABEL}\`, then \`${trigger}\`. That pushes exactly commit \`${short}\` and runs no agent, then ${then}; it refuses, pushing nothing, if the branch moved since. ` +
-      `**To decline it**, do nothing: adding \`${trigger}\` without \`${ALLOW_PROTECTED_LABEL}\` runs the agent again, and a protected change it makes is staged in place of this one.`,
+    `**To approve it**, add \`${ALLOW_PROTECTED_LABEL}\`, then \`${trigger}\`. That pushes exactly commit \`${short}\` and runs no agent, then ${then}; it refuses, pushing nothing, if the branch moved since, and deletes this change, so the next \`${trigger}\` runs the agent again. ` +
+      `Add \`${ALLOW_PROTECTED_LABEL}\` after this comment: one added before it is not taken as an approval of a change it had not been shown. ` +
+      `**To decline it**, do nothing: adding \`${trigger}\` without \`${ALLOW_PROTECTED_LABEL}\` runs the agent again, which deletes this change, and a protected change it makes is staged in its place.`,
     "",
     stagedMark(staged.sha),
   ];
@@ -230,7 +301,10 @@ const WRITERS: ReadonlySet<string> = new Set(["admin", "maintain", "write"]);
  *   loop's App among them, and never one whose permission could not be read;
  * - the newest staged-change marker in a comment the loop posted (its author
  *   one of the loop's `accounts`, and no other bot's) names the commit `ref`
- *   holds now, so what is pushed is what the comment showed.
+ *   holds now, so what is pushed is what the comment showed;
+ * - the label was last added after that comment was posted (#928), so a flag
+ *   already on when the change was staged, or put on while the run that
+ *   staged it worked, approves nothing nobody had been shown.
  *
  * Who added the label, and their permission, are read with `loopGithub`, the
  * reader over the loop's token, as `merge:gate` reads its labeller's: whether
@@ -256,13 +330,13 @@ export const stagedApproval = async (opts: {
     tip = await github.refTip(ref);
   } catch (error) {
     if (error instanceof GitHubError && error.status === 404) return { kind: "none" };
-    throw new Error(`Couldn't read whether a protected change is staged on \`${ref}\`, so nothing was started. ${describe(error)}`, { cause: error });
+    throw new Error(heldBack(APPROVAL_UNREAD_STOP, `Couldn't read whether a protected change is staged on \`${ref}\`, so nothing was started. ${describe(error)}`), { cause: error });
   }
   const again = `Remove \`${ALLOW_PROTECTED_LABEL}\`, then add \`${trigger}\` to have the agent build it again.`;
   if (loopGithub === undefined) {
     return {
       kind: "refused",
-      sentence: `A protected change is staged on \`${ref}\`, but the loop's token was not minted for this run, so who added \`${ALLOW_PROTECTED_LABEL}\` could not be checked, and it was not taken as an approval. Check the loop's App or \`AGENT_PAT\`, then add \`${trigger}\` again. ${again}`,
+      sentence: heldBack(UNAPPROVED_STOP, `A protected change is staged on \`${ref}\`, but the loop's token was not minted for this run, so who added \`${ALLOW_PROTECTED_LABEL}\` could not be checked, and it was not taken as an approval. Check the loop's App or \`AGENT_PAT\`, then add \`${trigger}\` again. ${again}`),
     };
   }
   const by = await readOrThrow(`who added \`${ALLOW_PROTECTED_LABEL}\``, () => loopGithub.labellers(item, ALLOW_PROTECTED_LABEL));
@@ -270,7 +344,7 @@ export const stagedApproval = async (opts: {
   if (login === "" || login.toLowerCase().endsWith("[bot]")) {
     return {
       kind: "refused",
-      sentence: `A protected change is staged on \`${ref}\`, but \`${ALLOW_PROTECTED_LABEL}\` was added ${login === "" ? "by an account GitHub no longer names" : `by \`${login}\``}, not by a person, so it was not taken as an approval. Someone with write access has to add it, then \`${trigger}\`. ${again}`,
+      sentence: heldBack(UNAPPROVED_STOP, `A protected change is staged on \`${ref}\`, but \`${ALLOW_PROTECTED_LABEL}\` was added ${login === "" ? "by an account GitHub no longer names" : `by \`${login}\``}, not by a person, so it was not taken as an approval. Someone with write access has to add it, then \`${trigger}\`. ${again}`),
     };
   }
   let permission: string;
@@ -283,21 +357,40 @@ export const stagedApproval = async (opts: {
   if (!WRITERS.has(permission)) {
     return {
       kind: "refused",
-      sentence: `A protected change is staged on \`${ref}\`, but whether \`${login}\`, who added \`${ALLOW_PROTECTED_LABEL}\`, can write to this repository ${permission === "unknown" ? "could not be established" : "is not so"}, so it was not taken as an approval. Someone with write access has to add it, then \`${trigger}\`. ${again}`,
+      sentence: heldBack(UNAPPROVED_STOP, `A protected change is staged on \`${ref}\`, but whether \`${login}\`, who added \`${ALLOW_PROTECTED_LABEL}\`, can write to this repository ${permission === "unknown" ? "could not be established" : "is not so"}, so it was not taken as an approval. Someone with write access has to add it, then \`${trigger}\`. ${again}`),
     };
   }
   const comments = await readOrThrow("the comments", () => github.authoredComments(item));
-  const shown = comments
+  const showing = comments
     .filter((comment) => isWorkflowBot(comment.author, accounts))
-    .flatMap((comment) => stagedMarks(comment.body))
+    .flatMap((comment) => stagedMarks(comment.body).map((sha) => ({ sha, at: comment.createdAt })))
     .at(-1);
+  const shown = showing?.sha;
   if (shown !== tip) {
     return {
       kind: "refused",
-      sentence:
+      sentence: heldBack(
+        UNAPPROVED_STOP,
         shown === undefined
           ? `A protected change is staged on \`${ref}\`, but no stop comment here shows it, so there is nothing an approval could be of. ${again}`
           : `The protected change the last stop comment showed, commit \`${shown.slice(0, 7)}\`, is no longer what \`${ref}\` holds, so nothing was pushed. ${again}`,
+      ),
+    };
+  }
+  // **The flag has to come after the change was shown** (#928): one added
+  // before the stop comment, a pre-grant left on, or added while the run that
+  // staged it worked, approved nothing anybody had seen when it went on.
+  const added = await readOrThrow(`when \`${ALLOW_PROTECTED_LABEL}\` was added`, () => loopGithub.labelledAt(item, ALLOW_PROTECTED_LABEL));
+  const flagged = Date.parse(added.at(-1) ?? "");
+  const commented = Date.parse(showing?.at ?? "");
+  const unknown = Number.isNaN(flagged) || Number.isNaN(commented);
+  if (unknown || flagged <= commented) {
+    const when = unknown
+      ? `whether \`${ALLOW_PROTECTED_LABEL}\` was added after the stop comment that showed commit \`${tip.slice(0, 7)}\` could not be told`
+      : `\`${ALLOW_PROTECTED_LABEL}\` was last added before the stop comment that showed commit \`${tip.slice(0, 7)}\``;
+    return {
+      kind: "refused",
+      sentence: heldBack(UNAPPROVED_STOP, `A protected change is staged on \`${ref}\`, but ${when}, so it was not taken as an approval of a change nobody had been shown when it went on. To approve it, remove \`${ALLOW_PROTECTED_LABEL}\`, add it again, then add \`${trigger}\`. ${again}`),
     };
   }
   console.log(`${login} approved the protected change staged on ${ref}, commit ${tip}.`);
@@ -308,7 +401,7 @@ const readOrThrow = async <T>(what: string, fetch: () => Promise<T>): Promise<T>
   try {
     return await fetch();
   } catch (error) {
-    throw new Error(`Couldn't read ${what}, so nothing was started. ${describe(error)}`, { cause: error });
+    throw new Error(heldBack(APPROVAL_UNREAD_STOP, `Couldn't read ${what}, so nothing was started. ${describe(error)}`), { cause: error });
   }
 };
 
@@ -319,17 +412,20 @@ const readOrThrow = async <T>(what: string, fetch: () => Promise<T>): Promise<T>
  */
 export const fetchStaged = async (fetcher: GitFetcher, ref: string, approved: string): Promise<string> => {
   if (!/^[0-9a-f]{40}$/.test(approved)) {
-    throw new Error(`APPROVED is ${JSON.stringify(approved)}, which is not a full commit id, so nothing was pushed.`);
+    throw new Error(heldBack(APPROVAL_UNPUSHED_STOP, `APPROVED is ${JSON.stringify(approved)}, which is not a full commit id, so nothing was pushed.`));
   }
   let fetched: string;
   try {
     fetched = await fetcher.fetchRef(ref, `refs/staged/${ref.slice(STAGED_REF_PREFIX.length)}`);
   } catch (error) {
-    throw new Error(`Couldn't fetch the staged change from \`${ref}\`, so nothing was pushed: ${describe(error)}`, { cause: error });
+    throw new Error(heldBack(APPROVAL_UNPUSHED_STOP, `Couldn't fetch the staged change from \`${ref}\`, so nothing was pushed: ${describe(error)}`), { cause: error });
   }
   if (fetched !== approved) {
     throw new Error(
-      `\`${ref}\` holds commit \`${fetched.slice(0, 7)}\`, not \`${approved.slice(0, 7)}\`, the one approved, so nothing was pushed. Remove \`${ALLOW_PROTECTED_LABEL}\` and add the trigger label again to have the agent build it again.`,
+      heldBack(
+        APPROVAL_UNPUSHED_STOP,
+        `\`${ref}\` holds commit \`${fetched.slice(0, 7)}\`, not \`${approved.slice(0, 7)}\`, the one approved, so nothing was pushed. Remove \`${ALLOW_PROTECTED_LABEL}\` and add the trigger label again to have the agent build it again.`,
+      ),
     );
   }
   return fetched;
@@ -357,4 +453,69 @@ export const useUpGrant = async (writer: Writer, item: number, where: string): P
     inWriteLog(`Could not take \`${ALLOW_PROTECTED_LABEL}\` off ${where}, which its push used; take it off by hand, or a later run's protected change pushes too.`),
     () => writer.removeLabel(item, ALLOW_PROTECTED_LABEL),
   );
+};
+
+/**
+ * **An approval the branch moved under, ended with its staged change** (#928):
+ * the approved commit no longer builds on the branch as it is, so it can never
+ * be pushed, and a staged ref left holding it would refuse every later flag
+ * and trigger the same way. So the staged ref is deleted, leased on the
+ * approved commit, and `agent:allow-protected` taken off, since it approved
+ * that change and grants nothing else; the next trigger then runs the agent
+ * from the branch as it is. Throws the refusal: `moved`, the sentence saying
+ * what moved, then what was done and how to go on, under
+ * `APPROVAL_UNPUSHED_STOP`, so no agent is handed it. A deletion that fails says
+ * how to delete the ref by hand, which is the one way on then.
+ */
+export const expireStaged = async (opts: {
+  readonly loop: Writer;
+  readonly workflow: Writer;
+  readonly ref: string;
+  readonly sha: string;
+  readonly item: number;
+  readonly where: string;
+  readonly trigger: string;
+  readonly moved: string;
+}): Promise<never> => {
+  const { loop, workflow, ref, sha, item, where, trigger, moved } = opts;
+  const deleted = await tolerated(inWriteLog(`Could not delete ${ref}, whose change can no longer be approved.`), () =>
+    loop.deleteRef({ ref, lease: { tip: sha } }),
+  );
+  await useUpGrant(workflow, item, where);
+  if (deleted) console.log(`Deleted ${ref}: the branch moved since its change was staged.`);
+  throw new Error(
+    heldBack(
+      APPROVAL_UNPUSHED_STOP,
+      deleted
+        ? `${moved} The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${trigger}\` again to have the agent build it from the branch as it is now.`
+        : `${moved} The staged change could not be deleted, so delete it by hand with \`git push origin :${ref}\`, then add \`${trigger}\` again to have the agent build it from the branch as it is now.`,
+    ),
+  );
+};
+
+/**
+ * **A staged change a later run declined, deleted** (#928): a run on the item
+ * that ends well without staging anything is the agent's newer work, done
+ * without the protected change, so whatever an earlier run staged on `refs`,
+ * the item's staged refs, is deleted, each leased on its tip as read here.
+ * Never stops the
+ * command: a staged ref left behind is still one an approval refuses once the
+ * branch has moved, which deletes it then.
+ */
+export const clearStaged = async (github: GitHubReader, writer: Writer, refs: readonly string[]): Promise<void> => {
+  for (const ref of refs) {
+    let tip: string;
+    try {
+      tip = await github.refTip(ref);
+    } catch (error) {
+      if (!(error instanceof GitHubError && error.status === 404)) {
+        console.log(`::warning::Could not read ${ref}, so a change staged there was not deleted; delete it by hand with \`git push origin :${ref}\`. ${describe(error)}`);
+      }
+      continue;
+    }
+    const deleted = await tolerated(inWriteLog(`Could not delete ${ref}; delete it by hand with \`git push origin :${ref}\`.`), () =>
+      writer.deleteRef({ ref, lease: { tip } }),
+    );
+    if (deleted) console.log(`Deleted ${ref}: this run ended well without staging, which declines the change staged there.`);
+  }
 };

@@ -7,7 +7,7 @@ import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { loopAccounts, type LoopAccounts } from "../shared/loop-accounts.js";
 import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, closingReference, IMPLEMENT_LABEL, issueBranch, issueStagedRef } from "../shared/record.js";
-import { stagedApproval } from "../shared/staging.js";
+import { stagedApproval, stopParts } from "../shared/staging.js";
 
 type Declared = (typeof COMMANDS)["implement:gate"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -258,7 +258,7 @@ const preflight = async (
  */
 const refuse = async (issue: number, workflow: Writer, refusal: Refusal): Promise<void> => {
   await tolerated(`Could not post the refusal comment on #${issue}.`, () =>
-    workflow.comment(issue, `**\`${IMPLEMENT_LABEL}\` didn't run:** ${refusal.sentence}`),
+    workflow.comment(issue, refusalComment(refusal.sentence)),
   );
   await tolerated(undefined, () => workflow.removeLabel(issue, IMPLEMENT_LABEL));
   if (refusal.blocked) await tolerated(undefined, () => workflow.addLabel(issue, BLOCKED_LABEL));
@@ -297,3 +297,13 @@ const read = async (what: string, fetch: () => Promise<string>): Promise<string>
  */
 const LIMITS: Limits = { comment: 2, removeLabel: 2, addLabel: 2 };
 
+/**
+ * The refusal comment: the label that did not run, then the sentence. A
+ * staged change's refusal (#928) names the flag and the staged ref, which no
+ * agent hears of, so they go in the section `withoutStagedSection` cuts out
+ * (`stopParts`), under an opening that names neither.
+ */
+const refusalComment = (sentence: string): string => {
+  const { opening, shown } = stopParts(sentence);
+  return `**\`${IMPLEMENT_LABEL}\` didn't run:** ${opening}${shown}`;
+};

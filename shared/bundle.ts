@@ -163,7 +163,8 @@ export const checkBundle = async (git: GitReader, bundle: string, branch: string
   scanCommits(commits, unless);
   if (check.unless === "pushed") {
     // The protected paths last, so a `ProtectedChange` is a bundle every other
-    // check passed: what `implement` and `fix` stage for approval (#903).
+    // check passed: what `implement`, `fix`, `update-branch` and
+    // `implement-prd` stage for approval (#903, #928).
     await refuseSkips(git, commits);
     refuseClosing(commits, check.closes);
     if (!check.allowProtected) await refuseProtected(git, started, head.commit, check);

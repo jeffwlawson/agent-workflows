@@ -11,6 +11,7 @@ import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { BLOCKED_LABEL, FIX_LABEL, withoutStagedSection } from "../../shared/record.js";
 import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
+import { UNSTAGED_STOP } from "../../shared/staging.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
 
@@ -951,6 +952,28 @@ describe("fix:conclude ends a run the plan's usage limit stopped (#635)", () => 
 
     expect(comment()).toMatch(STOPPED);
     expect(labels()).toEqual([BLOCKED_LABEL]);
+  });
+});
+
+/** #931: a protected change that could not be staged names its paths only below the opening an agent is handed. */
+describe("fix:conclude on a protected change that could not be staged", () => {
+  it("names no protected path, the staged ref or the label in what an agent is handed, and every path below it", async () => {
+    const paths = [".claude/settings.json", ".github/workflows/ci.yml"];
+    bundled();
+    put("publish", "published.json", { pushed: false, notesPosted: false, nothingToDo: false, rescueNoted: false });
+    put(
+      "publish",
+      "failure_reason.txt",
+      `${UNSTAGED_STOP} The agent's commits change protected paths, ${paths.map((p) => `\`${p}\``).join(", ")}, so nothing was pushed. It could not be staged for approval either: GitHub refused the push to \`refs/agent-staged/fix-${PR}\`.`,
+    );
+
+    await run(INPUTS({ PUBLISH_OUTCOME: "failure" }));
+
+    const body = comment();
+    for (const file of paths) expect(body, file).toContain(file);
+    const handed = withoutStagedSection(body);
+    expect(handed).toContain(UNSTAGED_STOP);
+    for (const named of [...paths, ".github/", ".claude", "protected", "allow-protected", "agent-staged"]) expect(handed, named).not.toContain(named);
   });
 });
 

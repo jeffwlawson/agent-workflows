@@ -1,14 +1,17 @@
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
 import { describe, pullRequestNumber, seconds, tolerated } from "../shared/command-helpers.js";
-import type { CommandIo } from "../shared/command-io.js";
+import type { LoopReadingIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, UPDATE_BRANCH_LABEL } from "../shared/record.js";
+import { loopAccounts } from "../shared/loop-accounts.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, UPDATE_BRANCH_LABEL, updateBranchStagedRef } from "../shared/record.js";
+import { stagedApproval } from "../shared/staging.js";
 import { waitForReviewPosting } from "../shared/review-posting.js";
 
 type Declared = (typeof COMMANDS)["update-branch:gate"];
 type Inputs = InputValues<Declared["inputs"]>;
-type Io = CommandIo<Declared["outputs"]>;
+/** With a reader over the loop's token, which reads who approved a staged resolution (#928). */
+type Io = LoopReadingIo<Declared["outputs"]>;
 
 /**
  * `update-branch:gate` (#481): everything the gate job settles before its
@@ -16,7 +19,9 @@ type Io = CommandIo<Declared["outputs"]>;
  * the pull request where it does not; the permission probe; `agent:blocked`
  * off; the wait for a review's posting to finish, since this run reads
  * the verdict a review posts and carries it on to the merge commit; and
- * whether the pull request carries `agent:allow-protected` (#891).
+ * whether the pull request carries `agent:allow-protected` (#891), and
+ * whether that approves a conflict resolution staged for it (#928), as
+ * `fix:gate` reads one.
  *
  * The same shape as `fix:gate`, with one refusal fewer: a closed or merged
  * pull request is the only one, as it was in the shell pre-flight this
@@ -34,7 +39,8 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
   const pr = pullRequestNumber(inputs.PR_NUMBER);
   const waitSeconds = seconds(inputs.POST_WAIT_SECONDS, "POST_WAIT_SECONDS");
   const pollSeconds = seconds(inputs.POST_POLL_SECONDS, "POST_POLL_SECONDS");
-  const decided: { proceed?: "true" | "false"; allowProtected?: "true" | "false" } = {};
+  const accounts = loopAccounts(inputs.AGENT_LOOP_LOGINS);
+  const decided: { proceed?: "true" | "false"; allowProtected?: "true" | "false"; approved?: string } = {};
   const decide = (proceed: "true" | "false"): void => {
     decided.proceed = proceed;
     io.outputs.writeJson("gate.json", decided);
@@ -79,6 +85,27 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
       throw new Error(`Couldn't read PR #${pr}'s labels, so nothing was started. ${describe(error)}`, { cause: error });
     }
     decided.allowProtected = labels.includes(ALLOW_PROTECTED_LABEL) ? "true" : "false";
+    // **An approval** (#928): the grant, with a conflict resolution staged on
+    // this pull request, approves it, and publish pushes it with no agent run.
+    // With nothing staged it is the pre-grant it always was; a resolution
+    // staged that it cannot approve stops the run, saying why, rather than run
+    // the agent the maintainer meant to skip.
+    if (decided.allowProtected === "true") {
+      const approval = await stagedApproval({
+        github: io.github,
+        loopGithub: inputs.LOOP_TOKEN === "" ? undefined : io.loopGithub,
+        accounts,
+        item: pr,
+        ref: updateBranchStagedRef(pr),
+        trigger: UPDATE_BRANCH_LABEL,
+      });
+      if (approval.kind === "refused") {
+        decided.allowProtected = "false";
+        io.outputs.writeJson("gate.json", decided);
+        throw new Error(approval.sentence);
+      }
+      if (approval.kind === "approved") decided.approved = approval.sha;
+    }
     io.outputs.writeJson("gate.json", decided);
     console.log(`Claimed PR #${pr} to refresh ${inputs.BRANCH}.`);
   } finally {

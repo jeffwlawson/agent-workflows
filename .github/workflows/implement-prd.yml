@@ -253,6 +253,10 @@ jobs:
       # that changes a protected path to, read by the gate, where the agent
       # cannot reach.
       allow-protected: ${{ steps.state.outputs.allow_protected }}
+      # The staged slice a person approved (#928), empty where there is none:
+      # where set, no catch-up and no agent run, and publish pushes exactly
+      # that commit.
+      approved: ${{ steps.state.outputs.approved }}
       started: ${{ steps.clock.outputs.started }}
       # The sentence `implement-prd:gate` failed with, where it failed, for
       # `implement-prd:conclude`'s failure comment: written on this runner, so
@@ -273,6 +277,22 @@ jobs:
           registry-url: https://npm.pkg.github.com
           scope: "@jeffwlawson"
           package-manager-cache: false
+
+      # The loop's token (#928), minted here for one read: who added
+      # `agent:allow-protected` where a slice is staged on the PRD, and their
+      # permission, which the gate reads with it as `implement.yml`'s gate job
+      # does. The gate writes nothing with it, and this job runs no agent.
+      # `continue-on-error`, so a mint that fails stops only an approval,
+      # which the gate then refuses, saying why, never the run itself.
+      - name: Resolve the loop's token
+        id: token
+        continue-on-error: true
+        uses: jeffwlawson/agent-workflows/.github/actions/loop-token@v0.9.22
+        with:
+          app-id: ${{ secrets.AGENT_APP_ID }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          agent-pat: ${{ secrets.AGENT_PAT }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # Everything that decides whether this run happens, and what it does, as
       # one command (#498), before checkout and the dependency install, so a
@@ -320,6 +340,9 @@ jobs:
           # there is no anonymous install.
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OUTPUT_DIR: ${{ runner.temp }}
+          # Read with, never written with: empty where the mint failed.
+          LOOP_TOKEN: ${{ steps.token.outputs.token }}
+          LOOP_TOKEN_SOURCE: ${{ steps.token.outputs.source }}
         # `npm exec --prefix` rather than a bare `npx`: see the note on the
         # runner step below.
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.22 -- agent-workflows implement-prd:gate
@@ -351,6 +374,7 @@ jobs:
             def out($name; $value): if $value == null then empty else "\($name)=\($value)" end;
             out("proceed"; .proceed),
             out("allow_protected"; .allowProtected),
+            out("approved"; .approvedChange),
             out("build"; if .decision == null then null else .decision == "build" end),
             out("finishing"; if .decision == null then null else .decision == "finishing" end),
             out("prd_branch"; .prdBranch),
@@ -408,7 +432,10 @@ jobs:
     # run that builds one does any of it. The finishing run, and the run
     # that only opens a missing PRD PR, check nothing out, install no
     # toolchain and run no model.
-    if: vars.AGENT_ORCHESTRATOR != 'service' && needs.gate.outputs.refused == 'false' && needs.gate.outputs.build == 'true'
+    # Not on an approval (#928): the staged slice builds on the PRD branch as
+    # the gate read it, and a merge of the default branch pushed under it
+    # would leave it unpushable.
+    if: vars.AGENT_ORCHESTRATOR != 'service' && needs.gate.outputs.refused == 'false' && needs.gate.outputs.build == 'true' && needs.gate.outputs.approved == ''
     runs-on: ubuntu-latest
     # A clone, a merge and a push.
     timeout-minutes: 10
@@ -535,7 +562,9 @@ jobs:
 
   implement-prd:
     needs: [gate, catch_up]
-    if: vars.AGENT_ORCHESTRATOR != 'service' && needs.gate.outputs.refused == 'false' && needs.gate.outputs.build == 'true' && needs.catch_up.outputs.parked != 'true'
+    # Not on an approval (#928): the slice is already made and shown, and
+    # publish pushes it with no agent.
+    if: vars.AGENT_ORCHESTRATOR != 'service' && needs.gate.outputs.refused == 'false' && needs.gate.outputs.build == 'true' && needs.gate.outputs.approved == '' && needs.catch_up.outputs.parked != 'true'
     runs-on: ubuntu-latest
     # The repository variable `AGENT_TIMEOUT_MINUTES` where it is set (#220),
     # shared by the four jobs that run an agent to write code, and 30 where it
@@ -1012,7 +1041,7 @@ jobs:
       # has to run.
       - name: Fetch what the agent handed over
         id: fetch
-        if: always() && needs.gate.outputs.build == 'true'
+        if: always() && needs.gate.outputs.build == 'true' && needs.gate.outputs.approved == ''
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -1109,7 +1138,9 @@ jobs:
       # `implement-prd:conclude` reads.
       - name: Publish the slice
         id: publish
-        if: needs.gate.result == 'success' && (needs.gate.outputs.finishing == 'true' || needs.gate.outputs.build == 'false' || needs.implement-prd.result == 'success') && success()
+        # On a build after the agent, or on an approval (#928), where no
+        # catch-up and no agent ran.
+        if: needs.gate.result == 'success' && (needs.gate.outputs.finishing == 'true' || needs.gate.outputs.build == 'false' || needs.implement-prd.result == 'success' || (needs.implement-prd.result == 'skipped' && needs.gate.outputs.approved != '')) && success()
         working-directory: ${{ runner.temp }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1137,6 +1168,7 @@ jobs:
           SUB: ${{ needs.gate.outputs.sub }}
           # Never copied onto the PRD PR: a slice's permission is that slice's.
           ALLOW_PROTECTED: ${{ needs.gate.outputs.allow-protected }}
+          APPROVED: ${{ needs.gate.outputs.approved }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.22 -- agent-workflows implement-prd:publish
 
       # **Every ending, success included** (#505): the rescue the runner set
@@ -1200,6 +1232,7 @@ jobs:
           MINT_OUTCOME: ${{ steps.token.outcome }}
           DOWNLOAD_OUTCOME: ${{ steps.fetch.outcome }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          APPROVED: ${{ needs.gate.outputs.approved }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.22 -- agent-workflows implement-prd:conclude
 
       # Every write the two commands made, one line each as it landed, and a

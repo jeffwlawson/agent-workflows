@@ -1,4 +1,4 @@
-import { fitted, type Cleaned } from "../shared/clean.js";
+import { BODY_LIMIT, fitted, type Cleaned } from "../shared/clean.js";
 import { GitHubError } from "../engine/github.js";
 import type { PullRequest } from "../engine/read.js";
 import type { Limits, Writer } from "../engine/writer.js";
@@ -9,7 +9,9 @@ import { COMMANDS, type DirectoryFiles, type DirectoryInput } from "../shared/co
 import type { InputValues } from "../shared/env.js";
 import { choice, json, matching, object, optional, readDirectory, text, type FileParsers, type HandOver, type ReadOptions } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
-import { BLOCKED_LABEL, FIX_LABEL, MERGE_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL, USAGE_LIMIT } from "../shared/record.js";
+import { BLOCKED_LABEL, FIX_LABEL, MERGE_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL, updateBranchStagedRef, USAGE_LIMIT } from "../shared/record.js";
+import { rescueCompareUrl } from "../shared/rescue.js";
+import { stagedParser, stagedSection, stopParts } from "../shared/staging.js";
 import { limitEnding } from "../shared/usage-limit.js";
 
 type Declared = (typeof COMMANDS)["update-branch:conclude"];
@@ -65,7 +67,14 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   // What each producer left, read and checked before the first write.
   const declared = COMMANDS["update-branch:conclude"].inputs;
   const published = readEach(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, {
-    "published.json": json(object({ pushed: FLAG, head: optional(matching(/[0-9a-f]{40}/, "a full commit id")), requested: FLAG })),
+    "published.json": json(
+      object({
+        pushed: FLAG,
+        head: optional(matching(/[0-9a-f]{40}/, "a full commit id")),
+        requested: FLAG,
+        staged: stagedParser(updateBranchStagedRef(pr)),
+      }),
+    ),
     "failure_reason.txt": text,
   }, { server: inputs.GITHUB_SERVER_URL });
   const prepared = readEach(declared.PREPARE_DIR, inputs.PREPARE_DIR, { "failure_reason.txt": text }, { server: inputs.GITHUB_SERVER_URL });
@@ -99,9 +108,27 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
       );
       return;
     }
+    // A resolution publish staged for approval (#928), shown in a section
+    // under an opening that says only that it waits, as `fix:conclude` shows
+    // a fix; and one that could not be staged either names its paths only
+    // there (#931). The section is cut out of every comment an agent is handed.
+    const staged = state?.staged;
+    const compare = staged === undefined ? undefined : rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, started, staged.sha);
+    const { opening, shown } = stopParts(
+      reason,
+      staged === undefined
+        ? undefined
+        : stagedSection({
+            reason,
+            staged,
+            trigger: UPDATE_BRANCH_LABEL,
+            then: "asks for a review of the resolution",
+            ...(compare === undefined ? {} : { compare }),
+          }),
+    );
     const comment =
       limited === undefined
-        ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(state?.pushed === true)))
+        ? fitted((part) => failureComment(inputs, part(opening as Cleaned), retryOf(state?.pushed === true)), BODY_LIMIT - shown.length) + shown
         : USAGE_LIMIT.waits(UPDATE_BRANCH_LABEL, limited.until, workflowRunUrl(inputs));
     await tolerated(`Could not post the failure comment on PR #${pr}.`, () => workflow.comment(pr, comment));
     await removeTrigger(pr, workflow);
@@ -214,12 +241,14 @@ const endingOf = (inputs: Inputs): Ending => {
       ? `It timed out after ${inputs.TIMEOUT_MINUTES} minutes. The repository variable \`AGENT_TIMEOUT_MINUTES\` raises the limit.`
       : otherwise;
   const stopped = (reason: (reasons: Reasons) => string): Ending => ({ kind: "stopped", reason });
-  const conflicts = inputs.STATUS === "conflicts";
+  // An approval (#928) runs no agent, whatever the merge found: the
+  // resolution is already made, and publish pushes it.
+  const conflicts = inputs.STATUS === "conflicts" && inputs.APPROVED === "";
   // The download runs only where there was an agent's hand-over to fetch.
   const steps = [inputs.MINT_OUTCOME, conflicts ? inputs.DOWNLOAD_OUTCOME : "success", inputs.PUBLISH_OUTCOME];
 
-  // The agent's job is skipped on a clean merge or an up-to-date branch,
-  // which is not a failure: there was nothing for an agent to do.
+  // The agent's job is skipped on a clean merge, an up-to-date branch or an
+  // approval, which is not a failure: there was nothing for an agent to do.
   const agentDone = conflicts ? inputs.AGENT_RESULT === "success" : inputs.AGENT_RESULT === "skipped";
   if (inputs.GATE_RESULT === "success" && agentDone) {
     // What stopped is the first of this job's steps that did not succeed. A

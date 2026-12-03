@@ -12,10 +12,21 @@ import type { COMMANDS } from "../../shared/contract.js";
 import type { InputValues } from "../../shared/env.js";
 import { renderPullRequestFrame } from "../../shared/pr-frame.js";
 import { renderPrdStatus, renderProgressList, statusBlock, type ProgressInputs } from "../../shared/progress-list.js";
-import { ALLOW_PROTECTED_LABEL, CATCH_UP_TRAILER, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, REVIEW_LABEL, SLICE_TRAILER } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, CATCH_UP_TRAILER, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, REVIEW_LABEL, SLICE_TRAILER, withoutStagedSection } from "../../shared/record.js";
+import { APPROVAL_UNPUSHED_STOP, stopParts } from "../../shared/staging.js";
 import { sliceRanges, type BranchCommit } from "../../shared/slice-ranges.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `implement-prd:publish` (#502, #503), called the way the CLI calls it: its
@@ -143,6 +154,27 @@ const remoteTip = (branch: string): string | undefined => {
   }
 };
 
+/** Where a refused slice is staged on the PRD (#928). */
+const STAGED = `refs/agent-staged/prd-${PARENT}`;
+
+/** The commit a full ref holds on the origin, where it is there. */
+const remoteRef = (ref: string): string | undefined => {
+  try {
+    return git(origin, "rev-parse", "--verify", "--quiet", ref);
+  } catch {
+    return undefined;
+  }
+};
+
+/** The agent's slice, a commit adding a workflow, handed over as its bundle. */
+const protectedSlice = (): void => {
+  fs.mkdirSync(path.join(agent, ".github", "workflows"), { recursive: true });
+  fs.writeFileSync(path.join(agent, ".github", "workflows", "ci.yml"), "on: push\n");
+  git(agent, "add", ".github");
+  git(agent, "commit", "--quiet", "-m", "ci: a workflow");
+  bundle();
+};
+
 /** Every line of a commit's message naming the key, wherever in the message it sits. */
 const trailerLines = (sha: string): string[] =>
   git(origin, "log", "-1", "--format=%B", sha)
@@ -197,6 +229,7 @@ afterEach(() => {
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   ALLOW_PROTECTED: "false",
+  APPROVED: "",
   OUTPUT_DIR: "/out",
   GH_REPO: REPO,
   GH_TOKEN: TOKEN,
@@ -279,7 +312,7 @@ const writes = (): string[] => (made?.writes ?? []).map((w) => `${w.token} ${w.t
 /** Every write a build run that opens the PRD PR makes, in order. */
 const OPENED_WRITES = ["loop pushRef", "loop deleteRef", "loop openPullRequest", "loop comment", "loop removeLabel", "loop removeLabel", "loop addLabel"];
 
-const LIMITS = { pushRef: 1, deleteRef: 1, openPullRequest: 1, editPullRequest: 2, markReadyForReview: 1, comment: 2, removeLabel: 2, addLabel: 1 };
+const LIMITS = { pushRef: 1, deleteRef: 2, openPullRequest: 1, editPullRequest: 2, markReadyForReview: 1, comment: 2, removeLabel: 4, addLabel: 1 };
 
 const warnings = (): string[] =>
   vi
@@ -519,18 +552,23 @@ describe("implement-prd:publish refuses before it writes", { timeout: CEILING },
    * the slice's or the PRD's permission, and the label is never copied onto
    * the PRD PR, so it covers the next slice only where the PRD carries it.
    */
-  it("refuses a slice changing a protected path without agent:allow-protected, naming the sub-issue and the PRD", async () => {
-    fs.mkdirSync(path.join(agent, ".github", "workflows"), { recursive: true });
-    fs.writeFileSync(path.join(agent, ".github", "workflows", "ci.yml"), "on: push\n");
-    git(agent, "add", ".github");
-    git(agent, "commit", "--quiet", "-m", "ci: a workflow");
-    bundle();
+  /** #928: refused, marked as the slice's, then staged for approval on the PRD's staged ref, and nothing else written. */
+  it("stages a slice changing a protected path without agent:allow-protected, marked as the sub-issue's, pushing nothing to the PRD branch", async () => {
+    protectedSlice();
 
     await expect(run()).rejects.toThrow(
-      `The agent's commits change protected paths, \`.github/workflows/ci.yml\`, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`${ALLOW_PROTECTED_LABEL}\` to sub-issue #${SUB} or the PRD #${PARENT}.`,
+      `The agent's commits change protected paths, \`.github/workflows/ci.yml\`, so nothing was pushed. Sub-issue #${SUB}'s slice is staged for approval, as said below.`,
     );
     expect(remoteTip(PRD_BRANCH)).toBe(tip);
-    expect(made).toBeUndefined();
+    const staged = remoteRef(STAGED) ?? "";
+    expect(trailerLines(staged)).toEqual([`${SLICE_TRAILER}: #${SUB}`]);
+    expect(writes()).toEqual(["loop pushRef"]);
+    expect(written.get("published.json")).toEqual({
+      pushed: false,
+      requested: false,
+      handedOver: false,
+      staged: { sha: staged, ref: STAGED, files: [{ path: ".github/workflows/ci.yml", added: 1, removed: 0 }], diff: expect.stringContaining("+on: push") },
+    });
   });
 
   it("pushes a slice changing a protected path where the gate found agent:allow-protected, and puts the label on no PR", async () => {
@@ -545,6 +583,40 @@ describe("implement-prd:publish refuses before it writes", { timeout: CEILING },
     expect(remoteTip(PRD_BRANCH)).not.toBe(tip);
     expect(prdPr()?.labels).toEqual([REVIEW_LABEL]);
     expect((made?.writes ?? []).filter((w) => w.type === "addLabel").map((w) => w.args[1])).toEqual([REVIEW_LABEL]);
+  });
+
+  /**
+   * #928: the PRD's grant is used up by the slice push it allowed, as every
+   * other command's is, so the next slice's protected change is staged, not
+   * pushed unseen; the sub-issue's comes off with it, covering its slice only.
+   */
+  it("uses up the grant on the PRD and the sub-issue, so the next slice's protected change is staged", async () => {
+    github.issueLabels.set(PARENT, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
+    github.issueLabels.set(SUB, [ALLOW_PROTECTED_LABEL]);
+    const granted = (): "true" | "false" => ((github.issueLabels.get(PARENT) ?? []).includes(ALLOW_PROTECTED_LABEL) ? "true" : "false");
+    protectedSlice();
+
+    await run(INPUTS({ ALLOW_PROTECTED: granted() }));
+
+    const landed = remoteTip(PRD_BRANCH) ?? "";
+    expect(landed).not.toBe(tip);
+    expect(github.issueLabels.get(PARENT)).not.toContain(ALLOW_PROTECTED_LABEL);
+    expect(github.issueLabels.get(SUB)).toEqual([]);
+
+    // The next slice, as the gate now hands it on: the grant is gone.
+    fs.rmSync(work, { recursive: true, force: true });
+    git(agent, "fetch", "--quiet", origin, PRD_BRANCH);
+    git(agent, "checkout", "--quiet", "-B", PRD_BRANCH, "FETCH_HEAD");
+    fs.writeFileSync(path.join(agent, ".github", "workflows", "next.yml"), "on: push\n");
+    git(agent, "add", ".github");
+    git(agent, "commit", "--quiet", "-m", "ci: the next slice's workflow");
+    bundle(landed);
+
+    await expect(run(INPUTS({ ALLOW_PROTECTED: granted(), SUB: "243", PRD_TIP: landed, BASE_SHA: landed }))).rejects.toThrow(
+      "Sub-issue #243's slice is staged for approval, as said below.",
+    );
+    expect(remoteTip(PRD_BRANCH)).toBe(landed);
+    expect(trailerLines(remoteRef(STAGED) ?? "")).toEqual([`${SLICE_TRAILER}: #243`]);
   });
 
   it("refuses a slice adding an unconditional skip in a real checkout, whatever it is allowed", async () => {
@@ -1077,5 +1149,129 @@ describe("implement-prd:publish hands the PRD PR over on the finishing run", { t
 describe("the build prompt", () => {
   it("does not mention the trailer, which implement-prd:publish writes and the agent is never asked to", () => {
     expect(fs.readFileSync(path.join("implement-prd", "prompt.md"), "utf8")).not.toMatch(/agent-slice|trailer/i);
+  });
+});
+
+/**
+ * #928: an approval. The gate found the slice the stop comment showed on
+ * `refs/agent-staged/prd-<parent>`, so no catch-up and no agent ran: publish
+ * fetches that commit, already marked as the slice's, checks it but for the
+ * protected paths, pushes it to the PRD branch, and carries on as the run
+ * that staged it would have, opening the PRD PR and asking for its review.
+ */
+describe("implement-prd:publish on an approval", () => {
+  let staged: string;
+
+  beforeEach(async () => {
+    protectedSlice();
+    await expect(run()).rejects.toThrow("staged for approval");
+    staged = remoteRef(STAGED) ?? "";
+    github.branches.set(STAGED, staged);
+    github.issueLabels.set(PARENT, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
+    fs.rmSync(work, { recursive: true, force: true });
+    fs.rmSync(path.join(handed, "branch.bundle"));
+    made = undefined;
+    written = new Map();
+  }, CEILING);
+
+  const approving = (over: Partial<Inputs> = {}): Inputs => INPUTS({ APPROVED: staged, ALLOW_PROTECTED: "true", BASE_SHA: "", ...over });
+
+  it("pushes the staged slice, uses up the grant, deletes the staged ref and opens the PRD PR, reading no bundle", async () => {
+    await run(approving());
+
+    expect(remoteTip(PRD_BRANCH)).toBe(staged);
+    expect(remoteRef(STAGED)).toBeUndefined();
+    expect(github.issueLabels.get(PARENT)).not.toContain(ALLOW_PROTECTED_LABEL);
+    expect(writes()).toEqual([
+      "loop pushRef",
+      "loop removeLabel",
+      "loop removeLabel",
+      "loop deleteRef",
+      "loop openPullRequest",
+      "loop comment",
+      "loop removeLabel",
+      "loop removeLabel",
+      "loop addLabel",
+    ]);
+    expect(prdPr()?.labels).toEqual([REVIEW_LABEL]);
+  });
+
+  /**
+   * #928: the run that staged the slice stopped with its bundle, so conclude
+   * saved its commits, unmarked, as the PRD's rescue. The approval pushed
+   * their marked rewrite, so that rescue is landed work, not a stopped run's.
+   */
+  it("deletes the rescue the staging run saved, the approved slice's commits unmarked", async () => {
+    const unmarked = git(agent, "rev-parse", "HEAD");
+    git(agent, "push", "--quiet", origin, `HEAD:${RESCUE}`);
+    github.branches.set(RESCUE, unmarked);
+
+    await run(approving());
+
+    expect(remoteTip(PRD_BRANCH)).toBe(staged);
+    expect(remoteRef(RESCUE)).toBeUndefined();
+    expect(made?.writes.filter((w) => w.type === "deleteRef").map((w) => w.args)).toEqual([
+      [{ ref: STAGED, lease: { tip: staged } }],
+      [{ ref: RESCUE, lease: { tip: unmarked } }],
+    ]);
+  });
+
+  it("keeps a rescue that holds other work than the approved slice", async () => {
+    git(agent, "checkout", "--quiet", "-B", "other", tip);
+    const other = commit(agent, "feat: a later run's half-done work");
+    git(agent, "push", "--quiet", origin, `HEAD:${RESCUE}`);
+    github.branches.set(RESCUE, other);
+
+    await run(approving());
+
+    expect(remoteTip(PRD_BRANCH)).toBe(staged);
+    expect(remoteRef(RESCUE)).toBe(other);
+    expect(made?.writes.filter((w) => w.type === "deleteRef").map((w) => w.args)).toEqual([[{ ref: STAGED, lease: { tip: staged } }]]);
+  });
+
+  /** #928: never pushable now, so it ends, and the next `agent:implement` runs the agent. */
+  it("refuses, pushing nothing, where the PRD branch moved since staging, and deletes the staged slice and the grant", async () => {
+    git(seed, "checkout", "--quiet", PRD_BRANCH);
+    const moved = commit(seed, "fix: a human's commit");
+    git(seed, "push", "--quiet", origin, PRD_BRANCH);
+
+    const error = await run(approving({ PRD_TIP: moved })).then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain(`\`${PRD_BRANCH}\` moved since the slice was staged, so the approved commit \`${staged.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${IMPLEMENT_LABEL}\` again to have the agent build it from the branch as it is now.`);
+    expectHeldBack(reason, APPROVAL_UNPUSHED_STOP);
+    expect(remoteTip(PRD_BRANCH)).toBe(moved);
+    expect(remoteRef(STAGED)).toBeUndefined();
+    expect(github.issueLabels.get(PARENT)).toEqual([IMPLEMENT_LABEL]);
+    expect(writes()).toEqual(["loop deleteRef", "loop removeLabel"]);
+  });
+
+  it("refuses, pushing nothing, where the chain builds another sub-issue next than the one staged, and deletes the staged slice", async () => {
+    await expect(run(approving({ SUB: "243" }))).rejects.toThrow(
+      `The approved commit \`${staged.slice(0, 7)}\` is not sub-issue #243's, the slice this PRD builds next, so it was not pushed.`,
+    );
+    expect(remoteTip(PRD_BRANCH)).toBe(tip);
+    expect(remoteRef(STAGED)).toBeUndefined();
+  });
+
+  it("refuses, pushing nothing, where the staged ref holds another commit than the one approved", async () => {
+    await expect(run(approving({ APPROVED: tip }))).rejects.toThrow(`the one approved, so nothing was pushed.`);
+    expect(remoteTip(PRD_BRANCH)).toBe(tip);
+    expect(made).toBeUndefined();
+  });
+});
+
+/** #928: a later slice pushed without staging is the agent's newer work, so it declines what an earlier run staged on the PRD. */
+describe("implement-prd:publish declines a staged slice", () => {
+  it("deletes the PRD's staged ref once the slice is pushed", async () => {
+    github.branches.set(STAGED, tip);
+    git(origin, "update-ref", STAGED, tip);
+    commit(agent, "feat: build the slice");
+    bundle();
+
+    await run();
+
+    expect(remoteTip(PRD_BRANCH)).not.toBe(tip);
+    expect(remoteRef(STAGED)).toBeUndefined();
   });
 });

@@ -13,7 +13,7 @@ import { choice, count, json, matching, object, optional, readDirectory, text, t
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, IMPLEMENT_LABEL, issueStagedRef, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { checkRescueRef, keepSetAside, rescueCompareUrl, rescueHowTo, savedOn, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
-import { STAGED_STOP, stagedParser, stagedSection } from "../shared/staging.js";
+import { stagedParser, stagedSection, stopParts } from "../shared/staging.js";
 import { limitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 
@@ -148,19 +148,23 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   // the gate reads it from. The opening says only that it waits: the section
   // is cut out of every comment an agent is handed, and the rest is not.
   const staged = state?.staged;
-  const shown =
+  // A protected change that could not be staged either (#931) names its paths
+  // only below the opening, in the part no agent is handed.
+  const { opening, shown } = stopParts(
+    reason,
     staged === undefined
-      ? ""
-      : `\n${stagedSection({
+      ? undefined
+      : stagedSection({
           reason,
           staged,
           trigger: IMPLEMENT_LABEL,
           then: "opens the draft pull request and asks for its review",
           ...withCompare(rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, inputs.BASE_SHA, staged.sha)),
-        })}\n`;
+        }),
+  );
   const comment =
     limited === undefined
-      ? fitted((part) => failureComment(inputs, part((staged === undefined ? reason : STAGED_STOP) as Cleaned), retryOf(ending.kind === "undecided", state?.pr, saved, inputs.RESCUE_REF)), BODY_LIMIT - shown.length) + shown
+      ? fitted((part) => failureComment(inputs, part(opening as Cleaned), retryOf(ending.kind === "undecided", state?.pr, saved, inputs.RESCUE_REF)), BODY_LIMIT - shown.length) + shown
       : USAGE_LIMIT.waits(IMPLEMENT_LABEL, limited.until, inputs.RUN_URL);
   await tolerated(`Could not post the failure comment on #${issue}.`, () => workflow.comment(issue, comment));
   if (ending.kind === "stopped") await removeTrigger(issue, workflow);

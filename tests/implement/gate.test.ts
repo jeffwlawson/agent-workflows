@@ -5,7 +5,8 @@ import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../implement/gate.js";
 import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, IMPLEMENT_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, IMPLEMENT_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { UNAPPROVED_STOP } from "../../shared/staging.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
 /**
@@ -435,7 +436,12 @@ describe("implement:gate names the branch as the shell step did", () => {
 describe("implement:gate on a staged protected change", () => {
   const STAGED = `refs/agent-staged/issue-${ISSUE}`;
   const SHOWN = "d".repeat(40);
-  const stopComment = (sha: string) => ({ body: `**\`agent:implement\` stopped:** ...\n\n<!-- agent:staged ${sha} -->`, author: "github-actions[bot]", association: "NONE" });
+  const stopComment = (sha: string) => ({
+    body: `**\`agent:implement\` stopped:** ...\n\n<!-- agent:staged ${sha} -->`,
+    author: "github-actions[bot]",
+    association: "NONE",
+    createdAt: "2026-12-02T09:00:00Z",
+  });
 
   beforeEach(() => {
     github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
@@ -483,7 +489,7 @@ describe("implement:gate on a staged protected change", () => {
   it("reads who added the grant, and their permission, with the loop's token alone", async () => {
     await run();
 
-    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "permission"]));
+    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "labelledAt", "permission"]));
     expect(reads.map((r) => r.method)).not.toContain("permission");
     expect(reads.map((r) => r.method)).not.toContain("labellers");
   });
@@ -542,6 +548,43 @@ describe("implement:gate on a staged protected change", () => {
     await run();
 
     expect(decided).toEqual({ proceed: "false" });
+  });
+
+  /** #928: a flag already on when the change was shown, a pre-grant left on or one added mid-run, approved nothing anybody had seen. */
+  it("refuses, and blocks, where the grant was last added before the stop comment that showed the change", async () => {
+    github.labelled.set(ISSUE, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T08:59:59Z", by: "maintainer" }]);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]).toContain(
+      `\`${ALLOW_PROTECTED_LABEL}\` was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`,
+    );
+    expect(comments()[0]).toContain(`To approve it, remove \`${ALLOW_PROTECTED_LABEL}\`, add it again, then add \`${IMPLEMENT_LABEL}\`.`);
+    // #928: the refusal names the flag and the staged ref, which no agent hears of.
+    expect(withoutStagedSection(comments()[0] ?? "")).toBe(`**\`${IMPLEMENT_LABEL}\` didn't run:** ${UNAPPROVED_STOP}`);
+    expect(labels()).toEqual([ALLOW_PROTECTED_LABEL, BLOCKED_LABEL]);
+  });
+
+  it("takes the grant added again after the stop comment, though it was on before it too", async () => {
+    github.labelled.set(ISSUE, [
+      { label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T08:00:00Z", by: "maintainer" },
+      { label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "maintainer" },
+    ]);
+
+    await run();
+
+    expect(decided).toMatchObject({ approved: SHOWN });
+  });
+
+  it("refuses where when the stop comment was posted cannot be read", async () => {
+    const { createdAt: _, ...untimed } = stopComment(SHOWN);
+    github.discussion.set(ISSUE, [untimed]);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]).toContain("could not be told, so it was not taken as an approval");
   });
 
   it("without the grant, runs the agent as usual, whatever is staged", async () => {

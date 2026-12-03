@@ -3,19 +3,12 @@ import { GitHubError } from "../../engine/github.js";
 import type { CommitStatus, GitHubReader, SubIssue } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../implement-prd/gate.js";
-import type { CommandIo, Token } from "../../shared/command-io.js";
+import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
 import { renderPrdStatus, renderProgressList, spliceProgressList, statusBlock, type ProgressInputs } from "../../shared/progress-list.js";
 import { renderCriteriaGroup, VERDICTS, type CriterionResult } from "../../shared/review-output.js";
-import {
-  ALLOW_PROTECTED_LABEL,
-  BLOCKED_LABEL,
-  FINAL_REVIEW_MARK,
-  IMPLEMENT_LABEL,
-  PRD_STARTED_MARK,
-  PROGRESS_START,
-  sliceApprovedMark,
-} from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, PRD_STARTED_MARK, PROGRESS_START, sliceApprovedMark, withoutStagedSection } from "../../shared/record.js";
+import { UNAPPROVED_STOP } from "../../shared/staging.js";
 import { sliceRanges } from "../../shared/slice-ranges.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
@@ -47,6 +40,7 @@ let made: ReturnType<typeof fakeWriters<Token>> | undefined;
 let asked: Limits | undefined;
 let reader: GitHubReader;
 let reads: ReturnType<typeof fakeReader>["reads"];
+let loopReads: ReturnType<typeof fakeReader>;
 let decided: unknown;
 let snapshot: unknown;
 let logged: string[];
@@ -118,6 +112,7 @@ beforeEach(() => {
   made = undefined;
   asked = undefined;
   ({ reader, reads } = fakeReader(github));
+  loopReads = fakeReader(github);
   decided = undefined;
   snapshot = undefined;
   logged = [];
@@ -136,6 +131,9 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   OUTPUT_DIR: "/out",
   GH_REPO: "acme/widgets",
   GH_TOKEN: "workflow-token",
+  LOOP_TOKEN: "loop-token",
+  LOOP_TOKEN_SOURCE: "app",
+  AGENT_LOOP_LOGINS: "",
   ISSUE_NUMBER: String(PARENT),
   ISSUE_TITLE: TITLE,
   ISSUE_STATE: "open",
@@ -147,13 +145,14 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
 
 /** The CLI's half: the io, the call, and the log's last line however it ended. */
 const run = async (inputs: Inputs = INPUTS(), github_: GitHubReader = reader): Promise<void> => {
-  const io: CommandIo<(typeof COMMANDS)["implement-prd:gate"]["outputs"]> = {
+  const io: LoopReadingIo<(typeof COMMANDS)["implement-prd:gate"]["outputs"]> = {
     writers: (limits) => {
       asked = limits;
       made = fakeWriters(github, ["loop", "workflow"] as const, limits);
       return made.writers;
     },
     github: github_,
+    loopGithub: loopReads.reader,
     outputs: {
       writeJson: (name, value) => {
         if (name === "gate.json") decided = structuredClone(value);
@@ -322,8 +321,8 @@ describe("implement-prd:gate finds the PRD branch and the PRD PR", () => {
 
   /**
    * #891: the permission for protected paths is the slice's own, for that
-   * slice alone, or the PRD's, for every slice; publish copies neither onto
-   * the PRD PR.
+   * slice alone, or the PRD's, for the next slice to land (#928, publish
+   * takes it off once one does); publish copies neither onto the PRD PR.
    */
   it.each([
     ["the slice it builds", 172, "true", true],
@@ -1038,5 +1037,71 @@ describe("implement-prd:gate shows the slice building", () => {
     expect(decided).toMatchObject({ decision: "finishing" });
     expect(edits()).toEqual([]);
     expect(body()).toBe(frame(approved));
+  });
+});
+
+/**
+ * #928: the PRD's grant on a build with a slice staged on the PRD is an
+ * approval of it, read as `implement:gate` reads one: the run then pushes
+ * that slice with no catch-up and no agent; anything short of an approval is
+ * a refusal, never an agent run. A sub-issue's grant approves nothing.
+ */
+describe("implement-prd:gate on a staged slice", () => {
+  const STAGED = `refs/agent-staged/prd-${PARENT}`;
+  const SHOWN = "d".repeat(40);
+  const stopComment = { body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "github-actions[bot]", association: "NONE", createdAt: "2026-12-02T09:00:00Z" };
+
+  beforeEach(() => {
+    github.issueLabels.set(PARENT, [...(github.issueLabels.get(PARENT) ?? []), ALLOW_PROTECTED_LABEL]);
+    github.branches.set(STAGED, SHOWN);
+    github.labelled.set(PARENT, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "maintainer" }]);
+    github.permissions.set("maintainer", "maintain");
+    github.discussion.set(PARENT, [stopComment]);
+  });
+
+  it("hands on the approved slice beside the slice it builds", async () => {
+    await run();
+
+    expect(decided).toMatchObject({ proceed: "true", allowProtected: "true", decision: "build", slice: { number: 172 }, approvedChange: SHOWN });
+    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "labelledAt", "permission"]));
+  });
+
+  it("refuses, and blocks, where the grant was last added before the stop comment that showed the slice", async () => {
+    github.labelled.set(PARENT, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T08:00:00Z", by: "maintainer" }]);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]?.[1]).toContain(`was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`);
+    // #928: the refusal names the flag and the staged ref, which no agent hears of.
+    expect(withoutStagedSection(comments()[0]?.[1] ?? "")).toBe(`**\`${IMPLEMENT_LABEL}\` didn't run:** ${UNAPPROVED_STOP}`);
+    expect(labels()).toContain(BLOCKED_LABEL);
+  });
+
+  it("refuses where the gate was handed no loop token to read the labeller with", async () => {
+    await run(INPUTS({ LOOP_TOKEN: "", LOOP_TOKEN_SOURCE: "" }));
+
+    expect(decided).toEqual({ proceed: "false" });
+    expect(comments()[0]?.[1]).toContain("the loop's token was not minted for this run");
+  });
+
+  it("takes a sub-issue's grant as a pre-grant for its own slice, approving nothing", async () => {
+    github.issueLabels.set(PARENT, (github.issueLabels.get(PARENT) ?? []).filter((label) => label !== ALLOW_PROTECTED_LABEL));
+    github.issueLabels.set(172, [ALLOW_PROTECTED_LABEL]);
+
+    await run();
+
+    expect(decided).toMatchObject({ proceed: "true", allowProtected: "true" });
+    expect(decided).not.toHaveProperty("approvedChange");
+    expect(loopReads.reads).toEqual([]);
+  });
+
+  it("is the pre-grant it always was where nothing is staged", async () => {
+    github.branches.delete(STAGED);
+
+    await run();
+
+    expect(decided).toMatchObject({ proceed: "true", allowProtected: "true" });
+    expect(decided).not.toHaveProperty("approvedChange");
   });
 });

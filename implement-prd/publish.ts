@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { GitError } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
 import { ReadBackFailed, WriteFailed, type Lease, type Limits, type Writer } from "../engine/writer.js";
-import { checkBundle } from "../shared/bundle.js";
+import { checkBundle, checkStaged, ProtectedChange } from "../shared/bundle.js";
 import { describe, inWriteLog, issueNumber, seconds, tolerated } from "../shared/command-helpers.js";
 import type { RewritingCheckoutIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
@@ -28,8 +28,10 @@ import {
   FINAL_REVIEW_MARK,
   FIX_LABEL,
   IMPLEMENT_LABEL,
+  prdStagedRef,
   PROGRESS_END,
   PROGRESS_START,
+  RESCUE_REF_PREFIX,
   REVIEW_LABEL,
   SLICE_TRAILER,
   sliceTrailer,
@@ -38,6 +40,7 @@ import { roundCounts, type RoundCounts } from "../shared/round-header.js";
 import { sliceRanges } from "../shared/slice-ranges.js";
 import { present, SNAPSHOT } from "./hand-over.js";
 import { checkRescueRef } from "../shared/rescue.js";
+import { clearStaged, deleteStaged, expireStaged, fetchStaged, refusedSentence, stageChange, useUpGrant, type Staged } from "../shared/staging.js";
 
 type Declared = (typeof COMMANDS)["implement-prd:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -54,6 +57,8 @@ interface Published {
   requested: boolean;
   /** Whether the finishing run handed the PRD PR over: marked ready, or its final review asked for. */
   handedOver: boolean;
+  /** The slice staged for approval, where publish refused it (#928). */
+  staged?: Staged;
 }
 
 /**
@@ -124,21 +129,42 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   let built: { readonly sub: number; readonly marked: string; readonly lease: Lease } | undefined;
   let fetched: string;
   let head: string;
-  if (build) {
+  const stagedRef = prdStagedRef(parent);
+  const approving = build && inputs.APPROVED !== "";
+  if (approving) {
+    // An approval (#928): the slice the stop comment showed, already marked,
+    // and nothing the agent's job handed over, since none ran.
+    const sub = numbered(inputs.SUB, "SUB", "a sub-issue number");
+    fetched = await fetchBase(io, base, "to check the approved slice against it, so nothing was pushed");
+    const tip = await approvedSlice(inputs, io, { parent, sub, ref: stagedRef, fetched, subIssues: snapshot.subIssues.nodes.map(({ number }) => number) });
+    built = { sub, marked: tip, lease: inputs.PRD_TIP === "" ? { absent: true } : { tip: inputs.PRD_TIP } };
+    head = tip;
+  } else if (build) {
     const sub = numbered(inputs.SUB, "SUB", "a sub-issue number");
     const started = commit(inputs.BASE_SHA, "BASE_SHA");
     const bundled = readDirectory(COMMANDS["implement-prd:publish"].inputs.BUNDLE_DIR, inputs.BUNDLE_DIR, { "branch.bundle": present }, NO_TEXT);
     if (bundled["branch.bundle"] === undefined) {
       throw new Error("The agent's job finished without handing over its commits, so nothing was pushed.");
     }
-    const tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, started, {
-      unless: "pushed",
-      on: `\`${branch}\``,
-      allowProtected: inputs.ALLOW_PROTECTED === "true",
-      labelOn: `sub-issue #${sub} or the PRD #${parent}`,
-      // The PRD PR's body closes the PRD and every sub-issue of it.
-      closes: { repository: inputs.GH_REPO, issues: new Set([parent, ...snapshot.subIssues.nodes.map(({ number }) => number)]) },
-    });
+    // A protected change without the grant (#928) passed every other check:
+    // it is marked as this slice's like any other, then staged, so what an
+    // approval pushes is the slice as it would have landed.
+    let refused: ProtectedChange | undefined;
+    let tip: string;
+    try {
+      tip = await checkBundle(io.git, path.join(inputs.BUNDLE_DIR, "branch.bundle"), branch, started, {
+        unless: "pushed",
+        on: `\`${branch}\``,
+        allowProtected: inputs.ALLOW_PROTECTED === "true",
+        labelOn: `sub-issue #${sub} or the PRD #${parent}`,
+        // The PRD PR's body closes the PRD and every sub-issue of it.
+        closes: { repository: inputs.GH_REPO, issues: new Set([parent, ...snapshot.subIssues.nodes.map(({ number }) => number)]) },
+      });
+    } catch (error) {
+      if (!(error instanceof ProtectedChange)) throw error;
+      refused = error;
+      tip = error.tip;
+    }
     fetched = await fetchBase(io, base, "to tell the agent's commits from its, so nothing was pushed");
     let marked;
     try {
@@ -152,6 +178,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
       );
     }
     console.log(`Marked ${marked.rewritten} commit(s) with ${sliceTrailer(sub)}.`);
+    if (refused !== undefined) {
+      return await stage(io, new ProtectedChange(refused.message, marked.head, refused.paths), stagedRef, started, sub);
+    }
     built = { sub, marked: marked.head, lease: inputs.PRD_TIP === "" ? { absent: true } : { tip: started } };
     head = marked.head;
   } else {
@@ -191,7 +220,25 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     record();
     console.log(`Pushed ${marked} to ${branch}.`);
 
-    await deleteRescue(io, loop, rescueRef);
+    // The grant, used up by the slice push it allowed (#928), an approval's
+    // or a pre-granted run's: off the PRD and off the slice's sub-issue, so
+    // the next slice's protected change is staged and shown, whichever of the
+    // two carried it.
+    if (inputs.ALLOW_PROTECTED === "true" || approving) {
+      await useUpGrant(loop, parent, `the PRD #${parent}`);
+      await useUpGrant(loop, sub, `sub-issue #${sub}`);
+    }
+    if (approving) {
+      await deleteStaged(loop, stagedRef, marked);
+      // The run that staged the slice stopped with its bundle, so conclude
+      // saved those commits, unmarked, as the rescue: landed now, they are
+      // deleted. Any other rescue is a later stopped run's own work.
+      await deleteStagingRescue(io, loop, rescueRef, { tip: marked, onto: inputs.PRD_TIP === "" ? fetched : inputs.PRD_TIP, fetched });
+    } else {
+      await deleteRescue(io, loop, rescueRef);
+      // A slice pushed without staging declines what an earlier run staged.
+      await clearStaged(io.github, loop, [stagedRef]);
+    }
   }
 
   const chain: Chain = { parent, subIssues: snapshot.subIssues.nodes, ...(built === undefined ? {} : { sub: built.sub }) };
@@ -202,6 +249,63 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   await requestReview(inputs, io, parent, pr, state.head, loop);
   state.requested = true;
   record();
+};
+
+/**
+ * **An approved slice** (#928): `APPROVED`, fetched from the PRD's staged
+ * ref, where it must still be; built on the PRD branch as the gate read it,
+ * `PRD_TIP`, or on the default branch where there is no PRD branch yet; and
+ * every commit of it marked as `sub`'s, the slice the gate chose to build. One
+ * that is not, because the branch moved or the chain moved on to another
+ * slice, can never be pushed, so it ends there (`expireStaged`). Otherwise it
+ * is checked as a slice is but for the protected paths, and its tip returned.
+ */
+const approvedSlice = async (
+  inputs: Inputs,
+  io: Io,
+  slice: { readonly parent: number; readonly sub: number; readonly ref: string; readonly fetched: string; readonly subIssues: readonly number[] },
+): Promise<string> => {
+  const { parent, sub, ref, fetched } = slice;
+  const tip = await fetchStaged(io.fetcher, ref, inputs.APPROVED);
+  const onto = inputs.PRD_TIP === "" ? fetched : inputs.PRD_TIP;
+  const expire = async (moved: string): Promise<never> => {
+    const { loop } = io.writers({ deleteRef: 1, removeLabel: 1 });
+    return await expireStaged({ loop, workflow: loop, ref, sha: tip, item: parent, where: `the PRD #${parent}`, trigger: IMPLEMENT_LABEL, moved });
+  };
+  let builds: boolean;
+  try {
+    builds = await io.git.isAncestor(onto, tip);
+  } catch (error) {
+    throw new Error(`Couldn't tell whether the approved slice builds on \`${inputs.PRD_BRANCH}\`, so nothing was pushed: ${describe(error)}`, { cause: error });
+  }
+  if (!builds) {
+    return await expire(`\`${inputs.PRD_BRANCH}\` moved since the slice was staged, so the approved commit \`${tip.slice(0, 7)}\` was not pushed over it.`);
+  }
+  let commits: readonly { readonly message: string }[];
+  try {
+    commits = await io.git.newCommits(tip, [onto, fetched]);
+  } catch (error) {
+    throw new Error(`Couldn't read the approved slice's commits, so nothing was pushed: ${describe(error)}`, { cause: error });
+  }
+  const trailer = sliceTrailer(sub);
+  if (commits.length === 0 || commits.some(({ message }) => !message.split("\n").includes(trailer))) {
+    return await expire(`The approved commit \`${tip.slice(0, 7)}\` is not sub-issue #${sub}'s, the slice this PRD builds next, so it was not pushed.`);
+  }
+  await checkStaged(io.git, tip, [onto, fetched], { repository: inputs.GH_REPO, issues: new Set([parent, ...slice.subIssues]) });
+  return tip;
+};
+
+/**
+ * A refused slice, marked, staged on the PRD's staged ref (#928), recorded for
+ * the stop comment, and the refusal thrown: nothing else is written.
+ */
+const stage = async (io: Io, refused: ProtectedChange, ref: string, from: string, sub: number): Promise<never> => {
+  const { loop } = io.writers({ pushRef: 1 });
+  const state: Published = { pushed: false, requested: false, handedOver: false };
+  io.outputs.writeJson("published.json", state);
+  state.staged = await stageChange({ git: io.git, github: io.github, loop, ref, from, refused });
+  io.outputs.writeJson("published.json", state);
+  throw new Error(`${refusedSentence(refused)} Sub-issue #${sub}'s slice is staged for approval, as said below.`, { cause: refused });
 };
 
 /** The PRD as the gate's snapshot gives it, and the sub-issue this run built, where it built one. */
@@ -635,9 +739,58 @@ const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void>
 };
 
 /**
+ * **The staging run's rescue, deleted once its slice is approved** (#928).
+ * The run that staged the slice stopped with a bundle, so conclude saved its
+ * commits, before they were marked, on the rescue ref; the approval pushed
+ * their marked rewrite, `tip`. A rescue that is that slice, built on `onto`
+ * as the slice is, with as many commits and the same tree (marking changes
+ * messages and nothing else), would otherwise be resumed by the next slice's
+ * run as unfinished work that has already landed; it is deleted, leased on
+ * its tip as read here. Anything else is a later stopped run's own work, and
+ * kept. Never stops the command.
+ */
+const deleteStagingRescue = async (
+  io: Io,
+  loop: Writer,
+  rescue: string,
+  slice: { readonly tip: string; readonly onto: string; readonly fetched: string },
+): Promise<void> => {
+  let saved: string;
+  try {
+    saved = await io.github.refTip(rescue);
+  } catch (error) {
+    if (!(error instanceof GitHubError && error.status === 404)) {
+      console.log(`::warning::Could not read ${rescue}, so it was not deleted; delete it by hand if it holds the approved slice's commits: ${describe(error)}`);
+    }
+    return;
+  }
+  let same: boolean;
+  try {
+    const exclude = [slice.onto, slice.fetched];
+    same =
+      (await io.fetcher.fetchRef(rescue, `refs/rescued/${rescue.slice(RESCUE_REF_PREFIX.length)}`)) === saved &&
+      (await io.git.isAncestor(slice.onto, saved)) &&
+      (await io.git.changedPaths(saved, slice.tip, ".")).length === 0 &&
+      (await io.git.newCommits(saved, exclude)).length === (await io.git.newCommits(slice.tip, exclude)).length;
+  } catch (error) {
+    console.log(`::warning::Could not tell whether ${rescue} holds the approved slice's commits, so it was not deleted; delete it by hand if it does: ${describe(error)}`);
+    return;
+  }
+  if (!same) {
+    console.log(`Kept ${rescue}: it is not the approved slice's commits.`);
+    return;
+  }
+  const deleted = await tolerated(inWriteLog(`Could not delete ${rescue}, the approved slice's commits unmarked; delete it by hand.`), () =>
+    loop.deleteRef({ ref: rescue, lease: { tip: saved } }),
+  );
+  if (deleted) console.log(`Deleted ${rescue}: it held the approved slice's commits, now pushed.`);
+};
+
+/**
  * What `implement-prd:publish` may write, and how many of each (ADR 0005),
- * every one with the loop's token: the PRD branch's push and the rescue
- * branch's deletion; the PRD PR opened, or its progress list written into it,
+ * every one with the loop's token: the PRD branch's push, and the rescue
+ * ref's deletion and the staged ref's (#928); `agent:allow-protected` off the
+ * PRD and the slice's sub-issue once a push it allowed lands; the PRD PR opened, or its progress list written into it,
  * and the slice's chapter marker on one it opened; and `agent:review` on it,
  * after `agent:implement` off the parent and `agent:review` off it. On the
  * finishing run, the final review's mark and, where the label does not go
@@ -646,12 +799,12 @@ const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void>
  */
 const LIMITS: Limits = {
   pushRef: 1,
-  deleteRef: 1,
+  deleteRef: 2,
   openPullRequest: 1,
   editPullRequest: 2,
   markReadyForReview: 1,
   comment: 2,
-  removeLabel: 2,
+  removeLabel: 4,
   addLabel: 1,
 };
 

@@ -13,7 +13,7 @@ import { waitForHead } from "../shared/head-wait.js";
 import { renderPullRequestFrame } from "../shared/pr-frame.js";
 import { IMPLEMENT_LABEL, issueStagedRef, REVIEW_LABEL } from "../shared/record.js";
 import { checkRescueRef } from "../shared/rescue.js";
-import { deleteStaged, fetchStaged, refusedSentence, stageChange, useUpGrant, type Staged } from "../shared/staging.js";
+import { clearStaged, deleteStaged, expireStaged, fetchStaged, refusedSentence, stageChange, useUpGrant, type Staged } from "../shared/staging.js";
 
 type Declared = (typeof COMMANDS)["implement:publish"];
 type Inputs = InputValues<Declared["inputs"]>;
@@ -60,7 +60,12 @@ interface Published {
  * showed, which is fetched from the staged ref, must still be there, and is
  * checked as a bundle is but for the protected paths, then pushed and carried
  * on with as the run that staged it would have been. The staged ref is deleted
- * once it is pushed.
+ * once it is pushed. A branch pushed to since staging ends the approval and
+ * the staged change with it (#928): the ref is deleted and the grant taken
+ * off, so the next `agent:implement` runs the agent.
+ *
+ * **A run that pushes without staging declines what was staged** (#928):
+ * once its pull request is open, the issue's staged ref is deleted.
  *
  * **`agent:allow-protected` is used up by the push it allowed** (#903), an
  * approval's or a pre-granted run's: taken off the issue once the push lands,
@@ -111,9 +116,19 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     // since staging is not pushed over.
     tip = await fetchStaged(io.fetcher, stagedRef, approved);
     if (inputs.BRANCH_TIP !== "" && inputs.BRANCH_TIP !== tip) {
-      throw new Error(
-        `\`${branch}\` was pushed to since the protected change was staged, so the approved commit \`${tip.slice(0, 7)}\` was not pushed over it. Delete \`${branch}\` and add \`${IMPLEMENT_LABEL}\` again to approve it, or remove \`agent:allow-protected\` and add \`${IMPLEMENT_LABEL}\` to have the agent build it again.`,
-      );
+      // Never pushable now, so it ends here (#928), rather than refuse every
+      // later flag and trigger the same way.
+      const { loop, workflow } = io.writers(EXPIRY_LIMITS);
+      return await expireStaged({
+        loop,
+        workflow,
+        ref: stagedRef,
+        sha: tip,
+        item: issue,
+        where: `#${issue}`,
+        trigger: IMPLEMENT_LABEL,
+        moved: `\`${branch}\` was pushed to since the protected change was staged, so the approved commit \`${tip.slice(0, 7)}\` was not pushed over it.`,
+      });
     }
     await checkStaged(io.git, tip, [base], closes);
   } else {
@@ -179,7 +194,10 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   // copy of those commits (#270). On an approval, only a rescue holding the
   // approved commit: a later run's is its own work, not this push's.
   await deleteRescue(io, loop, rescueRef, approved === "" ? undefined : tip);
+  // The staged change: pushed, on an approval; declined, on a run that pushed
+  // the agent's commits without staging anything (#928).
   if (approved !== "") await deleteStaged(loop, stagedRef, tip);
+  else await clearStaged(io.github, loop, [stagedRef]);
 
   // Step 3: the success outcome, said on the issue with the run link (#205),
   // before the review is asked for. A warning where it cannot be posted: the
@@ -322,6 +340,9 @@ const stage = async (io: Io, refused: ProtectedChange, ref: string, from: string
  * Anything else is refused and stops it.
  */
 const LIMITS = { pushRef: 1, deleteRef: 2, openPullRequest: 1, addLabel: 1, comment: 1, removeLabel: 3 } as const satisfies Limits;
+
+/** What ending an approval the branch moved under may write (#928): the staged ref's deletion, and `agent:allow-protected` off. */
+const EXPIRY_LIMITS = { deleteRef: 1, removeLabel: 1 } as const satisfies Limits;
 
 /** What staging a refused protected change may write: the one push to the staged ref. */
 const STAGING_LIMITS = { pushRef: 1 } as const satisfies Limits;

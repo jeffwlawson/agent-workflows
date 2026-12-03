@@ -9,18 +9,22 @@ import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { readOutOfScopeNote, renderOutOfScopeNote, type OutOfScopeNote } from "../../shared/fix-notes.js";
 import { renderConversationOutcomes } from "../../shared/fix-output.js";
-import {
-  ALLOW_PROTECTED_LABEL,
-  CONVERSATION_OUTCOME_MARKER,
-  FIX_LABEL,
-  OUT_OF_SCOPE_NOTE_MARKER,
-  REVIEW_LABEL,
-  TOP_LEVEL_COMMENT_MARKER,
-} from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, CONVERSATION_OUTCOME_MARKER, FIX_LABEL, OUT_OF_SCOPE_NOTE_MARKER, REVIEW_LABEL, TOP_LEVEL_COMMENT_MARKER, withoutStagedSection } from "../../shared/record.js";
+import { APPROVAL_UNPUSHED_STOP, stopParts } from "../../shared/staging.js";
 import { ignoredNote } from "../../shared/rescue.js";
 import { SecretFound } from "../../shared/secrets.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `fix:publish` (#468), called the way the CLI calls it: its declared inputs,
@@ -269,7 +273,7 @@ describe("fix:publish writes in today's order", () => {
 
     await run();
 
-    expect(asked).toEqual({ pushRef: 1, deleteRef: 2, reply: 2, comment: 8, removeLabel: 3, addLabel: 1, markReadyForReview: 1 });
+    expect(asked).toEqual({ pushRef: 1, deleteRef: 3, reply: 2, comment: 8, removeLabel: 3, addLabel: 1, markReadyForReview: 1 });
   });
 
   it("puts the round header on the record, the comments and the notes, and their markers after", async () => {
@@ -942,12 +946,35 @@ describe("fix:publish on an approval", () => {
     expect(github.comments).toEqual([]);
   });
 
-  it("refuses, pushing nothing, where the PR's head moved since staging", async () => {
+  /** #928: a change that can never be pushed now ends, so it cannot refuse every later flag and trigger the same way. */
+  it("refuses, pushing nothing, where the PR's head moved since staging, and deletes the staged change and the grant", async () => {
     git = fakeGit({ history: { [TIP]: [TIP] } });
 
-    await expect(run(approving())).rejects.toThrow(`PR #${PR}'s head moved since the protected change was staged`);
-    expect(made).toBeUndefined();
+    const error = await run(approving()).then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain(`PR #${PR}'s head moved since the protected change was staged, so the approved commit \`${TIP.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`agent:fix\` again to have the agent build it from the branch as it is now.`);
+    expectHeldBack(reason, APPROVAL_UNPUSHED_STOP);
     expect(github.branches.get(BRANCH)).toBe(HEAD);
+    expect(github.branches.has(STAGED)).toBe(false);
+    expect(github.pullRequests.get(PR)?.labels).not.toContain(ALLOW_PROTECTED_LABEL);
+    expect(writes().map((w) => `${w.token} ${w.type}`)).toEqual(["loop deleteRef", "workflow removeLabel"]);
+  });
+
+  it("says how to delete the staged change by hand where its deletion fails", async () => {
+    git = fakeGit({ history: { [TIP]: [TIP] } });
+    github.fails = (write) => write.type === "deleteRef";
+
+    await expect(run(approving())).rejects.toThrow(`The staged change could not be deleted, so delete it by hand with \`git push origin :${STAGED}\`, then add \`agent:fix\` again`);
+  });
+
+  it("deletes a resolution staged on the same branch, which builds on the head it replaced", async () => {
+    const resolution = `refs/agent-staged/update-branch-${PR}`;
+    github.branches.set(resolution, RESCUED);
+
+    await run(approving());
+
+    expect(github.branches.has(resolution)).toBe(false);
   });
 
   it("refuses, pushing nothing, where the staged ref holds another commit, even where a later rescue holds the approved one", async () => {
@@ -968,17 +995,42 @@ describe("fix:publish on an approval", () => {
   });
 });
 
-/** #903: a later round on the pull request that finishes leaves a staged change and its commit untouched. */
-describe("fix:publish leaves a staged change alone", () => {
-  it("pushes and deletes the rescue on a round with an agent, never touching the staged ref", async () => {
-    const staged = `refs/agent-staged/fix-${PR}`;
+/**
+ * #928: a later round on the pull request that ends well without staging is
+ * the agent's newer work, done without the protected change, so it declines
+ * whatever an earlier round or a conflict resolution staged there.
+ */
+describe("fix:publish declines a staged change", () => {
+  const staged = `refs/agent-staged/fix-${PR}`;
+  const resolution = `refs/agent-staged/update-branch-${PR}`;
+
+  it("deletes the pull request's staged refs on a round with an agent that pushed", async () => {
     github.branches.set(staged, RESCUED);
+    github.branches.set(resolution, HEAD);
     bundle();
     handOver();
 
     await run();
 
     expect(github.branches.get(BRANCH)).toBe(TIP);
+    expect(github.branches.has(staged)).toBe(false);
+    expect(github.branches.has(resolution)).toBe(false);
+  });
+
+  it("deletes nothing where nothing is staged", async () => {
+    bundle();
+    handOver();
+
+    await run();
+
+    expect(writes().filter((w) => w.type === "deleteRef")).toEqual([]);
+  });
+
+  it("leaves the staged change where the round stopped", async () => {
+    github.branches.set(staged, RESCUED);
+
+    await run(INPUTS({ AGENT_RESULT: "failure" }));
+
     expect(github.branches.get(staged)).toBe(RESCUED);
   });
 });

@@ -14,7 +14,7 @@ import { choice, json, matching, object, optional, readDirectory, text, NO_TEXT 
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { BLOCKED_LABEL, FIX_LABEL, fixStagedRef, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { checkRescueRef, keepSetAside, rescueCompareUrl, rescueHowTo, savedOn, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
-import { STAGED_STOP, stagedParser, stagedSection } from "../shared/staging.js";
+import { stagedParser, stagedSection, stopParts } from "../shared/staging.js";
 import { limitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 
@@ -138,14 +138,18 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
   // is cut out of every comment an agent is handed, and the rest is not.
   const staged = state?.staged;
   const compare = staged === undefined ? undefined : rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, started, staged.sha);
-  const shown =
+  // A protected change that could not be staged either (#931) names its paths
+  // only below the opening, in the part no agent is handed.
+  const { opening, shown } = stopParts(
+    reason,
     staged === undefined
-      ? ""
-      : `\n${stagedSection({ reason, staged, trigger: FIX_LABEL, then: "asks for the re-review", ...(compare === undefined ? {} : { compare }) })}\n`;
+      ? undefined
+      : stagedSection({ reason, staged, trigger: FIX_LABEL, then: "asks for the re-review", ...(compare === undefined ? {} : { compare }) }),
+  );
   const comment =
     limited === undefined
       ? fitted(
-          (part) => failureComment(inputs, part((staged === undefined ? reason : STAGED_STOP) as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_REF)),
+          (part) => failureComment(inputs, part(opening as Cleaned), retryOf(pushed, state?.notesPosted === true, saved, inputs.RESCUE_REF)),
           BODY_LIMIT - shown.length,
         ) + shown
       : USAGE_LIMIT.waits(FIX_LABEL, limited.until, workflowRunUrl(inputs));

@@ -66,8 +66,8 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Status door, item | The dispatcher's read-only third HTTP listener and item-grouped live status view (linking an issue and its loop PR by `branchIssue`, or a standalone PR on its own). | worker session (say job) | [The status door](#the-status-door) |
 | Fork guard, author gate | The job-level `if:` keeping a fork's head out of `pull_request_target`; and `isTrustedAuthor`, which decides whose text reaches an agent. | write access (the gate is org-adjacent or better) | [The trust boundary](#the-trust-boundary) |
 | Split | A workflow that runs an agent: a gate, the agent's job with a read-only token, and a publish job on a fresh runner that writes. | | [The agent's own runner](#the-agents-own-runner) |
-| Protected path, `agent:allow-protected` | `.github/workflows/`, `.github/actions/` and `.claude/`, which `publish` pushes no change to unless a maintainer's `agent:allow-protected` is on where the gate reads it, a grant used up by the one push (but for `implement-prd`'s); an unconditional test skip is refused at the same seam, with no label to allow it. | a trigger label (it starts nothing alone) | [What publish refuses to push](#what-publish-refuses-to-push) |
-| Staged change, approval | A protected change `implement` or `fix` refused, kept on `refs/agent-staged/<kind>-<n>` and shown in the stop comment; a person adding `agent:allow-protected` then the trigger label, which pushes exactly that commit with no agent run. | a rescue (that is a stopped run's, and resumed by an agent) | [What publish refuses to push](#what-publish-refuses-to-push) |
+| Protected path, `agent:allow-protected` | `.github/workflows/`, `.github/actions/` and `.claude/`, which `publish` pushes no change to unless a maintainer's `agent:allow-protected` is on where the gate reads it, a grant used up by the one push, a PRD's by the one slice; an unconditional test skip is refused at the same seam, with no label to allow it. | a trigger label (it starts nothing alone) | [What publish refuses to push](#what-publish-refuses-to-push) |
+| Staged change, approval | A protected change `implement`, `fix`, `update-branch` or `implement-prd` refused, kept on `refs/agent-staged/<kind>-<n>` and shown in the stop comment until it is pushed, declined by a later run, replaced, or ended by an approval the branch moved under; a person adding `agent:allow-protected` after that comment, then the trigger label, which pushes exactly that commit with no agent run. | a rescue (that is a stopped run's, and resumed by an agent) | [What publish refuses to push](#what-publish-refuses-to-push) |
 | Catch-up | `implement-prd`'s job that merges the default branch into the PRD branch before any agent runs. | | [The agent's own runner](#the-agents-own-runner) |
 | Loop's identity | Who the loop's writes are made as: its App, then `AGENT_PAT`, then the workflow token, chosen by the token resolver. | | [The loop's identity](#the-loops-identity) |
 | Base-controlled | `pull_request_target` reads workflow YAML from the default branch while checking out the PR head. | `@main` in a `uses:` | [Base-controlled](#base-controlled-and-what-that-now-depends-on) |
@@ -993,34 +993,50 @@ hooks Claude Code runs in the next `review` or `fix`. **`agent:allow-protected`*
 permission for them, not a trigger label: it starts nothing alone, and `doctor` does not demand
 it, since without it the push is refused, which is the safe way to fail. The gate reads it, out of
 the agent's reach, and hands it to publish as the gate fact `ALLOW_PROTECTED` (ADR 0006): on the
-issue for `implement`; on the sub-issue a slice builds, or the PRD for every slice, for
-`implement-prd`; and on the pull request for `fix` and `update-branch`. Nothing copies it (#903),
-and **it is used up**: `implement`, `fix` and `update-branch` (for a resolution, the one push it
-reads it for) take it off the item once the push it allowed lands, so no protected change pushes
-there without a person having either seen it or granted it for that one run. `implement-prd` is the
-exception, by design: the PRD's grant is a standing one for every slice, and a sub-issue's covers
-its one slice, which lands once.
+issue for `implement`; on the sub-issue a slice builds, or the PRD, for `implement-prd`; and on the
+pull request for `fix` and `update-branch`. Nothing copies it (#903), and **it is used up**, with
+no exception (#928): `implement`, `fix`, `update-branch` (for a resolution, the one push it reads it
+for) and `implement-prd` take it off the item once the push it allowed lands, `implement-prd` off
+the PRD and off the slice's sub-issue, so no protected change pushes there without a person having
+either seen it or granted it for that one run. A PRD's grant covers the next slice to land, and a
+sub-issue's its own slice.
 
 **The agent never hears of protected paths** (#903). An agent told a path is off limits designs
 around it, and the rule, not the task, chooses the design. So no prompt names them, no comment an
 agent is handed does (a stop comment's staged section, below, is cut out of every one, and its
-opening names none), and the agent makes the change the task needs; what changes is the step after the refusal. **A refused change is
-staged**: `implement:publish` and `fix:publish` check protected paths last, so a refusal there is a
-bundle every other check passed, and push its tip to `refs/agent-staged/issue-<n>` or
-`refs/agent-staged/fix-<pr>`, a namespace beside the rescue's that fires no workflow either and that
-no later run touches but one staging a newer change on the same item, which replaces it and says
-so. The stop comment shows each protected file with its line counts, the diff when it is at most
-100 changed lines, the compare link, and how to approve, and ends in `<!-- agent:staged <sha> -->`.
-**The approval is the flag, then the trigger**: where the gate finds `agent:allow-protected` last
-added by a person with write access (never a `[bot]` account, the loop's App among them), read with
-the loop's token as `merge:gate` reads its labeller's, and the newest such marker in a comment one
-of the loop's own accounts posted, never another bot's, naming the commit the staged ref still
-holds, it hands that
-commit on as `approved`; the agent's job is skipped, and publish pushes exactly that commit under the
-usual lease and every check but the protected one, then carries on as the run that staged it would
-have. A moved branch, or a staged ref that no longer holds the commit shown, refuses and pushes
-nothing, never falling back to an agent run. With nothing staged the flag is the pre-grant it always
-was. `update-branch` and `implement-prd` refuse without staging. `update-branch` counts a path only where its resolution differs from the
+opening names none, a change that could not be staged either included, #931, whose paths go in
+the same cut-out part, and so does a refused or failed approval, #928, whose reason names the flag
+and the staged ref, the gate's own refusal comment included), and the agent makes the change the task needs; what changes is the step
+after the refusal. **A refused change is staged**: publish checks protected paths last, so a
+refusal there is a bundle every other check passed, and pushes its tip to
+`refs/agent-staged/issue-<n>` (`implement`), `refs/agent-staged/fix-<pr>` (`fix`),
+`refs/agent-staged/update-branch-<pr>` (`update-branch`'s resolution) or
+`refs/agent-staged/prd-<parent>` (`implement-prd`'s slice, marked with its `Agent-Slice` trailer
+first, so it is staged as it would have landed), a namespace beside the rescue's that fires no
+workflow either. The stop comment shows each protected file with its line counts, the diff when it
+is at most 100 changed lines, the compare link, and how to approve, and ends in
+`<!-- agent:staged <sha> -->`. **The approval is the flag, then the trigger**: where the gate
+finds `agent:allow-protected` last added by a person with write access (never a `[bot]` account,
+the loop's App among them), read with the loop's token as `merge:gate` reads its labeller's,
+**after** the newest such marker in a comment one of the loop's own accounts posted, never another
+bot's, which names the commit the staged ref still holds (#928: the labelled event's time against
+the comment's, so a flag already on, or added while the staging run worked, approves nothing
+nobody had seen), it hands that commit on as `approved`; the agent's job is skipped
+(`implement-prd`'s catch-up too), and publish pushes exactly that commit under the usual lease and
+every check but the protected one, then carries on as the run that staged it would have. On a PRD
+only the PRD's flag approves; a sub-issue's is a pre-grant for its own slice. With nothing staged
+the flag is the pre-grant it always was.
+
+**A staged change ends; it never blocks the item** (#928). It ends when an approval pushes it;
+when a later run on the item publishes without staging, which declines it (`implement` once its
+pull request is open, `fix` once its round ends well, `update-branch` once it pushes, which ends
+the pull request's staged fix as well, since both build on the one head, and `implement-prd` once
+it pushes a slice); when a newer staging on the item replaces it, and says so; and when an
+approval finds the branch moved since staging (or, on a PRD, that the staged slice is no longer
+the next sub-issue's): that approval refuses, pushing nothing, deletes the staged ref leased on the
+approved commit, takes the flag off, and says to add the trigger again, which then runs the agent
+from the branch as it is. A staged ref that no longer holds the commit shown refuses without
+falling back to an agent run. `update-branch` counts a path only where its resolution differs from the
 pull request's head and from the base it merged both, so a workflow the base branch changed comes in
 with the merge.
 

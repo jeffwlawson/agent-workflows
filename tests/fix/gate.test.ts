@@ -5,8 +5,19 @@ import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../fix/gate.js";
 import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { UNAPPROVED_STOP, stopParts } from "../../shared/staging.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `fix:gate` (#470), called the way the CLI calls it: its declared inputs, a
@@ -428,7 +439,7 @@ describe("fix:gate on a staged protected change", () => {
     github.branches.set(STAGED, SHOWN);
     github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "maintainer" }]);
     github.permissions.set("maintainer", "write");
-    github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "github-actions[bot]", association: "NONE" }]);
+    github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "github-actions[bot]", association: "NONE", createdAt: "2026-12-02T09:00:00Z" }]);
   });
 
   it("hands on the approved commit", async () => {
@@ -448,7 +459,7 @@ describe("fix:gate on a staged protected change", () => {
   it("reads who added the grant, and their permission, with the loop's token alone", async () => {
     await run();
 
-    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "permission"]));
+    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "labelledAt", "permission"]));
     expect(reads.map((r) => r.method)).not.toContain("permission");
     expect(reads.map((r) => r.method)).not.toContain("labellers");
   });
@@ -462,7 +473,19 @@ describe("fix:gate on a staged protected change", () => {
   it("stops where only another bot's comment shows the commit", async () => {
     github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "dependabot[bot]", association: "NONE" }]);
 
-    await expect(run()).rejects.toThrow("no stop comment here shows it");
+    const error = await run().then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain("no stop comment here shows it");
+    expectHeldBack(reason, UNAPPROVED_STOP);
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+
+  /** #928: the flag was on before the stop comment showed the change. */
+  it("stops where the grant was last added before the stop comment that showed the change", async () => {
+    github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T08:00:00Z", by: "maintainer" }]);
+
+    await expect(run()).rejects.toThrow(`was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`);
     expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 

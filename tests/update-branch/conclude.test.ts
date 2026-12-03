@@ -8,7 +8,8 @@ import type { GitHubReader } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
 import type { CommandIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
-import { BLOCKED_LABEL, FIX_LABEL, MERGE_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL } from "../../shared/record.js";
+import { BLOCKED_LABEL, FIX_LABEL, MERGE_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { UNSTAGED_STOP } from "../../shared/staging.js";
 import { conclude, MINT_FAILED } from "../../update-branch/conclude.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
@@ -94,6 +95,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   GATE_RESULT: "success",
   GATE_REASON: "",
   STATUS: "clean",
+  APPROVED: "",
   AGENT_RESULT: "skipped",
   TIMED_OUT: "",
   TIMEOUT_MINUTES: "30",
@@ -815,5 +817,66 @@ describe("update-branch:conclude ends a run the plan's usage limit stopped (#635
     expect(comment()).toMatch(STOPPED);
     expect(comment()).toContain(RETRY);
     expect(writes()).toEqual(STOPPED_WRITES);
+  });
+});
+
+/**
+ * #928: a conflict resolution publish staged for approval, shown under an
+ * opening that names no protected path, as `fix:conclude` shows a fix; and
+ * #931: one that could not be staged either names its paths only in the part
+ * no agent is handed.
+ */
+describe("update-branch:conclude shows a staged conflict resolution", () => {
+  const STAGED = `refs/agent-staged/update-branch-${PR}`;
+  const SHA = "d".repeat(40);
+  const stopped = () => INPUTS(CONFLICTS("success", { PUBLISH_OUTCOME: "failure" }));
+
+  it("lists the file, shows the diff, links the compare view from the PR's head, says how to approve, and ends in the marker", async () => {
+    put("publish", "published.json", {
+      pushed: false,
+      requested: false,
+      staged: { sha: SHA, ref: STAGED, files: [{ path: ".github/workflows/ci.yml", added: 1, removed: 1 }], diff: "-a\n+b\n" },
+    });
+    put("publish", "failure_reason.txt", "The agent's commits change protected paths, `.github/workflows/ci.yml`, so nothing was pushed. The resolution is staged for approval, as said below.");
+
+    await run(stopped());
+
+    const body = comment();
+    expect(body).toMatch(/^\*\*`agent:update-branch` stopped:\*\* Nothing was pushed: the change waits for a maintainer's approval, as said below\./);
+    expect(body).toContain(`as commit \`${SHA.slice(0, 7)}\` on \`${STAGED}\` ([compare](https://github.com/o/r/compare/${HEAD}...${SHA}))`);
+    expect(body).toContain("| `.github/workflows/ci.yml` | +1 | -1 |");
+    expect(body).toContain("add `agent:allow-protected`, then `agent:update-branch`. That pushes exactly commit `ddddddd` and runs no agent, then asks for a review of the resolution");
+    expect(body.trimEnd().endsWith(`<!-- agent:staged ${SHA} -->`)).toBe(true);
+    const handed = withoutStagedSection(body);
+    for (const named of [".github/", ".claude", "protected", "allow-protected", "agent-staged"]) expect(handed, named).not.toContain(named);
+    expect(writes().slice(-2)).toEqual([`workflow removeLabel ${UPDATE_BRANCH_LABEL}`, `workflow addLabel ${BLOCKED_LABEL}`]);
+  });
+
+  it("names no protected path in what an agent is handed where the resolution could not be staged either", async () => {
+    const paths = [".github/workflows/ci.yml", ".claude/settings.json"];
+    published();
+    put(
+      "publish",
+      "failure_reason.txt",
+      `${UNSTAGED_STOP} The agent's commits change protected paths, ${paths.map((p) => `\`${p}\``).join(", ")}, so nothing was pushed. It could not be staged for approval either: GitHub refused the push to \`${STAGED}\`.`,
+    );
+
+    await run(stopped());
+
+    const body = comment();
+    for (const file of paths) expect(body, file).toContain(file);
+    const handed = withoutStagedSection(body);
+    expect(handed).toContain(UNSTAGED_STOP);
+    for (const named of [...paths, ".github/", ".claude", "protected", "allow-protected", "agent-staged"]) expect(handed, named).not.toContain(named);
+  });
+
+  /** An approval runs no agent: its skipped agent's job is how it goes well. */
+  it("concludes an approval that pushed as a finished run, though the merge found conflicts and no agent ran", async () => {
+    published({ pushed: true, head: SHA, requested: true });
+
+    await run(INPUTS({ STATUS: "conflicts", APPROVED: SHA, AGENT_RESULT: "skipped", DOWNLOAD_OUTCOME: "skipped" }));
+
+    expect(comments()).toEqual([]);
+    expect(writes()).toEqual([`workflow removeLabel ${UPDATE_BRANCH_LABEL}`]);
   });
 });

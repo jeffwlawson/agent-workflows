@@ -1397,6 +1397,32 @@ const UB_CONFLICTS: Readonly<Partial<Record<Subcommand, Canned>>> = {
 };
 
 /**
+ * #928: an approval. The gate hands on the staged resolution a person
+ * approved, so the agent's job is skipped whatever the merge found, as
+ * `update-branch.yml` skips it, and publish pushes that commit, told it as
+ * `APPROVED`, with conclude told so too.
+ */
+describe("the worker's update-branch job, on an approval", () => {
+  const SHOWN = "e".repeat(40);
+
+  it("runs no agent though the merge conflicts: the gate and the merge, then publish in a checkout of its own and conclude", async () => {
+    const s = setup({ ...UB_CONFLICTS, "update-branch:gate": { files: { "gate.json": { proceed: "true", allowProtected: "true", approved: SHOWN } } } });
+    await runJob(UPDATE_BRANCH_JOB, s.edges);
+
+    expect(s.events).toEqual(["write token", "update-branch:gate", "checkout", "update-branch:merge", "push token", "checkout", "update-branch:publish", "update-branch:conclude"]);
+    expect(s.env("update-branch:publish")).toMatchObject({ APPROVED: SHOWN, STATUS: "conflicts", AGENT_RESULT: "skipped" });
+    expect(s.env("update-branch:conclude")).toMatchObject({ APPROVED: SHOWN, AGENT_RESULT: "skipped", PUBLISH_OUTCOME: "success" });
+  });
+
+  it("tells publish no approval on a run with an agent", async () => {
+    const s = setup(UB_CONFLICTS);
+    await runJob(UPDATE_BRANCH_JOB, s.edges);
+
+    expect(s.env("update-branch:publish")["APPROVED"] ?? "").toBe("");
+  });
+});
+
+/**
  * An update-branch job, run as `update-branch.yml` runs one (spec §10): the
  * gate job's gate, checkout and merge; the agent's job only on a conflict;
  * and the publish job's publish and conclude, each in a checkout of its own,
@@ -1425,7 +1451,9 @@ describe("the worker's update-branch job, on a clean merge", () => {
     await runJob(UPDATE_BRANCH_JOB, s.edges);
 
     expect(s.asked).toEqual(["write", "push"]);
-    expect(tokensIn(s.env("update-branch:gate"))).toEqual(["write-token-1"]);
+    // The App's write token, read with as the loop's too (#928): who approved a staged resolution.
+    expect(tokensIn(s.env("update-branch:gate"))).toEqual(["write-token-1", "write-token-1"]);
+    expect(s.env("update-branch:gate")).toMatchObject({ LOOP_TOKEN: "write-token-1", LOOP_TOKEN_SOURCE: "app" });
     expect(tokensIn(s.env("update-branch:merge"))).toEqual(["write-token-1"]);
     for (const subcommand of ["update-branch:publish", "update-branch:conclude"] as const) {
       expect(s.env(subcommand), subcommand).toMatchObject({ GH_TOKEN: "push-token-2", LOOP_TOKEN: "push-token-2", LOOP_TOKEN_SOURCE: "app" });
@@ -2415,6 +2443,41 @@ const PRD_BUILD: Readonly<Partial<Record<Subcommand, Canned>>> = {
 };
 
 /**
+ * #928: an approval. The gate hands on the staged slice a person approved, so
+ * the catch-up and the agent's job are skipped, as `implement-prd.yml` skips
+ * them, and publish pushes that commit in a checkout of the PRD branch at the
+ * tip the gate read, which the slice builds on.
+ */
+describe("the worker's implement-prd job, on an approval", () => {
+  const SHOWN = "e".repeat(40);
+  const APPROVING: Readonly<Partial<Record<Subcommand, Canned>>> = {
+    ...PRD_BUILD,
+    "implement-prd:gate": (() => {
+      const gate = prdGate("build");
+      const files = gate.files ?? {};
+      return { ...gate, files: { ...files, "gate.json": { ...(files["gate.json"] as object), allowProtected: "true", approvedChange: SHOWN } } };
+    })(),
+  };
+
+  it("runs no catch-up and no agent: the gate, then publish in a checkout of the PRD branch and conclude", async () => {
+    const s = setup(APPROVING);
+    await runJob(PRD_JOB, s.edges);
+
+    expect(s.events).toEqual(["write token", "implement-prd:gate", "push token", "checkout", "implement-prd:publish", "implement-prd:conclude"]);
+    expect(s.checkouts.at(-1)).toMatchObject({ branch: PRD_BRANCH, sha: PRD_TIP });
+    expect(s.env("implement-prd:publish")).toMatchObject({ APPROVED: SHOWN, ALLOW_PROTECTED: "true", BUILD: "true" });
+    expect(s.env("implement-prd:conclude")).toMatchObject({ APPROVED: SHOWN, CATCH_UP_RESULT: "skipped", AGENT_RESULT: "skipped", PUBLISH_OUTCOME: "success" });
+  });
+
+  it("tells publish no approval on a build with an agent", async () => {
+    const s = setup(PRD_BUILD);
+    await runJob(PRD_JOB, s.edges);
+
+    expect(s.env("implement-prd:publish")["APPROVED"] ?? "").toBe("");
+  });
+});
+
+/**
  * An implement-prd job, run as `implement-prd.yml` runs one (spec §7): the
  * gate job; the catch-up job and the agent's job on a build; and the publish
  * job, with publish under its step's `if:` and conclude always, each under
@@ -2450,7 +2513,9 @@ describe("the worker's implement-prd job, on a build", () => {
     await runJob(PRD_JOB, s.edges);
 
     expect(s.asked).toEqual(["write", "push", "read", "read", "push"]);
-    expect(tokensIn(s.env("implement-prd:gate"))).toEqual(["write-token-1"]);
+    // The App's write token, read with as the loop's too (#928): who approved a staged slice.
+    expect(tokensIn(s.env("implement-prd:gate"))).toEqual(["write-token-1", "write-token-1"]);
+    expect(s.env("implement-prd:gate")).toMatchObject({ LOOP_TOKEN: "write-token-1", LOOP_TOKEN_SOURCE: "app" });
     expect(s.env("implement-prd:catch-up")).toMatchObject({ GH_TOKEN: "push-token-2", LOOP_TOKEN: "push-token-2", LOOP_TOKEN_SOURCE: "app" });
     expect(tokensIn(s.env("implement-prd:prepare"))).toEqual(["read-token-3"]);
     expect(tokensIn(s.env("implement-prd"))).toEqual(["read-token-4"]);

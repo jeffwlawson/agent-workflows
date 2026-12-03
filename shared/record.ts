@@ -332,8 +332,9 @@ export const SETUP_CHECK_LABEL = "agent:setup-check";
  * gate, on the issue for `implement`, on the slice's sub-issue or the PRD for
  * `implement-prd`, and on the pull request for `fix` and `update-branch`. No
  * run adds it, and none copies it from an issue onto the pull request it opens
- * (#903). It is a grant for one push: `implement`, `fix` and `update-branch`
- * (for a resolution) take it off once a push it allowed lands, and on an item
+ * (#903). It is a grant for one push: `implement`, `fix`, `update-branch`
+ * (for a resolution) and `implement-prd` (off the PRD and the slice's
+ * sub-issue, #928) take it off once a push it allowed lands, and on an item
  * whose protected change is staged (`STAGED_REF_PREFIX`) a person's adding
  * it, then the trigger label, approves that change.
  */
@@ -533,9 +534,11 @@ export const RESCUE_REF_PREFIX = "refs/agent-rescue/";
 /**
  * Where a protected change publish refused is staged for a maintainer's
  * approval (#903): a namespace of its own beside the rescue's, outside
- * `refs/heads/` and `refs/tags/`, so staging fires no workflow either. No run
- * writes or deletes it but the one that stages a newer change on the same
- * item, which replaces it and says so, and the approval that pushes it.
+ * `refs/heads/` and `refs/tags/`, so staging fires no workflow either. It
+ * ends (#928) when an approval pushes it; when an approval finds the branch
+ * moved, which deletes it; when a later run on the same item stages a newer
+ * change, which replaces it and says so; and when a later run on the item ends
+ * well without staging anything, which deletes it as declined.
  */
 export const STAGED_REF_PREFIX = "refs/agent-staged/";
 
@@ -544,6 +547,19 @@ export const issueStagedRef = (issue: number): string => `${STAGED_REF_PREFIX}is
 
 /** Where `fix` on pull request `pr` stages a refused protected change: `refs/agent-staged/fix-<pr>`. */
 export const fixStagedRef = (pr: number): string => `${STAGED_REF_PREFIX}fix-${pr}`;
+
+/** Where `update-branch` on pull request `pr` stages a refused conflict resolution: `refs/agent-staged/update-branch-<pr>` (#928). */
+export const updateBranchStagedRef = (pr: number): string => `${STAGED_REF_PREFIX}update-branch-${pr}`;
+
+/** Where `implement-prd` on PRD parent `parent` stages a refused slice: `refs/agent-staged/prd-<parent>` (#928). */
+export const prdStagedRef = (parent: number): string => `${STAGED_REF_PREFIX}prd-${parent}`;
+
+/**
+ * Every staged ref a pull request can hold (#928): `fix`'s and
+ * `update-branch`'s, both of the one branch, which a run on the pull request
+ * that ends well without staging deletes.
+ */
+export const pullRequestStagedRefs = (pr: number): readonly string[] => [fixStagedRef(pr), updateBranchStagedRef(pr)];
 
 /**
  * The marker a stop comment that staged a protected change ends with (#903):

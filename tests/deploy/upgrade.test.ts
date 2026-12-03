@@ -571,6 +571,7 @@ describe("upgrade.sh", { concurrent: true }, () => {
 
     expect(status).toBe(1);
     expect(calls.filter((call) => call.startsWith("docker"))).toEqual([]);
+    expect(output).toContain("The install on the box stopped: read its output above (a mistyped sudo password is enough).");
     expect(output).toContain(`To put the box back instead: bash ${root}/svc/agent-service.sh upgrade 1.2.2.`);
     expect(output).toContain("cannot be rolled back to by script.");
     expect(output).not.toContain("install-box.sh");
@@ -850,6 +851,8 @@ describe("upgrade.sh", { concurrent: true }, () => {
       const [master] = masters;
       const path_ = controlPath(master ?? "");
       expect(path_).toMatch(/\/%C$/);
+      // A keepalive, so a dropped connection is noticed rather than waited on (#693).
+      expect(master).toContain("-o ServerAliveInterval=15 ");
       const rest = remote(calls).filter((call) => call !== master);
       expect(rest.length).toBeGreaterThan(0);
       for (const call of rest) expect(controlPath(call)).toBe(path_);
@@ -871,12 +874,39 @@ describe("upgrade.sh", { concurrent: true }, () => {
       const [mode, dir] = (recorded ?? "").split(" ");
       expect(mode).toBe("700");
       expect(dir).toBe(path.dirname(controlPath(calls.find((call) => / -M /.test(call)) ?? "") ?? ""));
-      expect(path.dirname(dir ?? "")).toBe(os.tmpdir());
+      // Under /tmp, whatever TMPDIR is: a long TMPDIR overflows a socket's path (#693).
+      expect(path.dirname(dir ?? "")).toBe("/tmp");
+      expect(path.basename(dir ?? "")).toMatch(/^agent-upgrade\.\w{6}$/);
       expect(dir?.startsWith(path.join(root, "svc"))).toBe(false);
       expect(dir?.startsWith("/boot")).toBe(false);
       expect(fs.existsSync(dir ?? "")).toBe(false);
       expect(calls.filter((call) => / -O exit /.test(call))).toHaveLength(1);
       expect(fs.readdirSync(path.join(root, "stage"))).toEqual([]);
+    });
+
+    it("keeps the socket under /tmp where TMPDIR is too long for a socket's path", async () => {
+      const root = setUp();
+      const long = path.join(root, "t".repeat(120));
+      fs.mkdirSync(long);
+      const { status, calls } = await run(root, { TMPDIR: long });
+
+      expect(status).toBe(0);
+      expect(path.dirname(path.dirname(controlPath(calls.find((call) => / -M /.test(call)) ?? "") ?? ""))).toBe("/tmp");
+      expect(fs.readdirSync(long)).toEqual([]);
+    });
+
+    it("removes the staging folder where the private directory cannot be made, the cleanup set before either", async () => {
+      const root = setUp();
+      fs.writeFileSync(
+        path.join(root, "bin", "mktemp"),
+        `#!/usr/bin/env bash\ncase "$*" in *agent-upgrade.*) exit 1 ;; esac\nPATH=\${PATH#*:} exec mktemp "$@"\n`,
+        { mode: 0o755 },
+      );
+      const { status, calls } = await run(root);
+
+      expect(status).not.toBe(0);
+      expect(fs.readdirSync(path.join(root, "stage"))).toEqual([]);
+      expect(calls.filter((call) => /^(ssh|scp) /.test(call))).toEqual([]);
     });
 
     it("goes on, a connection a step, where the master cannot be opened", async () => {
@@ -901,6 +931,8 @@ describe("upgrade.sh", { concurrent: true }, () => {
         "sudo -S -p  bash",
       ]);
       expect(fs.readFileSync(path.join(root, "state", "sudo-reads"), "utf8").trim().split("\n")).toHaveLength(3);
+      // What sudo runs has its stdin closed once sudo has read the password (#693).
+      for (const call of sudos) expect(call).toMatch(/^sudo -S -p {2}bash -c exec "\$@" <\/dev\/null _ bash \//);
       expect(output.match(/admin@box\.example's sudo password: /g)).toHaveLength(1);
       expect(calls.join("\n")).not.toContain(SUDO_PASSWORD);
       expect(output).not.toContain(SUDO_PASSWORD);
@@ -1577,7 +1609,7 @@ describe("the box's control helper on an upgrade (#860)", { concurrent: true }, 
     expect(output).toContain("Both machines run 1.2.3 and share the secret.");
     expect(status).toBe(0);
     expect(output).toContain("install-box.sh 1.2.3 ran");
-    expect(boxSteps(calls).slice(1).map((call) => call.replace(/^-S -p  /, ""))).toEqual([
+    expect(boxSteps(calls).slice(1).map((call) => call.replace(/^-S -p {2}bash -c exec "\$@" <\/dev\/null _ /, ""))).toEqual([
       `bash ${root}/box-home/upgrade-box.sh --install 1.2.3 ${root}/box-home/${TARBALL}`,
       "bash " + root + "/box-home/install-box.sh 1.2.3",
       `bash ${root}/box-home/check-box.sh`,

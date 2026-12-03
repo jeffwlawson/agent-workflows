@@ -226,6 +226,14 @@ describe("runs.sh, the run index", () => {
     expect(output).toContain("Usage: sudo bash");
   });
 
+  it.each(["0", "00"])("refuses a count of %s, which has no digit but 0", (count) => {
+    const { root } = setUp();
+    const { status, output } = index(root, [count]);
+
+    expect(status).toBe(2);
+    expect(output).toContain("The count must be at least 1.");
+  });
+
   it("refuses a second count, with a usage line, rather than taking the last", () => {
     const { root } = setUp();
     const { status, output } = index(root, ["2", "3"]);

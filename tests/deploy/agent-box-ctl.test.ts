@@ -232,6 +232,18 @@ describe("agent-box-ctl's arguments", () => {
     expect(touches(calls)).toEqual([]);
     expect(calls.filter((call) => call.startsWith("curl "))).toEqual([]);
   });
+
+  it("refuses a box.conf whose folder others than root may write, changing nothing", () => {
+    const root = setUp();
+    const folder = path.join(root, "boxroot", "etc");
+    fs.chmodSync(folder, 0o775);
+    const { status, output, calls } = run(root, ["install", "1.2.3"]);
+
+    expect(status).toBe(2);
+    expect(output).toContain(`${folder} may be written by others than root, so`);
+    expect(touches(calls)).toEqual([]);
+    expect(calls.filter((call) => call.startsWith("curl "))).toEqual([]);
+  });
 });
 
 describe("agent-box-ctl install", () => {

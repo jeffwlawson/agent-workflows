@@ -526,12 +526,9 @@ fi
 
 echo
 echo "== Staging: no service is touched"
-stage=$(mktemp -d "$STAGE_DIR/agent-workflows-upgrade.XXXXXX")
-# This run's private directory (mode 700), in the system temp directory: never
-# beside the conf, since /boot is FAT and can hold neither a socket nor a key
-# with a private mode. It holds the shared connection's socket and the key's copy.
-private=$(mktemp -d)
-master=
+# The cleanup is set before either folder is made, so a run stopped between the
+# two leaves neither behind; it removes only what was made.
+stage='' private='' master=''
 cleanup() {
   if [ -n "$master" ]; then ssh "${ssh_opts[@]}" -O exit "$box" >/dev/null 2>&1 || true; fi
   rm -rf "$stage" "$private"
@@ -539,6 +536,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+stage=$(mktemp -d "$STAGE_DIR/agent-workflows-upgrade.XXXXXX")
+# This run's private directory (mode 700), in /tmp: never beside the conf, since
+# /boot is FAT and can hold neither a socket nor a key with a private mode, and
+# never under TMPDIR, whose length may overflow a socket's path (#693). It holds
+# the shared connection's socket and the key's copy.
+private=$(mktemp -d /tmp/agent-upgrade.XXXXXX)
 # The release's deploy scripts, before anything else is done with this run's.
 bundle="agent-service-$version.tgz"
 # True where the upgrade-box.sh at $1 moves the box by the folder per version
@@ -602,13 +605,15 @@ ssh_opts+=(-o "ControlPath=$private/%C")
 on_box() { ssh "${ssh_opts[@]}" "$box" "$1"; }
 # Runs sudo on the box with the password read once below on its stdin. With no
 # terminal to read it from, sudo is given none: a sudo that wants one fails.
+# What sudo runs has its stdin closed, so nothing it runs reads what follows
+# the password (#693).
 no_terminal=
 on_box_sudo() {
-  local status=0
+  local status=0 remote="sudo -S -p '' bash -c 'exec \"\$@\" </dev/null' _ $1"
   if [ -n "${sudo_password+set}" ]; then
-    { printf '%s\n' "$sudo_password" || true; } | ssh "${ssh_opts[@]}" "$box" "sudo -S -p '' $1" || status=$?
+    { printf '%s\n' "$sudo_password" || true; } | ssh "${ssh_opts[@]}" "$box" "$remote" || status=$?
   else
-    ssh "${ssh_opts[@]}" "$box" "sudo -S -p '' $1" </dev/null || status=$?
+    ssh "${ssh_opts[@]}" "$box" "$remote" </dev/null || status=$?
   fi
   if [ "$status" -ne 0 ] && [ -n "$no_terminal" ]; then
     echo "There was no terminal to read the box's sudo password from, so sudo on the box was given none: run upgrade.sh from a terminal." >&2
@@ -646,9 +651,10 @@ fi
 if [ -f "$conf" ]; then to_copy+=("$conf"); fi
 copied=$(for file in "${to_copy[@]}"; do basename "$file"; done | paste -sd ' ')
 # The one connection every later ssh and scp shares. Where it cannot be set up,
-# each goes on with a connection of its own, as before, asking again.
+# each goes on with a connection of its own, as before, asking again. The
+# keepalive notices a connection that has dropped, rather than waiting on it.
 master=1
-if ! ssh "${ssh_opts[@]}" -M -N -f "$box"; then
+if ! ssh "${ssh_opts[@]}" -o ServerAliveInterval=15 -M -N -f "$box"; then
   echo "Could not open one shared connection to $box, so each step connects on its own and ssh may ask again at each." >&2
 fi
 # The box's control helper: where sudo -n may run it, the box needs no copy
@@ -788,7 +794,7 @@ fi
 echo
 echo "== Installing: both machines keep running what they started with"
 if ! box_do install "$version"; then
-  echo "The install on the box stopped: read its output above. Unraid was not changed, and neither service was restarted." >&2
+  echo "The install on the box stopped: read its output above (a mistyped sudo password is enough). Unraid was not changed, and neither service was restarted." >&2
   echo "The box's install may have stopped partway. Fix the cause and run upgrade.sh $version again." >&2
   way_back
   stopped "the install on the box stopped, before either service was restarted."

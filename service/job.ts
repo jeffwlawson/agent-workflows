@@ -12,8 +12,9 @@ import { CI_WAIT_SECONDS } from "../review/collect-checks.js";
 /**
  * The repository variables the service reads, which the dispatcher reads off
  * the repository and the job carries, so a repository's settings mean the
- * same thing under both orchestrators. Unset is `""`, as an unset `vars.X` is
- * on Actions. `AGENT_SETUP` is the repository's setup, the script the worker
+ * same thing under both orchestrators. Where the repository leaves one unset,
+ * the dispatcher uses the fleet default (#824), else `""`, as an unset
+ * `vars.X` is `""` on Actions. `AGENT_SETUP` is the repository's setup, the script the worker
  * runs in the sandbox before a runner that needs the repository's
  * dependencies (PRD #515): an admin's to set, and handed to the sandbox's
  * shell unevaluated. `AGENT_MODEL_FIX` and `AGENT_TIMEOUT_MINUTES` are what

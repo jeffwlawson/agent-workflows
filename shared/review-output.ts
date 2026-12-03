@@ -2587,9 +2587,11 @@ export interface RecordOptions {
   readonly cap?: number;
   /**
    * What every earlier round on the pull request recorded, oldest first, to
-   * carry forward (#247). Only a PRD PR's review is handed any: there each
+   * carry forward (#247). A PRD PR's review is handed all of it: there each
    * round is scoped to one slice, so no round restates another's, and the
-   * newest review body is the one `follow-ups` files from.
+   * newest review body is the one `follow-ups` files from. Any other pull
+   * request's review is handed the newest review's minor entries alone
+   * (#616), since its out-of-scope list is restated every round.
    */
   readonly carried?: readonly EarlierFollowUps[];
   /**

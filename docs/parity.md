@@ -896,8 +896,9 @@ expensive to rediscover.
   pushes to a PR's branch under `agent-implement-prd-issue-<parent>` while review and fix use
   `agent-pr-<prNumber>` — different groups, so the same read-during-write race exists one level up.
   Group keys cannot close it: an `issues` event carries no PR number, so the two cannot compute a
-  shared key. The happy path does not overlap — the review a run requests is on a **slice PR**,
-  whose branch the chain does not push to again, and the next run's merge step refuses while
+  shared key. The happy path does not overlap — the review a run requests is a **slice round**
+  on the PRD PR, and the chain pushes nothing more to that branch until the round ends on an
+  approval and the review's advance re-adds `agent:implement`; and the next run's merge step refuses while
   `agent:review`, `agent:fix` or `agent:update-branch` is on it; but a human labelling `agent:review`
   on the draft PRD PR mid-chain would hit it. Accepted knowingly rather than fixed; if it ever
   bites, the fix is a preflight refusal in review when the linked issue has an active PRD chain —

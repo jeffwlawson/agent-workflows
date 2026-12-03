@@ -103,7 +103,6 @@ export interface WorkflowRun {
   readonly createdAt: string;
 }
 
-/** A comment on a pull request's conversation, as far as a record naming it needs it. */
 /** A review thread as its status is read: whether it is open, and what its first comment says. */
 export interface ReviewThreadState {
   /** Its node id. */
@@ -113,6 +112,7 @@ export interface ReviewThreadState {
   readonly opening: string;
 }
 
+/** A comment on a pull request's conversation, as far as a record naming it needs it. */
 export interface ConversationComment {
   /** Its node id. */
   readonly id: string;

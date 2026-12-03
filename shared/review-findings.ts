@@ -607,8 +607,8 @@ const EVERY_MARKER = new RegExp(MARKER.source, "g");
  * follows it (#133).
  *
  * Deliberately wider than the reader in `shared/review-verification.ts`, which
- * accepts the two reasons and nothing else. The strip has to be a superset of
- * every reader of every marker in this family, or a payload one release does
+ * accepts the three reasons, `ADDRESSED`, `WONT_FIX` and `MINOR`, and nothing
+ * else. The strip has to be a superset of every reader of every marker in this family, or a payload one release does
  * not recognise is a payload the next one might — matching by name is what
  * makes that true without this file knowing the format. The direction is the
  * safe one in both halves: strip more than is read, read less than is written.

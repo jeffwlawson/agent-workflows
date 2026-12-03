@@ -337,7 +337,11 @@ const failureComment = (inputs: Inputs, reason: string, retry: string): string =
   return `**\`${UPDATE_BRANCH_LABEL}\` stopped:** ${sentence}\n\n${runUrl === undefined ? "" : `[Workflow run](${runUrl}) · `}${retry}\n`;
 };
 
-/** The trigger label comes off however the run ends (#236), so it never outlives the run. */
+/**
+ * The trigger label comes off however the run ends (#236), so it never
+ * outlives the run, except where the plan's usage limit stopped it (#635),
+ * which keeps it on so the run resumes.
+ */
 const removeTrigger = (pr: number, workflow: Writer): Promise<boolean> =>
   tolerated(undefined, () => workflow.removeLabel(pr, UPDATE_BRANCH_LABEL));
 

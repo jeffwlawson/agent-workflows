@@ -435,9 +435,14 @@ jobs:
       # `tests/workflows.test.ts` holds the two equal.
       #
       # The file is the pull request's code, as `setup:` is, so the steps hold
-      # what `setup:` holds and nothing more: no `env:`, `github_token: ""` so
-      # no token reaches `mise install` or anything after it, and no cache, so
-      # nothing an install wrote can be restored into a later run. Trust is the
+      # little more than `setup:` holds: no `env:`, `github_token: ""` so no
+      # token reaches `mise install` or anything after it, and no cache, so
+      # nothing an install wrote can be restored into a later run.
+      # `jdx/mise-action` is a JavaScript action, so it is handed
+      # `ACTIONS_RUNTIME_TOKEN` and the cache URLs, and the code a `mise.toml`
+      # runs could write an Actions cache entry. `setup:` already can, and
+      # `setup-node`'s npm cache already saves after the pull request's code
+      # has run, so the boundary is no wider than before. Trust is the
       # checkout's alone, by `MISE_TRUSTED_CONFIG_PATHS` for this job; nothing
       # is written to the runner's global mise config.
       - name: Look for a mise.toml

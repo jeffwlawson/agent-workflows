@@ -780,10 +780,10 @@ one. And `merge` (`MergeJob`, #591), from `agent:merge`, runs `merge.yml`'s thre
 checkout and no agent; it is started as well, with no author gate and never arming, by a push, a
 check suite's completion and a final status on the head of an open pull request carrying the label,
 since the service's gate waits for nothing and those are what change its answer. Per pull request at
-most one merge job runs and one waits in the worker's queue: one more is absorbed by the one waiting,
-which reads the record when it starts, where that one's deadline is no earlier than its own, and
-otherwise replaces it (#645), as a person's `agent:merge` does whatever the deadline; one waiting
-that arms is never replaced by one that does not. Every trigger label the loop has is served. And
+most one merge job runs and one waits in the worker's queue. A deadline is arrival plus `MERGE_MINUTES`
+plus a margin, so in practice a later delivery replaces the one waiting (#645, logged `replaced merge
+job …`) and joins the back of the queue, as a person's `agent:merge` does whatever the deadline; one
+no later is absorbed. One waiting that arms is never replaced by one that does not. Every trigger label the loop has is served. And
 one kind is the service's alone: `setup-check` (`SetupCheckJob`, #821), from `agent:setup-check`
 on an open issue, runs the repository's setup, `AGENT_SETUP`, and its verify command,
 `AGENT_VERIFY`, on the default branch in the sandbox, starts no agent, and reports on the issue
@@ -1166,7 +1166,7 @@ The ones worth knowing because nothing fails when they break:
   runner exists to write `failure_reason.txt`, and this repo cannot reproduce it: it declares no
   `packageManager`, so the caching never fires here. The one input it takes beyond the registry is
   `node-version` (#335), wherever nothing else names a Node: always in follow-ups, which has no
-  toolchain step, and in the other five only when `node-version-file` is `''`. The image's own
+  toolchain step, and in the other five only when `node-version-file` is `''` and no `mise.toml` was found. The image's own
   Node sits below the package's `engines.node`. A version needs no checkout, so the step stays
   toolchain-free in the sense that matters.
 

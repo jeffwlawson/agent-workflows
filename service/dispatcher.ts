@@ -459,7 +459,6 @@ export const CONVERGED_LABEL_SPECS: readonly LabelSpec[] = [
  */
 const SCAN_LABELS: readonly string[] = SERVICE_LABELS.filter((label) => label !== FOLLOW_UPS_LABEL);
 
-/** What `label` starts in one event's map, or `undefined` where it starts nothing there, an inherited property's name included. */
 /**
  * The kinds a held job of which answers `kind`'s label on its item already:
  * its own, and for `implement` an `implement-prd` job a worker holds from a
@@ -467,6 +466,7 @@ const SCAN_LABELS: readonly string[] = SERVICE_LABELS.filter((label) => label !=
  */
 const heldAs = (kind: JobKind): readonly JobKind[] => (kind === "implement" ? ["implement", "implement-prd"] : [kind]);
 
+/** What `label` starts in one event's map, or `undefined` where it starts nothing there, an inherited property's name included. */
 const kindOf = <K>(kinds: Readonly<Record<string, K>>, label: string): K | undefined =>
   Object.hasOwn(kinds, label) ? kinds[label] : undefined;
 

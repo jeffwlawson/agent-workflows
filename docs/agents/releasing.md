@@ -129,8 +129,8 @@ the next release.
 once or once per repository: `Per box:` (on a machine the service runs on, once for every
 repository it serves), `Per App:` (once, in the service's GitHub App's settings) or
 `Per repository:` (in each repository that runs the loop, its callers or its variables). For
-example, `Adopter-Action: Per App: Subscribe the App to the \`pull_request_review\` event in its
-settings.` On the service one box upgrade upgrades every repository at once (ADR 0012), so keep
+example, ``Adopter-Action: Per App: Subscribe the App to the `pull_request_review` event in its
+settings.`` On the service one box upgrade upgrades every repository at once (ADR 0012), so keep
 `Per repository:` rare: a change that can be made on the box or the App, or that the dispatcher can
 converge itself, as it does the labels, is made there instead. This is a rule for writing new
 trailers: past ones are not rewritten, and no code checks it.

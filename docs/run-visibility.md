@@ -12,6 +12,10 @@ box's (`install-box.sh`, `check-box.sh`, `runs.sh`, `upgrade-box.sh`) to `deploy
 Unraid ones to `deploy/host/unraid/`, with shims at the Unraid scripts' old names. The paths and lines below
 are as of the commit named above, read there with `git show <commit>:<path>`.
 
+Note, 2026-12-03: where this says the dispatcher's scan repairs a stale label only at the next
+start, that is no longer so: since #790 the scan also runs every `SCAN_INTERVAL_MINUTES` (default
+`60`), so a stale label is repaired within that interval.
+
 This is a long-term, low-priority options survey, not a build request. Nothing in it is a decision.
 
 Short forms: `DS` = `docs/deploying-the-service.md`; `CTX` = `CONTEXT.md`. Other paths are written

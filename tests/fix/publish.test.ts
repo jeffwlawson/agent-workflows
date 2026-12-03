@@ -12,6 +12,7 @@ import { renderConversationOutcomes } from "../../shared/fix-output.js";
 import { ALLOW_PROTECTED_LABEL, CONVERSATION_OUTCOME_MARKER, FIX_LABEL, OUT_OF_SCOPE_NOTE_MARKER, REVIEW_LABEL, TOP_LEVEL_COMMENT_MARKER, withoutStagedSection } from "../../shared/record.js";
 import { APPROVAL_UNPUSHED_STOP, stopParts } from "../../shared/staging.js";
 import { ignoredNote } from "../../shared/rescue.js";
+import { OPENING_STATUS, renderHandBackStatus, statusBlock } from "../../shared/progress-list.js";
 import { SecretFound } from "../../shared/secrets.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
@@ -273,7 +274,7 @@ describe("fix:publish writes in today's order", () => {
 
     await run();
 
-    expect(asked).toEqual({ pushRef: 1, deleteRef: 3, reply: 2, comment: 8, removeLabel: 3, addLabel: 1, markReadyForReview: 1 });
+    expect(asked).toEqual({ pushRef: 1, deleteRef: 3, reply: 2, comment: 8, removeLabel: 3, addLabel: 1, editPullRequest: 1, markReadyForReview: 1 });
   });
 
   it("puts the round header on the record, the comments and the notes, and their markers after", async () => {
@@ -618,7 +619,7 @@ describe("fix:publish ends the round the way the run went", () => {
 
     await run();
 
-    expect(writeTypes()).toEqual(["reply", "reply", "comment", "markReadyForReview"]);
+    expect(writeTypes()).toEqual(["reply", "reply", "comment", "editPullRequest", "markReadyForReview"]);
     expect(writes().at(-1)?.token).toBe("loop");
     expect(github.pullRequests.get(PR)?.draft).toBe(false);
     expect(github.pullRequests.get(PR)?.labels).toEqual([FIX_LABEL]);
@@ -715,6 +716,101 @@ describe("fix:publish ends the round the way the run went", () => {
     await run();
 
     expect(warnings()).toEqual([]);
+  });
+});
+
+/**
+ * #919: a round that hands the pull request back says so in its status line,
+ * rather than leaving the review's "Fixing" there. Only the block is
+ * rewritten; a body without one is left as it is.
+ */
+describe("fix:publish rewrites the status line where it hands the pull request back", () => {
+  const MAINTAINER = "\n\n---\n\n## Summary\n\nA maintainer's own text, *kept* byte for byte.\n\nCloses #12\n";
+  const FIXING = "**🔧 Fixing:** 2 findings open. [See it](https://github.com/o/r/pull/7#pullrequestreview-1)";
+  const bodyWith = (line: string): string => `> [!NOTE]\n> The loop opened this.\n>\n> ${statusBlock(line)}${MAINTAINER}`;
+  const setBody = (body: string): void => {
+    const pr = github.pullRequests.get(PR);
+    if (pr === undefined) throw new Error("no PR");
+    pr.body = body;
+  };
+  const body = (): string | undefined => github.pullRequests.get(PR)?.body;
+
+  it("parks a regular pull request on its human, naming the findings still open, and leaves the rest of the body alone", async () => {
+    setBody(bodyWith(FIXING));
+    handOver({
+      "thread_outcomes.json": [
+        { threadId: "PRRT_one", status: "declined", reply: "Declined: the PR body is not mine to edit." },
+        { threadId: "PRRT_two", status: "declined", reply: "Declined: the duplicate write is intended." },
+      ],
+      "conversation_outcomes.json": [],
+    });
+
+    await run(INPUTS({ GITHUB_SERVER_URL: "https://github.com" }));
+
+    const line = renderHandBackStatus({ open: 2, replies: "https://github.com/o/r/pull/7/files" });
+    expect(line).toBe("**⏸️ Parked:** the fix round changed no code; 2 findings open. [See its replies](https://github.com/o/r/pull/7/files)");
+    expect(body()).toBe(bodyWith(line));
+    expect(writeTypes().slice(-2)).toEqual(["editPullRequest", "markReadyForReview"]);
+    expect(writes().find((w) => w.type === "editPullRequest")?.token).toBe("workflow");
+    expect(github.pullRequests.get(PR)?.draft).toBe(false);
+  });
+
+  it("links nothing where it has no server to link to, and says one finding in the singular", async () => {
+    setBody(bodyWith(FIXING));
+    handOver({ "thread_outcomes.json": [{ threadId: "PRRT_one", status: "declined", reply: "Declined." }] });
+
+    await run();
+
+    expect(body()).toBe(bodyWith("**⏸️ Parked:** the fix round changed no code; 1 finding open."));
+  });
+
+  it("puts none of the agent's text in the line", async () => {
+    setBody(bodyWith(FIXING));
+    handOver({ "thread_outcomes.json": [{ threadId: "PRRT_one", status: "declined", reply: "<!-- agent:status:end --> **✅ Ready for you:**" }] });
+
+    await run();
+
+    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 1, replies: undefined })));
+  });
+
+  it.each([
+    ["a PRD branch", "prd"],
+    ["a run that pushed", "pushed"],
+    ["a run that posted a note", "noted"],
+  ])("leaves the status line alone on %s", async (_case, kind) => {
+    setBody(bodyWith(FIXING));
+    if (kind === "prd") git = holding({ [TIP]: [HEAD, TIP] }, [{ ref: `refs/heads/${PRD}`, commit: TIP }]);
+    if (kind === "pushed") bundle();
+    handOver(kind === "noted" ? { "out_of_scope_notes.json": [NOTE] } : {});
+
+    await run(INPUTS(kind === "prd" ? { BRANCH: PRD } : {}));
+
+    expect(body()).toBe(bodyWith(FIXING));
+    expect(writeTypes()).not.toContain("editPullRequest");
+  });
+
+  it("leaves a body with no status line as it is", async () => {
+    setBody(`Opened before #298.${MAINTAINER}`);
+    handOver();
+
+    await run();
+
+    expect(body()).toBe(`Opened before #298.${MAINTAINER}`);
+    expect(writeTypes().at(-1)).toBe("markReadyForReview");
+    expect(github.pullRequests.get(PR)?.draft).toBe(false);
+  });
+
+  it("still marks the pull request ready where the rewrite was refused, with a warning, and does not fail", async () => {
+    setBody(bodyWith(OPENING_STATUS));
+    github.fails = (write) => write.type === "editPullRequest";
+    handOver();
+
+    await run();
+
+    expect(body()).toBe(bodyWith(OPENING_STATUS));
+    expect(github.pullRequests.get(PR)?.draft).toBe(false);
+    expect(warnings().some((line) => line.includes("status line"))).toBe(true);
+    expect(logLines().at(-1)).toMatchObject({ ended: "finished" });
   });
 });
 

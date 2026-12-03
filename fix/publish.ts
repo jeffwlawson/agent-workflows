@@ -13,6 +13,7 @@ import { MAX_TOP_LEVEL_COMMENTS, renderConversationOutcomes, renderTopLevelComme
 import { choice, json, list, matching, object, optional, NO_TEXT, readDirectory, target, text, type Parser } from "../shared/hand-over.js";
 import { waitForHead } from "../shared/head-wait.js";
 import { FIX_LABEL, fixStagedRef, PRD_BRANCH_PREFIX, pullRequestStagedRefs, REVIEW_LABEL } from "../shared/record.js";
+import { renderHandBackStatus, spliceStatus, statusBlock } from "../shared/progress-list.js";
 import { headed, ROUND_HEADER } from "../shared/round-header.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 import { checkRescueRef } from "../shared/rescue.js";
@@ -265,11 +266,35 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   if (state.pushed || state.notesPosted || branch.startsWith(PRD_BRANCH_PREFIX)) {
     await requestReview(inputs, io, pr, loop, workflow, state.head);
   } else {
+    await writeHandBackStatus(inputs, workflow, pr, (handOver["thread_outcomes.json"] ?? []).length);
     await tolerated(
       inWriteLog(`Could not mark PR #${pr} ready for review. If neither the loop's App nor AGENT_PAT is set this is expected: GITHUB_TOKEN cannot do it. Mark it ready by hand.`),
       () => loop.markReadyForReview(pr),
     );
   }
+};
+
+/**
+ * The status line, where the round hands the pull request back (#919): no
+ * review follows to rewrite the "Fixing" the review left, so the line says
+ * the round changed no code, how many findings it left open, and links to
+ * where its replies are. Replaced between its markers and nowhere else
+ * (`spliceStatus`), so a body with none, or half of one, is left as it is.
+ * Tolerated: the pull request is marked ready whether or not it went up.
+ */
+const writeHandBackStatus = async (inputs: Inputs, workflow: Writer, pr: number, open: number): Promise<void> => {
+  const server = inputs.GITHUB_SERVER_URL.replace(/\/+$/, "");
+  const line = statusBlock(
+    renderHandBackStatus({ open, replies: server === "" ? undefined : `${server}/${inputs.GH_REPO}/pull/${pr}/files` }),
+  );
+  await tolerated(inWriteLog(`Could not write PR #${pr}'s status line; it still says what the review left there.`), async () => {
+    const done = await workflow.editPullRequest(pr, { body: (live) => spliceStatus(live, line) });
+    console.log(
+      done.outcome === "applied"
+        ? `Wrote PR #${pr}'s status line: the round hands it back.`
+        : `PR #${pr}'s body has no status line, or half of one, or two, or it already says this, so none is written.`,
+    );
+  });
 };
 
 /** What `published.json` holds, written as each becomes true, so a later failure still leaves it. */
@@ -473,7 +498,8 @@ const requestReview = async (
  * note, the nothing-to-do note, the conversation record and the note that no
  * review will start, and the runner's caps of top-level comments and notes;
  * three label removals, the third `agent:allow-protected` once used, and one
- * `agent:review`; and one ready mark. Anything else is refused and stops it.
+ * `agent:review`; one edit of the body's status line, where the round hands
+ * the pull request back (#919); and one ready mark. Anything else is refused and stops it.
  */
 const limits = (threads: number): Limits => ({
   pushRef: 1,
@@ -482,6 +508,7 @@ const limits = (threads: number): Limits => ({
   comment: 4 + MAX_TOP_LEVEL_COMMENTS + MAX_OUT_OF_SCOPE_NOTES,
   removeLabel: 3,
   addLabel: 1,
+  editPullRequest: 1,
   markReadyForReview: 1,
 });
 

@@ -55,11 +55,12 @@ for arg in "$@"; do
       id=${arg#job-}
       if [ -z "$id" ]; then echo "'$arg' names no job id. $usage" >&2; exit 2; fi
       ;;
-    0) echo "The count must be at least 1." >&2; exit 2 ;;
-    *)
+    *[1-9]*)
       if [ -n "$counted" ]; then echo "One count at a time: '$count' and '$arg' were given. $usage" >&2; exit 2; fi
       count=$arg counted=1
       ;;
+    # Digits with none but 0 (0, 00): no run to list.
+    *) echo "The count must be at least 1." >&2; exit 2 ;;
   esac
 done
 

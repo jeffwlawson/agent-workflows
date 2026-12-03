@@ -237,7 +237,7 @@ and what broke were criteria naming *where* (such as "`tests/workflows.test.ts` 
   check could not run.
 
 The review takes acceptance criteria from a heading, or a bold label on its own line (with nothing
-after it but text ending in a colon), containing "Acceptance". It reads the body and then each
+after it but a colon, or a parenthetical and a colon), containing "Acceptance". It reads the body and then each
 trusted comment in order, and **a section restates the list or adds to it by its title** (#929):
 
 - **A section that restates the list replaces every criterion before it**: an *Agent Brief*'s

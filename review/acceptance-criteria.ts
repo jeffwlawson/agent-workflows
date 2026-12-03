@@ -18,10 +18,12 @@ export const criterionId = (index: number): string => `C${index + 1}`;
 const HEADING = /^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
 /**
  * A bold label on a line of its own, as a brief writes `**Acceptance criteria:**`,
- * or followed by text that ends in a colon, as `**Acceptance additions** (beside
- * the ones above):` is (#929). A bold lead-in to a sentence is not one.
+ * or followed by a parenthetical and a colon, as `**Acceptance additions** (beside
+ * the ones above):` is (#929). A bold lead-in to a sentence is not one, even where
+ * the sentence ends in a colon (`**Also:** these must hold as well:`), since
+ * reading it as a label would close the section and drop the items after it.
  */
-const LABEL = /^ {0,3}\*\*([^*]+?)\*\*(?:[^*]*:)?\s*$/;
+const LABEL = /^ {0,3}\*\*([^*]+?)\*\*(?:\s*\([^)]*\)\s*:|:)?\s*$/;
 const FENCE = /^ {0,3}(?:```|~~~)/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
 const CHECKLIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(.*)$/;

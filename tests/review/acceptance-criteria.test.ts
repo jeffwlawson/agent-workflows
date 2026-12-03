@@ -612,8 +612,26 @@ describe("readBrief: a section that adds", () => {
     ]);
   });
 
-  it("recognises a bold label with trailing text ending in a colon, and still not a bold lead-in to prose", () => {
-    expect(extractCriteria("**Acceptance additions** (any trailing text):\n- [ ] Read.")).toEqual(["Read."]);
+  it("recognises a bold label followed by a parenthetical and a colon, and still not a bold lead-in to prose", () => {
+    expect(extractCriteria("**Acceptance additions** (any parenthetical):\n- [ ] Read.")).toEqual(["Read."]);
     expect(extractCriteria("## Acceptance\n- [ ] One.\n\n**Note:** a sentence, not a label.\n- [ ] Two.")).toEqual(["One.", "Two."]);
+  });
+
+  it("reads a bold lead-in to a sentence ending in a colon as part of the section, not a label (#935)", () => {
+    // Only a parenthetical may sit between a label and its colon; prose there is a lead-in.
+    expect(readBrief("## Acceptance criteria\n- [ ] One.\n\n**Also:** these must hold as well:\n- [ ] Two.").criteria).toEqual([
+      "One.",
+      "Two.",
+    ]);
+    expect(readBrief("## Acceptance criteria\n- [ ] One.\n\n**Note** on the next two:\n- [ ] Two.").criteria).toEqual([
+      "One.",
+      "Two.",
+    ]);
+    expect(readBrief("## Acceptance criteria\n- [ ] One.\n\n**Acceptance** for this part:\n- [ ] Two.").criteria).toEqual([
+      "One.",
+      "Two.",
+    ]);
+    expect(readBrief("**Acceptance criteria** (revised):\n- [ ] Only.").criteria).toEqual(["Only."]);
+    expect(readBrief("**Acceptance criteria**:\n- [ ] Only.").criteria).toEqual(["Only."]);
   });
 });

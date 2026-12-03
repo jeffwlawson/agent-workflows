@@ -14,7 +14,7 @@ import { keyedByChangedFiles, parseDiffLines } from "../shared/diff-lines.js";
 import type { LoopAccounts } from "../shared/loop-accounts.js";
 import { LINKED_ISSUE } from "../shared/record.js";
 import type { PostedNote } from "../shared/fix-notes.js";
-import type { LinkedIssue } from "../shared/review-output.js";
+import type { CriteriaSource, LinkedIssue } from "../shared/review-output.js";
 import {
   carriedFindings,
   type CarriedFinding,
@@ -44,6 +44,12 @@ export interface PullRequestContext {
    * names none.
    */
   readonly criteria: readonly string[];
+  /**
+   * Which text `criteria` came from, in order, and how many from each, with
+   * each text's link where GitHub gave one (#929): so the review can say so,
+   * and a list that shrank to one comment's is visible.
+   */
+  readonly criteriaSources: readonly CriteriaSource[];
   /**
    * The text `criteria` were read from, the linked issue's brief, for the
    * sections of it a review reads besides (#541). Undefined where there is no
@@ -148,6 +154,7 @@ export const fetchPullRequestContext = (
   let issueTitle = "";
   let linkedIssue = "(no linked issue found)";
   let brief: Brief | undefined;
+  let bodyUrl: string | undefined;
   let issueRead: LinkedIssue = { kind: "none" };
   // Read once, for both the discussion below and the criteria: triage posts
   // its brief, and with it the criteria the work was scoped to, as a comment
@@ -159,6 +166,7 @@ export const fetchPullRequestContext = (
       issueRead = { kind: "read", number: Number(issueNumber) };
       issueTitle = fetched.title;
       linkedIssue = fetched.body || "(linked issue has no description)";
+      bodyUrl = fetched.url;
       brief = readBrief(
         fetched.body,
         trustedIssueComments.map((comment) => comment.body),
@@ -218,6 +226,10 @@ export const fetchPullRequestContext = (
     linkedIssue,
     issueRead,
     criteria: brief?.criteria ?? [],
+    criteriaSources: (brief?.sources ?? []).map((source): CriteriaSource => {
+      const url = source.from === "body" ? bodyUrl : trustedIssueComments[source.index]?.url;
+      return { from: source.from, count: source.count, ...(url === undefined ? {} : { url }) };
+    }),
     brief,
     discussion,
     unreadableFeedback: feedback.unreadable,

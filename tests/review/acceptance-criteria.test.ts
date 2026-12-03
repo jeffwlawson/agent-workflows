@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   applyCriteriaRulings,
   criterionId,
+  briefSection,
   extractCriteria,
+  readBrief,
   renderCriteriaForReview,
 } from "../../review/acceptance-criteria.js";
 import { placeFindings } from "../../shared/review-findings.js";
@@ -413,6 +415,14 @@ describe("the line a review handed no criteria carries", () => {
     });
   });
 
+  it("hands over where the criteria came from with the case that found them", () => {
+    const criteria = [{ id: "C1", text: "Tests cover it.", status: "met" as const }];
+    const criteriaSources = [{ from: "comment" as const, count: 1, url: "https://github.com/o/r/issues/5#issuecomment-1" }];
+    expect(
+      reviewBodyHandOver({ ...parts, criteria, linkedIssue: { kind: "read", number: 5 }, criteriaSources }).criteriaCase,
+    ).toEqual({ kind: "criteria found", sources: criteriaSources });
+  });
+
   it("is handed over as no case at all on a PRD's final review, which is handed no linked issue", () => {
     expect(reviewBodyHandOver({ ...parts, criteria: [] })).not.toHaveProperty("criteriaCase");
   });
@@ -541,5 +551,69 @@ describe("the review brief's commits since the brief", () => {
     const criteria = PROMPT.slice(PROMPT.indexOf("# ACCEPTANCE CRITERIA\n"), PROMPT.indexOf("# EXISTING FEEDBACK"));
     expect(criteria.replace(/\s+/g, " ")).toMatch(/which reading of the issue was meant[^.]*the issue itself was wrong or unclear/);
     expect(criteria).not.toMatch(/a human's call, say so in `needsYou`/);
+  });
+});
+
+/**
+ * A later section that adds a criterion appends to the list in force; one that
+ * restates the list replaces it (#929). On #903 four decision comments added
+ * criteria to a brief's eight, and the review of #927 graded the last one's
+ * single item alone.
+ */
+describe("readBrief: a section that adds", () => {
+  const BRIEF = ["## Agent Brief", "", "**Acceptance criteria:**", "- [ ] One.", "- [ ] Two.", "", "## Where things are", "- `a.ts`"].join("\n");
+
+  it.each([
+    "**Acceptance addition:**",
+    "**Acceptance additions:**",
+    "**Added acceptance criterion**",
+    "### Additional acceptance criteria",
+    "**Acceptance additions** (beside the ones above):",
+  ])("appends the items under %s to the brief's, in order", (label) => {
+    const read = readBrief("The issue as filed.", [BRIEF, "A decision.", `${label}\n- [ ] Three.`, `${label}\n- [ ] Four.\n- [ ] Five.`]);
+
+    expect(read.criteria).toEqual(["One.", "Two.", "Three.", "Four.", "Five."]);
+    expect(read.sources).toEqual([
+      { from: "comment", index: 0, count: 2 },
+      { from: "comment", index: 2, count: 1 },
+      { from: "comment", index: 3, count: 2 },
+    ]);
+    // The brief is still the text that set the list, for every other section it is read for.
+    expect(briefSection(read, /where things are/i)).toEqual(["- `a.ts`"]);
+  });
+
+  it("appends a comment's addition to the body's acceptance section", () => {
+    const read = readBrief("## Acceptance criteria\n- [ ] The body's.", ["**Acceptance addition:**\n- [ ] A comment's."]);
+
+    expect(read.criteria).toEqual(["The body's.", "A comment's."]);
+    expect(read.sources).toEqual([
+      { from: "body", count: 1 },
+      { from: "comment", index: 0, count: 1 },
+    ]);
+  });
+
+  it("appends to the body's checklist where nothing restates it", () => {
+    const read = readBrief("- [ ] The body's.", ["**Acceptance addition:**\n- [ ] A comment's."]);
+
+    expect(read.criteria).toEqual(["The body's.", "A comment's."]);
+  });
+
+  it("lets a later full brief, or an acceptance criteria section, replace everything before it", () => {
+    const addition = "**Acceptance addition:**\n- [ ] Added.";
+
+    expect(extractCriteria("The issue.", [BRIEF, addition, "## Agent Brief\n\n**Acceptance criteria:**\n- [ ] Restated."])).toEqual([
+      "Restated.",
+    ]);
+    const read = readBrief("The issue.", [BRIEF, addition, "## Acceptance criteria\n- [ ] Restated.", addition]);
+    expect(read.criteria).toEqual(["Restated.", "Added."]);
+    expect(read.sources).toEqual([
+      { from: "comment", index: 2, count: 1 },
+      { from: "comment", index: 3, count: 1 },
+    ]);
+  });
+
+  it("recognises a bold label with trailing text ending in a colon, and still not a bold lead-in to prose", () => {
+    expect(extractCriteria("**Acceptance additions** (any trailing text):\n- [ ] Read.")).toEqual(["Read."]);
+    expect(extractCriteria("## Acceptance\n- [ ] One.\n\n**Note:** a sentence, not a label.\n- [ ] Two.")).toEqual(["One.", "Two."]);
   });
 });

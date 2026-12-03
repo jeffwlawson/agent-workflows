@@ -16,12 +16,18 @@ import type { CriterionResult, CriterionRuling } from "../shared/review-output.j
 export const criterionId = (index: number): string => `C${index + 1}`;
 
 const HEADING = /^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
-/** A bold label on a line of its own, as a brief writes `**Acceptance criteria:**`. */
-const LABEL = /^ {0,3}\*\*([^*]+?)\*\*:?\s*$/;
+/**
+ * A bold label on a line of its own, as a brief writes `**Acceptance criteria:**`,
+ * or followed by text that ends in a colon, as `**Acceptance additions** (beside
+ * the ones above):` is (#929). A bold lead-in to a sentence is not one.
+ */
+const LABEL = /^ {0,3}\*\*([^*]+?)\*\*(?:[^*]*:)?\s*$/;
 const FENCE = /^ {0,3}(?:```|~~~)/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
 const CHECKLIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(.*)$/;
 const ACCEPTANCE = /\bacceptance\b/i;
+/** An acceptance section titled as adding to the list in force rather than restating it (#929). */
+const ADDITION = /\badd(?:ed|ition|itions|itional)\b/i;
 
 const indentOf = (line: string): number => (/^\s*/.exec(line)?.[0] ?? "").length;
 
@@ -65,18 +71,18 @@ const unfenced = (text: string): string[] => {
 };
 
 /**
- * Every section of one text whose title `title` matches, in order. A section
- * opens at a heading, or a bold label on a line of its own, and runs to the
- * next of either.
+ * Every section of one text whose title `title` matches, in order, with that
+ * title. A section opens at a heading, or a bold label on a line of its own,
+ * and runs to the next of either.
  */
-const sectionsTitled = (lines: readonly string[], title: RegExp): string[][] => {
-  const sections: string[][] = [];
+const titledSections = (lines: readonly string[], title: RegExp): { title: string; lines: string[] }[] => {
+  const sections: { title: string; lines: string[] }[] = [];
   let section: string[] | undefined;
   for (const line of lines) {
     const found = HEADING.exec(line)?.[1] ?? LABEL.exec(line)?.[1];
     if (found !== undefined) {
       section = title.test(found) ? [] : undefined;
-      if (section !== undefined) sections.push(section);
+      if (section !== undefined) sections.push({ title: found, lines: section });
       continue;
     }
     section?.push(line);
@@ -84,55 +90,103 @@ const sectionsTitled = (lines: readonly string[], title: RegExp): string[][] => 
   return sections;
 };
 
-/** The items of the last acceptance section in one text that lists any, or `undefined`. */
-const acceptanceSection = (lines: readonly string[]): string[] | undefined =>
-  sectionsTitled(lines, ACCEPTANCE)
-    .map(listItems)
-    .filter((items) => items.length > 0)
-    .at(-1);
+/** The lines of every section of one text whose title `title` matches, in order. */
+const sectionsTitled = (lines: readonly string[], title: RegExp): string[][] =>
+  titledSections(lines, title).map((section) => section.lines);
+
+/** One text's acceptance sections that list any items, in order, each marked as adding or restating. */
+const acceptanceSections = (lines: readonly string[]): { adds: boolean; items: string[] }[] =>
+  titledSections(lines, ACCEPTANCE)
+    .map((section) => ({ adds: ADDITION.test(section.title), items: listItems(section.lines) }))
+    .filter((section) => section.items.length > 0);
+
+/**
+ * Which text some of a brief's criteria came from, and how many (#929): the
+ * issue's body, or one of its trusted comments by its index in the list
+ * `readBrief` was handed.
+ */
+export type CriteriaFrom =
+  | { readonly from: "body"; readonly count: number }
+  | { readonly from: "comment"; readonly index: number; readonly count: number };
 
 /**
  * The linked issue's **brief**: the one text its criteria are read from, and
  * every other section of it a workflow reads (#541). `lines` are that text's,
- * with code fences removed; `criteria` are its acceptance items.
+ * with code fences removed; `criteria` are its acceptance items, with any a
+ * later text added; `sources` say which text each run of them came from, in
+ * order.
  */
 export interface Brief {
   readonly lines: readonly string[];
   readonly criteria: readonly string[];
+  readonly sources: readonly CriteriaFrom[];
 }
 
 /**
- * The brief of a linked issue: the **last** of its body and `comments` (its
- * trusted comments, oldest first) with an **acceptance section** that lists
- * any items, and those items. Where none has one, the body, and every
- * **checklist** item in it. With neither, the body and no criteria, which is
- * the case the review's section is omitted for.
+ * The brief of a linked issue, read across its body and `comments` (its
+ * trusted comments, oldest first) in order, one **acceptance section** at a
+ * time. A section that restates the list replaces every criterion before it,
+ * and the text it is in becomes the brief; a section titled as an addition
+ * ("Acceptance addition", "Added acceptance criterion", "Additional acceptance
+ * criteria") appends its items to the list in force (#929). Where no section
+ * restates the list, the list in force is the body's **checklist**, and the
+ * brief is the body. With neither, the body and no criteria, which is the case
+ * the review's section is omitted for.
  *
- * A section opens at a heading or a bold label on a line of its own naming
- * *acceptance*, and runs to the next of either. The last one found wins:
- * triage posts its brief as a comment on the issue as filed (or appends it to
- * the body), and the brief's criteria are the ones the work was scoped to,
- * superseding the body's own. The checklist fallback reads the body only,
- * since a checklist in a comment is somebody's notes rather than the issue
- * asking for anything. Nothing inside a code fence is read, for the same
- * reason: a quoted template is not a request.
+ * A section opens at a heading or a bold label naming *acceptance*, and runs
+ * to the next of either. Triage posts its brief as a comment on the issue as
+ * filed (or appends it to the body), and the brief's criteria are the ones the
+ * work was scoped to, superseding the body's own. A decision after it that adds
+ * one is not a new brief, and replacing the list with it graded #927 on one
+ * criterion of sixteen. The checklist fallback reads the body only, since a
+ * checklist in a comment is somebody's notes rather than the issue asking for
+ * anything. Nothing inside a code fence is read, for the same reason: a quoted
+ * template is not a request.
  *
  * The one reader of "the latest brief": a section of it is read with
  * `briefSection`, so every section comes from the text the criteria did.
  */
 export const readBrief = (body: string, comments: readonly string[] = []): Brief => {
   const bodyLines = unfenced(body);
-  const fromSection = [bodyLines, ...comments.map(unfenced)]
-    .flatMap((lines): Brief[] => {
-      const criteria = acceptanceSection(lines);
-      return criteria === undefined ? [] : [{ lines, criteria }];
-    })
-    .at(-1);
-  if (fromSection !== undefined) return fromSection;
+  const texts = [bodyLines, ...comments.map(unfenced)];
 
+  // The last section that restates the list, and every addition after it.
+  let restated: { at: number; items: string[] } | undefined;
+  let added: { at: number; items: string[] }[] = [];
+  for (const [at, lines] of texts.entries()) {
+    for (const { adds, items } of acceptanceSections(lines)) {
+      if (adds) {
+        added.push({ at, items });
+      } else {
+        restated = { at, items };
+        added = [];
+      }
+    }
+  }
+
+  const runs: { at: number; items: string[] }[] = [];
+  if (restated === undefined) {
+    // An addition in the body may be checklist items, which the checklist already holds.
+    const checklist = bodyLines.map((line) => CHECKLIST_ITEM.exec(line)?.[1]?.trim() ?? "").filter((item) => item !== "");
+    runs.push({ at: 0, items: checklist });
+    added = added.map(({ at, items }) => ({ at, items: at === 0 ? items.filter((item) => !checklist.includes(item)) : items }));
+  } else {
+    runs.push(restated);
+  }
+  runs.push(...added);
+
+  // Runs are in the texts' order, so one count per text, in insertion order, is the order they were read.
+  const counts = new Map<number, number>();
+  for (const { at, items } of runs) {
+    if (items.length > 0) counts.set(at, (counts.get(at) ?? 0) + items.length);
+  }
+  const sources = [...counts].map(
+    ([at, count]): CriteriaFrom => (at === 0 ? { from: "body", count } : { from: "comment", index: at - 1, count }),
+  );
   return {
-    lines: bodyLines,
-    criteria: bodyLines.map((line) => CHECKLIST_ITEM.exec(line)?.[1]?.trim() ?? "").filter((item) => item !== ""),
+    lines: texts[restated?.at ?? 0] ?? bodyLines,
+    criteria: runs.flatMap((run) => run.items),
+    sources,
   };
 };
 

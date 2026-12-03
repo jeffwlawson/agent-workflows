@@ -251,6 +251,8 @@ export interface TrustedIssue {
    * than write access (#68) — or our own workflow login.
    */
   readonly trusted: boolean;
+  /** The issue's page, where GitHub gave it: where a review says its criteria came from the body (#929). */
+  readonly url?: string;
 }
 
 /**
@@ -282,6 +284,7 @@ export const fetchTrustedIssue = (ghRepo: string, issueNumber: string, accounts:
   let parsed: {
     title?: string;
     body?: string | null;
+    html_url?: string;
     author_association?: string;
     user?: { login?: string };
   } = {};
@@ -295,7 +298,12 @@ export const fetchTrustedIssue = (ghRepo: string, issueNumber: string, accounts:
   if (!isTrustedAuthor(parsed.author_association, parsed.user?.login, accounts)) {
     return { title: "", body: "", trusted: false };
   }
-  return { title: parsed.title ?? "", body: (parsed.body ?? "").trim(), trusted: true };
+  return {
+    title: parsed.title ?? "",
+    body: (parsed.body ?? "").trim(),
+    trusted: true,
+    ...(parsed.html_url === undefined ? {} : { url: parsed.html_url }),
+  };
 };
 
 /**
@@ -317,6 +325,8 @@ export const fetchTrustedComments = (ghRepo: string, number: string, accounts: L
 export interface TrustedComment {
   readonly login: string;
   readonly body: string;
+  /** The comment's link, where GitHub gave it: where a review says its criteria came from this comment (#929). */
+  readonly url?: string;
 }
 
 /**
@@ -326,7 +336,7 @@ export interface TrustedComment {
  * acceptance criteria out of one (#214).
  */
 export const fetchTrustedCommentList = (ghRepo: string, number: string, accounts: LoopAccounts): TrustedComment[] => {
-  let comments: { body?: string; author_association?: string; user?: { login?: string } }[] = [];
+  let comments: { body?: string; html_url?: string; author_association?: string; user?: { login?: string } }[] = [];
   const text = safeGh(["api", `repos/${ghRepo}/issues/${number}/comments`]);
   if (text === "") warnUnreadable(`The comments on #${number}`);
   try {
@@ -338,7 +348,11 @@ export const fetchTrustedCommentList = (ghRepo: string, number: string, accounts
     .filter((c) => isTrustedAuthor(c.author_association, c.user?.login, accounts))
     // A stop comment's staged section names protected paths and the label that
     // lets them through, which no agent hears of (#903): cut out, the rest kept.
-    .map((c) => ({ login: c.user?.login ?? "unknown", body: withoutStagedSection((c.body ?? "").trim()) }));
+    .map((c) => ({
+      login: c.user?.login ?? "unknown",
+      body: withoutStagedSection((c.body ?? "").trim()),
+      ...(c.html_url === undefined ? {} : { url: c.html_url }),
+    }));
 };
 
 /** Trusted comments as the one text a prompt is handed, or "" for none. */

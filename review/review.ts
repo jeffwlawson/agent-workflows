@@ -241,6 +241,11 @@ try {
   // this pass's.
   const criteria = round?.kind === "final" ? [] : context.criteria;
   console.log(`Acceptance criteria handed to the review: ${criteria.length}.`);
+  if (criteria.length > 0) {
+    // Which text each run came from (#929): a list that shrank to one comment's shows here and in the body.
+    const from = context.criteriaSources.map((source) => `${source.count} from ${source.from === "body" ? "the body" : (source.url ?? "a comment")}`);
+    console.log(`Read from: ${from.join(", ")}.`);
+  }
 
   // What the verdicts already on this pull request say about this review,
   // read off the repository before the token goes (#202). Whether it follows a
@@ -740,7 +745,7 @@ try {
       droppedNotes: notes.dropped,
       criteria: criteriaRulings.results,
       // The final review skips criteria on purpose, and says nothing about it.
-      ...(round?.kind === "final" ? {} : { linkedIssue: context.issueRead }),
+      ...(round?.kind === "final" ? {} : { linkedIssue: context.issueRead, criteriaSources: context.criteriaSources }),
       ...(sinceBrief === undefined ? {} : { sinceBrief }),
     }),
     ...(header === undefined ? {} : { header }),

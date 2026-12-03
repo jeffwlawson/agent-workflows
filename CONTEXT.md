@@ -463,7 +463,10 @@ long enough to bury the record in it.
 **Every review checks the linked issue's acceptance criteria one by one** (#214). The workflow
 reads them off the issue (its acceptance section, or where triage posted a brief as a trusted
 comment the latest such section, which supersedes the body's; or its body's checklist where there
-is none) and hands them over by id; the review rules on each as *met*, *changed* on purpose with
+is none) and hands them over by id. A later section titled as an **addition** ("Acceptance
+addition", "Added acceptance criterion") appends its items to that list rather than replacing it
+(#929), and the body's group opens with which text the criteria came from and how many from each,
+so a list that shrank is visible; the review rules on each as *met*, *changed* on purpose with
 the reason, or *unmet*. On an issue opened by an outsider it reads **trusted comments only**
 (#444): their acceptance section, by the same rule, and never the issue's body or title, so never
 a checklist either. That is how a maintainer adopts an outsider's report: by restating what done

@@ -7,7 +7,7 @@
  * | File | Holds |
  * |---|---|
  * | `findings.json` | One entry per finding to post: id, placement, severity, title, the agent's text, path, line, the suggested change as code, and whether it was previously missed |
- * | `review_body.json` | The verdict and its cause, the agent's assessment, the open, resolved and missed entries, criteria results and why there are none, what merged since the brief, what the review's own test run skipped, minor findings, follow-ups and their cap, the carried follow-ups ruled resolved and why, red-test results, and the data behind the header and the round note |
+ * | `review_body.json` | The verdict and its cause, the agent's assessment, the open, resolved and missed entries, criteria results, the texts they came from, and why there are none, what merged since the brief, what the review's own test run skipped, minor findings, follow-ups and their cap, the carried follow-ups ruled resolved and why, red-test results, and the data behind the header and the round note |
  * | `thread_resolutions.json` | Per thread: id, reason, whether it was already replied to, and the agent's note, the maintainer's reply to quote, or the threshold a minor one is below |
  * | `pr_summary.json` | The title, the agent's summary, whether the round is final, and the data behind Evidence and merge danger. Written only where this review rewrites them |
  * | `verdict.json` | The verdict's key, whether it starts a fix round, how many findings it leaves open and how many minor findings it records, and which stop kept it from starting one |
@@ -259,12 +259,23 @@ const followUp = object({ title: text, location: text, body: text, severity: SEV
  * issue the note names where it names one. Never a sentence: publish writes it.
  */
 const criteriaCase = refine(
-  object({ kind: choice(["criteria found", "none in the issue", "no linked issue", "untrusted issue"]), issue: optional(ISSUE) }),
-  ({ kind, issue }, wrong): CriteriaCase => {
+  object({
+    kind: choice(["criteria found", "none in the issue", "no linked issue", "untrusted issue"]),
+    issue: optional(ISSUE),
+    // Which text the criteria came from (#929): a choice, a count and a link, never a sentence.
+    sources: optional(
+      list(object({ from: choice(["body", "comment"]), count: count({ min: 1, max: MAX_ENTRIES }), url: optional(LINK) }), {
+        max: MAX_ENTRIES,
+      }),
+    ),
+  }),
+  ({ kind, issue, sources }, wrong): CriteriaCase => {
+    if (sources !== undefined && kind !== "criteria found") return wrong(`is ${kind}, and says where criteria came from`);
     if (kind === "none in the issue" || kind === "untrusted issue") {
       return issue === undefined ? wrong(`is ${kind}, and names no issue`) : { kind, issue };
     }
-    return issue === undefined ? { kind } : wrong(`is ${kind}, and names an issue`);
+    if (issue !== undefined) return wrong(`is ${kind}, and names an issue`);
+    return kind === "criteria found" && sources !== undefined ? { kind, sources } : { kind };
   },
 );
 
@@ -581,6 +592,10 @@ export const handOverParsers = (known: Known) => {
                 ? `lists criteria, and says ${criteriaCase === undefined ? "nothing" : JSON.stringify(criteriaCase.kind)} about them`
                 : "says criteria were found, and lists none",
             );
+          }
+          if (criteriaCase?.kind === "criteria found" && criteriaCase.sources !== undefined) {
+            const from = criteriaCase.sources.reduce((sum, source) => sum + source.count, 0);
+            if (from !== body.criteria.length) return wrong(`lists ${body.criteria.length} criteria, and says ${from} came from the issue`);
           }
           if (body.fixRoundWithheld !== undefined && body.verdict !== "changes recommended") {
             return wrong(`says a fix round was withheld on ${body.verdict}`);

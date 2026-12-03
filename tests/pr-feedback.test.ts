@@ -1382,6 +1382,41 @@ describe("the review context surfaces what it could not read", () => {
     expect(context.discussion).not.toContain("Injected by a stranger.");
   });
 
+  /** A comment adding a criterion appends it, and the context says which text each came from, with its link (#929). */
+  it("reads a later addition beside the brief's criteria, and links each source", () => {
+    spawned.mockImplementation(((file: string, args: readonly string[]) => {
+      if (file === "git") return "diff --git a/x b/x\n";
+      if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ title: "A PR", body: "Closes #5" });
+      if (args[0] === "api" && args[1] === "graphql") return response(pullRequest());
+      if (args[1] === "repos/o/r/issues/5")
+        return JSON.stringify({
+          title: "The issue",
+          body: "## Acceptance criteria\n- [ ] From the body.",
+          html_url: "https://github.com/o/r/issues/5",
+          author_association: "OWNER",
+          user: { login: "maintainer" },
+        });
+      if (args[1] === "repos/o/r/issues/5/comments")
+        return JSON.stringify([
+          {
+            body: "**Acceptance additions** (beside the ones above):\n- [ ] Added.\n- [ ] Added too.",
+            html_url: "https://github.com/o/r/issues/5#issuecomment-7",
+            author_association: "OWNER",
+            user: { login: "maintainer" },
+          },
+        ]);
+      throw new Error(`unrecorded gh call: ${args.join(" ")}`);
+    }) as never);
+
+    const context = fetchPullRequestContext("o/r", "12", "main", ACCOUNTS);
+
+    expect(context.criteria).toEqual(["From the body.", "Added.", "Added too."]);
+    expect(context.criteriaSources).toEqual([
+      { from: "body", count: 1, url: "https://github.com/o/r/issues/5" },
+      { from: "comment", count: 2, url: "https://github.com/o/r/issues/5#issuecomment-7" },
+    ]);
+  });
+
   /**
    * Which of three cases the linked issue is (#435): the runner hands it over
    * beside the criteria, so a review handed none can say why.

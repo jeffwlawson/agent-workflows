@@ -353,9 +353,9 @@ export const renderPrStatus = (review: {
  * A regular pull request's status line where a fix round hands it back
  * (#159, #919): the round pushed nothing and noted nothing, so no review
  * follows to rewrite the review's "Fixing", and the pull request is parked on
- * its human. Rendered from data alone: how many findings the round answered
- * and left open (a fix resolves none, #111), and where its replies are, if
- * there is a link to them.
+ * its human. Rendered from data alone: how many findings are still open, the
+ * unresolved threads a review opened (a fix resolves none, #111), and where
+ * its replies are, if there is a link to them.
  */
 export const renderHandBackStatus = (round: { readonly open: number; readonly replies: string | undefined }): string => {
   const said = `**⏸️ Parked:** the fix round changed no code; ${findings(round.open) ?? "no findings open"}.`;

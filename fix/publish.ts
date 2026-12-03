@@ -14,6 +14,7 @@ import { choice, json, list, matching, object, optional, NO_TEXT, readDirectory,
 import { waitForHead } from "../shared/head-wait.js";
 import { FIX_LABEL, fixStagedRef, PRD_BRANCH_PREFIX, pullRequestStagedRefs, REVIEW_LABEL } from "../shared/record.js";
 import { renderHandBackStatus, spliceStatus, statusBlock } from "../shared/progress-list.js";
+import { lastFindingMarker } from "../shared/review-findings.js";
 import { headed, ROUND_HEADER } from "../shared/round-header.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 import { checkRescueRef } from "../shared/rescue.js";
@@ -266,7 +267,7 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   if (state.pushed || state.notesPosted || branch.startsWith(PRD_BRANCH_PREFIX)) {
     await requestReview(inputs, io, pr, loop, workflow, state.head);
   } else {
-    await writeHandBackStatus(inputs, workflow, pr, (handOver["thread_outcomes.json"] ?? []).length);
+    await writeHandBackStatus(inputs, io, workflow, pr);
     await tolerated(
       inWriteLog(`Could not mark PR #${pr} ready for review. If neither the loop's App nor AGENT_PAT is set this is expected: GITHUB_TOKEN cannot do it. Mark it ready by hand.`),
       () => loop.markReadyForReview(pr),
@@ -277,12 +278,27 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
 /**
  * The status line, where the round hands the pull request back (#919): no
  * review follows to rewrite the "Fixing" the review left, so the line says
- * the round changed no code, how many findings it left open, and links to
+ * the round changed no code, how many findings are still open, and links to
  * where its replies are. Replaced between its markers and nowhere else
  * (`spliceStatus`), so a body with none, or half of one, is left as it is.
  * Tolerated: the pull request is marked ready whether or not it went up.
+ *
+ * **The count is read off the pull request, not off the hand-over.** It is
+ * the unresolved threads whose first comment carries a finding's marker:
+ * the findings a review opened and nothing has closed, which a fix round
+ * never does (#111). The agent's outcomes are what it chose to answer, so a
+ * thread it omitted or declined, or a human's thread it answered, made the
+ * count wrong in either direction. Where the threads cannot be read, the line
+ * is left as the review wrote it rather than written with a guess.
  */
-const writeHandBackStatus = async (inputs: Inputs, workflow: Writer, pr: number, open: number): Promise<void> => {
+const writeHandBackStatus = async (inputs: Inputs, io: Io, workflow: Writer, pr: number): Promise<void> => {
+  let open: number;
+  try {
+    open = (await io.github.reviewThreadStates(pr)).filter((thread) => !thread.isResolved && lastFindingMarker(thread.opening) !== undefined).length;
+  } catch (error) {
+    console.log(`::warning::Could not read PR #${pr}'s review threads, so its status line still says what the review left there: ${describe(error)}`);
+    return;
+  }
   const server = inputs.GITHUB_SERVER_URL.replace(/\/+$/, "");
   const line = statusBlock(
     renderHandBackStatus({ open, replies: server === "" ? undefined : `${server}/${inputs.GH_REPO}/pull/${pr}/files` }),

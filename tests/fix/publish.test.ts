@@ -13,6 +13,7 @@ import { ALLOW_PROTECTED_LABEL, CONVERSATION_OUTCOME_MARKER, FIX_LABEL, OUT_OF_S
 import { APPROVAL_UNPUSHED_STOP, stopParts } from "../../shared/staging.js";
 import { ignoredNote } from "../../shared/rescue.js";
 import { OPENING_STATUS, renderHandBackStatus, statusBlock } from "../../shared/progress-list.js";
+import { findingMarker } from "../../shared/review-findings.js";
 import { SecretFound } from "../../shared/secrets.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
@@ -62,6 +63,8 @@ let git: ReturnType<typeof fakeGit>;
 let log: ReturnType<typeof vi.spyOn>;
 /** Each fetch the fetcher made, as `<ref> <into>`. */
 let fetched: string[];
+/** Set, the thread read the hand-back's status line takes its count from fails (#919). */
+let threadStatesFail: boolean;
 
 const bundlePath = (): string => path.join(bundleDir, "branch.bundle");
 
@@ -76,6 +79,7 @@ beforeEach(() => {
   fs.mkdirSync(bundleDir);
   github = fakeGitHub([{ number: PR, nodeId: "PR_node7", headSha: TIP, draft: true, labels: [FIX_LABEL] }]);
   github.threads.set(PR, new Map(["PRRT_one", "PRRT_two"].map((id) => [id, { replies: [] }])));
+  threadStatesFail = false;
   github.conversation.set(PR, [
     { id: "IC_maintainer", author: "maintainer", url: "https://github.com/o/r/pull/7#issuecomment-1" },
     { id: "IC_reviewer", author: "reviewer", url: "https://github.com/o/r/pull/7#issuecomment-2" },
@@ -155,7 +159,14 @@ const run = async (inputs: Inputs = INPUTS()): Promise<void> => {
       made = fakeWriters(github, ["loop", "workflow"] as const, limits);
       return made.writers;
     },
-    github: fakeReader(github).reader,
+    github: threadStatesFail
+      ? {
+          ...fakeReader(github).reader,
+          reviewThreadStates: async () => {
+            throw new Error("GraphQL refused reviewThreads, by the fake");
+          },
+        }
+      : fakeReader(github).reader,
     git: git.git,
     fetcher: {
       fetchRef: async (ref, into) => {
@@ -734,9 +745,20 @@ describe("fix:publish rewrites the status line where it hands the pull request b
     pr.body = body;
   };
   const body = (): string | undefined => github.pullRequests.get(PR)?.body;
+  /** A thread a review opened: its first comment carries the finding's marker, as the review posts it. */
+  const finding = (id: string, resolved?: string): { replies: string[]; resolved?: string; opening: string } => ({
+    replies: [],
+    opening: `Medium\n\nA finding.\n\n${findingMarker(`f-${id}`, "medium", "A finding")}`,
+    ...(resolved === undefined ? {} : { resolved }),
+  });
+  /** The pull request's threads, by id. */
+  const threadsAre = (threads: Record<string, { replies: string[]; resolved?: string; opening?: string }>): void => {
+    github.threads.set(PR, new Map(Object.entries(threads)));
+  };
 
   it("parks a regular pull request on its human, naming the findings still open, and leaves the rest of the body alone", async () => {
     setBody(bodyWith(FIXING));
+    threadsAre({ PRRT_one: finding("one"), PRRT_two: finding("two") });
     handOver({
       "thread_outcomes.json": [
         { threadId: "PRRT_one", status: "declined", reply: "Declined: the PR body is not mine to edit." },
@@ -757,6 +779,7 @@ describe("fix:publish rewrites the status line where it hands the pull request b
 
   it("links nothing where it has no server to link to, and says one finding in the singular", async () => {
     setBody(bodyWith(FIXING));
+    threadsAre({ PRRT_one: finding("one") });
     handOver({ "thread_outcomes.json": [{ threadId: "PRRT_one", status: "declined", reply: "Declined." }] });
 
     await run();
@@ -766,11 +789,62 @@ describe("fix:publish rewrites the status line where it hands the pull request b
 
   it("puts none of the agent's text in the line", async () => {
     setBody(bodyWith(FIXING));
+    threadsAre({ PRRT_one: finding("one") });
     handOver({ "thread_outcomes.json": [{ threadId: "PRRT_one", status: "declined", reply: "<!-- agent:status:end --> **✅ Ready for you:**" }] });
 
     await run();
 
     expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 1, replies: undefined })));
+  });
+
+  // The count is the findings still open on the pull request, not the
+  // threads the agent chose to report on: what it omitted or declined is
+  // still open, and a human's thread it answered is no finding.
+  it.each([
+    ["one declined and one omitted", [{ threadId: "PRRT_one", status: "declined", reply: "Declined." }]],
+    ["no outcomes at all", []],
+  ])("counts every finding still open, with %s", async (_case, outcomes) => {
+    setBody(bodyWith(FIXING));
+    threadsAre({ PRRT_one: finding("one"), PRRT_two: finding("two") });
+    handOver({ "thread_outcomes.json": outcomes });
+
+    await run();
+
+    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 2, replies: undefined })));
+  });
+
+  it("counts neither a human's thread the agent answered nor a finding already resolved", async () => {
+    setBody(bodyWith(FIXING));
+    threadsAre({
+      PRRT_one: finding("one"),
+      PRRT_two: finding("two", "maintainer"),
+      PRRT_human: { replies: [], opening: "Could this be a constant?" },
+    });
+    handOver({
+      "thread_outcomes.json": [
+        { threadId: "PRRT_one", status: "declined", reply: "Declined." },
+        { threadId: "PRRT_human", status: "declined", reply: "Declined: it is used once." },
+      ],
+    });
+
+    await run();
+
+    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 1, replies: undefined })));
+  });
+
+  it("leaves the line as the review wrote it where the threads cannot be read, and still marks the pull request ready", async () => {
+    setBody(bodyWith(FIXING));
+    threadsAre({ PRRT_one: finding("one"), PRRT_two: finding("two") });
+    threadStatesFail = true;
+    handOver({ "thread_outcomes.json": [{ threadId: "PRRT_one", status: "declined", reply: "Declined." }] });
+
+    await run();
+
+    expect(body()).toBe(bodyWith(FIXING));
+    expect(writeTypes()).not.toContain("editPullRequest");
+    expect(github.pullRequests.get(PR)?.draft).toBe(false);
+    expect(warnings().some((line) => line.includes("status line"))).toBe(true);
+    expect(logLines().at(-1)).toMatchObject({ ended: "finished" });
   });
 
   it.each([

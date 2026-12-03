@@ -58,6 +58,8 @@ import {
   SUB_ISSUES_CHANGED,
   TOOLCHAIN_BIN_PATHS,
   TOOLCHAIN_DIR,
+  THROWN_PHASE,
+  workJob,
   TOOLCHAIN_PHASE,
   TOOLCHAIN_VARIABLE,
   VERIFY_PHASE,
@@ -5069,5 +5071,92 @@ describe("the worker's telemetry for the status door", () => {
       expect(reply.jobs.map((job) => job.id)).toEqual(["build-12"]);
       expect(reply.jobs[0]?.state).toBe("agent");
     });
+  });
+});
+
+/**
+ * A job run to its end (#948): its checkouts removed however it ended, and a
+ * job whose run throws ended with a failed notice all the same.
+ */
+describe("a job run to its end", () => {
+  const STARTED = new Date("2026-10-11T12:01:00.000Z");
+  const ENDED = new Date("2026-10-11T12:05:00.000Z");
+  const work = (edges: ReturnType<typeof setup>["edges"], keepCheckouts = false, lines: string[] = []) =>
+    workJob(JOB, edges, { startedAt: STARTED, keepCheckouts, log: (line) => lines.push(line), now: () => ENDED });
+  /** What an `ENOSPC` at a `mkdir` looks like, once the review's checkout is in place. */
+  const fullDisk = (edges: ReturnType<typeof setup>["edges"]) => ({
+    ...edges,
+    onPhaseEnded: ({ name }: { name: string }) => {
+      if (name === "review:budget") throw new Error(`ENOSPC: no space left on device, mkdir with the-model-token and read-token-1`);
+    },
+  });
+
+  it.each([
+    ["finished", ORDINARY, "ok"],
+    ["failed", { ...ORDINARY, review: { exit: 1 } }, "failed"],
+  ] as const)("removes the checkouts of a run that %s, keeping out/, logs/ and summary.json", async (_, canned, outcome) => {
+    const s = setup(canned);
+
+    const { notice } = await work(s.edges);
+
+    expect(notice.outcome).toBe(outcome);
+    expect(s.checkouts.map(({ dir }) => dir)).toContain(path.join(s.runDir, "checkout"));
+    expect(fs.readdirSync(s.runDir).sort()).toEqual(["logs", "out", SUMMARY_FILE]);
+    expect(fs.readdirSync(path.join(s.runDir, "out")).length).toBeGreaterThan(0);
+  });
+
+  it("removes the checkouts of a run that throws, keeping out/ and logs/, and sends a failed notice with the error redacted", async () => {
+    const s = setup();
+
+    const { notice, phases } = await work(fullDisk(s.edges));
+
+    expect(fs.existsSync(path.join(s.runDir, "checkout"))).toBe(false);
+    expect(fs.readdirSync(s.runDir).sort()).toEqual(["logs", "out"]);
+    const error = `ENOSPC: no space left on device, mkdir with ${REDACTED} and ${REDACTED}`;
+    expect(notice).toMatchObject({ id: JOB.id, outcome: "failed", error, startedAt: STARTED.toISOString(), endedAt: ENDED.toISOString() });
+    expect(notice.phases.at(-1)).toEqual({ name: THROWN_PHASE, outcome: `failure: ${error}` });
+    expect(phases.map(({ name }) => name)).toContain("checkout");
+    expect(JSON.stringify(notice)).not.toMatch(/the-model-token|read-token-1/);
+    expect(parseEndedNotice(JSON.parse(JSON.stringify(notice)))).toEqual(notice);
+  });
+
+  it("sends no error on a run that ends without throwing, failed or not", async () => {
+    const { notice } = await work(setup({ ...ORDINARY, review: { exit: 1 } }).edges);
+
+    expect(notice.outcome).toBe("failed");
+    expect("error" in notice).toBe(false);
+  });
+
+  it("keeps the checkouts with KEEP_RUN_CHECKOUTS, however the run ended", async () => {
+    const finished = setup();
+    const thrown = setup();
+
+    await work(finished.edges, true);
+    await work(fullDisk(thrown.edges), true);
+
+    for (const s of [finished, thrown]) expect(fs.existsSync(path.join(s.runDir, "checkout"))).toBe(true);
+  });
+
+  // Root removes what a mode forbids, so the removal cannot be made to fail there.
+  it.skipIf(process.getuid?.() === 0)("logs a checkout it could not remove, and ends the job as it would have", async () => {
+    const s = setup(ORDINARY, { checkoutFiles: { "package.json": "{}" } });
+    const checkout = path.join(s.runDir, "checkout");
+    const lines: string[] = [];
+    const locking = {
+      ...s.edges,
+      onPhaseEnded: ({ name }: { name: string }) => {
+        if (name === "review:conclude") fs.chmodSync(checkout, 0o555);
+      },
+    };
+
+    try {
+      const { notice } = await work(locking, false, lines);
+      expect(notice.outcome).toBe("ok");
+    } finally {
+      fs.chmodSync(checkout, 0o755);
+    }
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`${checkout} could not be removed: EACCES`);
   });
 });

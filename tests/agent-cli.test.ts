@@ -689,6 +689,7 @@ describe("the CLI starts the worker", () => {
         JOBS_PORT: "8787",
         WORKER_PROXY: "",
         AGENT_LANES: "1",
+        KEEP_RUN_CHECKOUTS: "false",
         AGENT_SANDBOX: "bwrap",
         AGENT_SANDBOX_RO_BINDS: "",
         AGENT_SANDBOX_PATH: "/usr/local/bin:/usr/bin:/bin",

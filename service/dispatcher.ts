@@ -330,7 +330,8 @@ export const SCAN_PERMISSIONS: Readonly<Record<string, string>> = { ...READER_PE
 
 /**
  * The permissions the comment a scan leaves on an item it stops dispatching
- * mints with (#596): an issue's or a pull request's conversation written, and
+ * mints with (#596), as does the one on a job's item where the job threw on
+ * the box (#948): an issue's or a pull request's conversation written, and
  * nothing else, minted for the one comment, so the scan's reads stay read-only.
  */
 export const COMMENT_PERMISSIONS: Readonly<Record<string, string>> = { issues: "write", pull_requests: "write" };
@@ -674,7 +675,22 @@ const stoppedComment = (label: string, limit: number): string =>
       `To try once more, remove \`${label}\` and add it again by hand.`
     : `**The service has stopped dispatching \`${label}\` here.** Its scan, which runs at each restart and on a timer, has started this item's job for ` +
       `\`${label}\` ${times(limit)}, and each time the label was still on at the next scan: the job ended before its run did, ` +
-      `most likely by ending the worker's process. The scan will not dispatch it again. To try once more, remove \`${label}\` and add it again by hand.`;
+      `most likely by ending the worker's process, or by throwing on the box, as a full disk makes it, where an earlier comment here quotes the error. The scan will not dispatch it again. To try once more, remove \`${label}\` and add it again by hand.`;
+
+/**
+ * The comment the dispatcher leaves on a job's item where the job threw on the
+ * box (#948): no run of it got as far as saying anything, and the trigger
+ * label stays on, so the scan dispatches it again, up to `SCAN_DISPATCH_LIMIT`,
+ * or, for `agent:merge`, which the scan does not count, with no limit. It is
+ * posted once until a job on the item ends without throwing (`tellThrown`).
+ */
+const thrownComment = (workflow: JobKind, error: string): string =>
+  `**The service's \`${workflow}\` job stopped on the box before its run could say how it ended.** It failed with:\n\n` +
+  `> ${error}\n\n` +
+  (workflow === "merge"
+    ? "Its label is still on, so the service will start it again on the next scan or event on this pull request. "
+    : "Its label is still on, so the service's scan will start it again, up to its limit. ") +
+  "This is not said again here until a job on it ends without stopping this way. Where the error is on the box, such as a full disk, a person needs to fix it there first.";
 
 /** How many ended jobs the dispatcher keeps for the status door (#882), newest first, in memory only. */
 export const RECENT_RUNS = 50;
@@ -1402,8 +1418,9 @@ export const createDispatcher = (edges: DispatcherEdges) => {
   /**
    * Counts a scan's dispatch of `job` toward its item's label (#596) at the
    * job's first token request, the dispatcher's evidence that it started
-   * running (#600): a job lost from the worker's queue before it started asks
-   * for none, and is never counted. Counted once, however many kinds the
+   * running (#600), or at its ended notice where it asked for none, as a job
+   * that threw before its first request does (#948): a job lost from the
+   * worker's queue before it started does neither, and is never counted. Counted once, however many kinds the
    * label starts: each job of the dispatch stops carrying the label, and one
    * not reserved yet is reserved without it.
    */
@@ -1855,7 +1872,9 @@ export const createDispatcher = (edges: DispatcherEdges) => {
    * not verify is refused, `401`, and one that is not a notice, `400`. Every
    * other is kept, newest first, among the last `RECENT_RUNS`, and its job
    * forgotten at once, as a scan's question would forget it later: it asks
-   * for no token again. Answered `202`.
+   * for no token again. A scan's job that asked for no token is counted
+   * towards `SCAN_DISPATCH_LIMIT` here (`countStart`). One for a job that
+   * threw (#948), with an `error`, is also said on its item (`tellThrown`), not waited on. Answered `202`.
    */
   const ended = (request: DoorRequest): DoorResponse => {
     if (!verifySignature(edges.workerSecret, request.body, text(request.headers, SIGNATURE_HEADER))) {
@@ -1865,10 +1884,50 @@ export const createDispatcher = (edges: DispatcherEdges) => {
     if (typeof notice === "string") return answer(400, { refusal: notice });
     recent.unshift(notice);
     recent.splice(RECENT_RUNS);
+    // A job that ended had started, whether or not it asked for a token: one
+    // that threw before its first request, as a full disk's `mkdir` does,
+    // is counted here, or the scan would dispatch it without limit (#948).
+    const held = jobs.get(notice.id);
+    if (held !== undefined) countStart(held);
     // The recent runs changed whether or not the job was still remembered (#883).
     if (jobs.delete(notice.id)) changed();
     else notify();
+    if (notice.error !== undefined) void tellThrown(notice, notice.error);
+    else told.delete(itemKey(notice));
     return answer(202, { accepted: notice.id });
+  };
+
+  /**
+   * The items already told a job on them threw (#948), until a job on one
+   * ends without throwing. `agent:merge` is not counted towards
+   * `SCAN_DISPATCH_LIMIT` and is started by events as well as scans, and any
+   * kind can be started by an event, so without this a box that throws on
+   * every job comments on every one. In memory only: a restart may say it once more.
+   */
+  const told = new Set<string>();
+  const itemKey = (notice: EndedNotice): string => `${notice.repo}#${notice.number}`;
+
+  /**
+   * Comments on the item of a job that threw (#948), with a token minted for
+   * the comment alone, as the scan's is, once until a job on the item ends
+   * without throwing. One that cannot be posted is logged, never thrown, and
+   * left to the next throw to post. The trigger label is left on.
+   */
+  const tellThrown = async (notice: EndedNotice, error: string): Promise<void> => {
+    const where = itemKey(notice);
+    if (told.has(where)) {
+      edges.log(`job ${notice.id}: it threw on the box; ${where} was already told, so no comment is posted again`);
+      return;
+    }
+    told.add(where);
+    try {
+      const { token } = await edges.github.mint(notice.repo, COMMENT_PERMISSIONS);
+      await edges.github.comment(notice.repo, notice.number, thrownComment(notice.workflow, error), token);
+      edges.log(`job ${notice.id}: it threw on the box; commented on ${where}`);
+    } catch (failure) {
+      told.delete(where);
+      edges.log(`job ${notice.id}: it threw on the box, and the comment saying so on ${where} could not be posted: ${message(failure)}`);
+    }
   };
 
   /**

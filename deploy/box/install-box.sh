@@ -64,7 +64,7 @@ if [ -f "$conf" ]; then . "$conf"; fi
 # always written.
 BOX_SETTINGS=(BOX_SSH_USER BOX_EXTRA_PACKAGES EGRESS_PRESETS EGRESS_EXTRA_HOSTS NODE_VERSION MISE_VERSION
   CLAUDE_CODE_VERSION WORKER_USER PREFIX ENV_FILE WORK_DIR HOST_IP BOX_IP TOKEN_PORT JOBS_PORT PROXY_PORT UNIT WAIT_SECONDS
-  AGENT_LANES)
+  AGENT_LANES KEEP_RUN_CHECKOUTS)
 kept_settings=()
 for name in "${BOX_SETTINGS[@]}"; do
   if [ -n "${!name+set}" ]; then kept_settings+=("$name"); fi
@@ -99,6 +99,10 @@ PROXY=http://127.0.0.1:$PROXY_PORT
 # How many jobs the worker's agent lane runs at once (#627), written into its
 # settings. The worker refuses anything but a whole number of at least 1.
 AGENT_LANES=${AGENT_LANES:-1}
+# Whether a run keeps its checkouts under WORK_DIR/runs once it has ended
+# (#948), written into the worker's settings: false removes them, keeping the
+# run's output directories, logs and summary. true keeps them, for debugging.
+KEEP_RUN_CHECKOUTS=${KEEP_RUN_CHECKOUTS:-false}
 UNIT=${UNIT:-agent-worker}
 # The box's admin account, which the Unraid side's upgrade logs in as: given
 # agent-box-ctl with no password where it is set.
@@ -163,6 +167,10 @@ for name in "${presets[@]}"; do
 done
 if ! [[ $AGENT_LANES =~ ^[1-9][0-9]*$ ]]; then
   echo "AGENT_LANES is '$AGENT_LANES', which is not a whole number of at least 1. Nothing was changed." >&2
+  exit 2
+fi
+if [ "$KEEP_RUN_CHECKOUTS" != true ] && [ "$KEEP_RUN_CHECKOUTS" != false ]; then
+  echo "KEEP_RUN_CHECKOUTS is '$KEEP_RUN_CHECKOUTS', which is not true or false. Nothing was changed." >&2
   exit 2
 fi
 host_name='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
@@ -479,6 +487,7 @@ AGENT_SANDBOX=bwrap
 AGENT_SANDBOX_PROXY=$PROXY
 WORKER_PROXY=$PROXY
 AGENT_LANES=$AGENT_LANES
+KEEP_RUN_CHECKOUTS=$KEEP_RUN_CHECKOUTS
 WORKER_SECRET=$secret
 CLAUDE_CODE_OAUTH_TOKEN=$oauth_token
 EOF

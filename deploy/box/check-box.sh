@@ -248,6 +248,26 @@ else
 fi
 perms=$(stat -c '%a %U' "$WORK_DIR" 2>/dev/null)
 if [ "$perms" = "700 $WORKER_USER" ]; then pass "$WORK_DIR is $WORKER_USER's alone"; else fail "$WORK_DIR is '${perms:-missing}', not '700 $WORKER_USER'"; fi
+# Free space on WORK_DIR's filesystem (#948): every run leaves a folder under
+# WORK_DIR/runs, and a full disk fails each job at its first mkdir. A warning
+# below 10 GB or 15% free, whichever is larger, and a failure below 2 GB.
+read -r disk_size disk_free < <(df -Pk "$WORK_DIR" 2>/dev/null | awk 'NR == 2 {print $2, $4}')
+clean_up="sudo find $WORK_DIR/runs -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +"
+if ! [[ ${disk_size:-} =~ ^[0-9]+$ && ${disk_free:-} =~ ^[0-9]+$ ]]; then
+  warn "the free space on $WORK_DIR's filesystem could not be read with df"
+else
+  free_gb=$((disk_free / 1024 / 1024))
+  free_pct=$((disk_free * 100 / (disk_size > 0 ? disk_size : 1)))
+  warn_kb=$((10 * 1024 * 1024))
+  if [ $((disk_size * 15 / 100)) -gt "$warn_kb" ]; then warn_kb=$((disk_size * 15 / 100)); fi
+  if [ "$disk_free" -lt $((2 * 1024 * 1024)) ]; then
+    fail "$WORK_DIR's filesystem has $free_gb GB free ($free_pct%), below 2 GB: jobs fail at their first mkdir. The run folders in $WORK_DIR/runs fill it; delete old ones with: $clean_up"
+  elif [ "$disk_free" -lt "$warn_kb" ]; then
+    warn "$WORK_DIR's filesystem has $free_gb GB free ($free_pct%), below 10 GB or 15%, whichever is larger. The run folders in $WORK_DIR/runs fill it; delete old ones with: $clean_up"
+  else
+    pass "$WORK_DIR's filesystem has $free_gb GB free ($free_pct%)"
+  fi
+fi
 
 section "The paths it uses"
 code=$(status "http://$BOX_IP:$JOBS_PORT/health")

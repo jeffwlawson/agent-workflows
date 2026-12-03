@@ -170,6 +170,32 @@ describe("install-box.sh's AGENT_LANES (#627)", () => {
   });
 });
 
+describe("install-box.sh's KEEP_RUN_CHECKOUTS (#948)", () => {
+  it.each(["yes", "TRUE", "1"])("refuses %j before changing anything, naming it", (value) => {
+    const { status, output, calls } = refuse([`KEEP_RUN_CHECKOUTS='${value}'`]);
+
+    expect(status).toBe(2);
+    expect(output).toContain(`KEEP_RUN_CHECKOUTS is '${value}', which is not true or false. Nothing was changed.`);
+    expect(calls.filter((call) => !call.startsWith("id "))).toEqual([]);
+  });
+
+  it("runs on with true, and with none set", () => {
+    for (const conf of [["KEEP_RUN_CHECKOUTS=true"], []]) {
+      const { status, output } = install(conf);
+      expect(output).not.toContain("Nothing was changed");
+      expect(status).toBe(0);
+    }
+  });
+
+  it("writes it into the worker's settings, false where unset, and keeps it in box.conf for a run with no conf beside it", () => {
+    const [start, end] = between(SCRIPT, 'put "$ENV_FILE" 600', "unset secret oauth_token");
+    expect(SCRIPT.slice(start, end)).toMatch(/^KEEP_RUN_CHECKOUTS=\$KEEP_RUN_CHECKOUTS$/m);
+    expect(SCRIPT).toMatch(/^KEEP_RUN_CHECKOUTS=\$\{KEEP_RUN_CHECKOUTS:-false\}$/m);
+    const [listStart, listEnd] = between(SCRIPT, "BOX_SETTINGS=(", ")");
+    expect(SCRIPT.slice(listStart, listEnd).split(/\s+/)).toContain("KEEP_RUN_CHECKOUTS");
+  });
+});
+
 describe("install-box.sh's EGRESS_PRESETS and EGRESS_EXTRA_HOSTS", () => {
   it("adds the python preset's hosts beside the base, anchored and escaped", () => {
     const { status, allowlist } = install(['EGRESS_PRESETS="python"']);

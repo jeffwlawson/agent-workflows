@@ -654,6 +654,13 @@ export interface Run {
   readonly done: () => readonly Phase[];
 }
 
+/** The tokens among what the runner is handed from the worker's settings, each one a run redacts. */
+const agentSecrets = (agent: Readonly<Record<string, string>>): Set<string> =>
+  new Set(Object.entries(agent).flatMap(([name, value]) => (name.endsWith("TOKEN") && value !== "" ? [value] : [])));
+
+/** `text` with each of `secrets` replaced by `REDACTED`. */
+const redacted = (secrets: ReadonlySet<string>, text: string): string => [...secrets].reduce((done, secret) => done.split(secret).join(REDACTED), text);
+
 /**
  * A run of `job` begun: its directories made, and the primitives its kind's
  * run function is built from.
@@ -680,8 +687,8 @@ export const startRun = (job: Job, edges: JobEdges): Run => {
    * Every token this run holds, the dispatcher's and the agent's, each
    * replaced wherever it appears in what the run leaves for a person to read.
    */
-  const secrets = new Set(Object.entries(edges.agent).flatMap(([name, value]) => (name.endsWith("TOKEN") && value !== "" ? [value] : [])));
-  const redact = (text: string): string => [...secrets].reduce((done, secret) => done.split(secret).join(REDACTED), text);
+  const secrets = agentSecrets(edges.agent);
+  const redact = (text: string): string => redacted(secrets, text);
   const done = (): readonly Phase[] => {
     const summary = {
       job,
@@ -1121,6 +1128,88 @@ export const endedNotice = (
     outcome: ending.outcome,
     phases: ending.phases.slice(-PHASES_MAX).map(({ name, outcome }) => ({ name, outcome: briefOutcome(outcome) })),
   };
+};
+
+/**
+ * What a run keeps of its directory once it has ended (#948): each
+ * subcommand's output directory, the logs and the summary, which
+ * `agent-box-ctl runs` reads. Everything else in it is a checkout, removed.
+ */
+export const KEPT_RUN_ENTRIES: readonly string[] = ["out", "logs", SUMMARY_FILE];
+
+/** The phase a job that threw ends on (#948), its outcome the failure the throw gave. */
+export const THROWN_PHASE = "the job";
+
+/** How a job the worker ran ended: its phases, for the worker's log, and the notice for the dispatcher. */
+export interface WorkedJob {
+  readonly phases: readonly Phase[];
+  readonly notice: EndedNotice;
+}
+
+/**
+ * **A job run to its end** (#948): its run directory made, `runJob` run in
+ * it, and its ended notice (`endedNotice`) made however it ended.
+ *
+ * - **A job that throws ends like any other.** A throw, such as a full disk
+ *   at a `mkdir`, is a `failed` notice whose `error` is the throw's message,
+ *   redacted as a phase's outcome is, with the phases noted before it and a
+ *   last one, `THROWN_PHASE`, failed with it.
+ * - **Its checkouts go when it ends**, however it ended: every entry of the
+ *   run directory but `KEPT_RUN_ENTRIES`, unless `keepCheckouts`. A removal
+ *   that fails is told to `log` and ends nothing.
+ *
+ * Never throws.
+ */
+export const workJob = async (
+  job: Job,
+  edges: JobEdges,
+  ending: { readonly startedAt: Date; readonly keepCheckouts: boolean; readonly log: (line: string) => void; readonly now?: () => Date },
+): Promise<WorkedJob> => {
+  const now = ending.now ?? (() => new Date());
+  // Every token the run is handed, so a throw's message is redacted as its phases are.
+  const secrets = agentSecrets(edges.agent);
+  const noted: Phase[] = [];
+  const tracking: JobEdges = {
+    ...edges,
+    token: async (kind) => {
+      const token = await edges.token(kind);
+      if (token !== "") secrets.add(token);
+      return token;
+    },
+    onPhaseEnded: (phase) => {
+      noted.push(phase);
+      edges.onPhaseEnded?.(phase);
+    },
+  };
+  try {
+    fs.mkdirSync(edges.runDir, { recursive: true });
+    const phases = await runJob(job, tracking);
+    return { phases, notice: endedNotice(job, { startedAt: ending.startedAt, endedAt: now(), outcome: outcomeOf(job, phases, edges.runDir), phases }) };
+  } catch (error) {
+    const thrown = briefOutcome(redacted(secrets, message(error)));
+    const phases = [...noted, { name: THROWN_PHASE, outcome: `failure: ${thrown}` }];
+    return { phases, notice: { ...endedNotice(job, { startedAt: ending.startedAt, endedAt: now(), outcome: "failed", phases }), error: thrown } };
+  } finally {
+    if (!ending.keepCheckouts) removeCheckouts(edges.runDir, ending.log);
+  }
+};
+
+/** Removes every entry of `runDir` but `KEPT_RUN_ENTRIES` (#948), telling `log` of each it could not. */
+const removeCheckouts = (runDir: string, log: (line: string) => void): void => {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(runDir);
+  } catch (error) {
+    log(`its checkouts could not be listed for removal: ${message(error)}`);
+    return;
+  }
+  for (const entry of entries.filter((name) => !KEPT_RUN_ENTRIES.includes(name))) {
+    try {
+      fs.rmSync(path.join(runDir, entry), { recursive: true, force: true });
+    } catch (error) {
+      log(`${path.join(runDir, entry)} could not be removed: ${message(error)}`);
+    }
+  }
 };
 
 /** What a job carries for the status door to show (#882): its title and its branch, where it has them. */

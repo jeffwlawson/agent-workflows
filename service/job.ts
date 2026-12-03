@@ -756,6 +756,12 @@ export interface EndedNotice {
   readonly endedAt: string;
   readonly outcome: JobOutcome;
   readonly phases: readonly PhaseOutcome[];
+  /**
+   * Where the job threw rather than ending (#948), the error's message,
+   * redacted and in brief as a phase's outcome is: the dispatcher says so on
+   * the job's item, since no run of the job got as far as saying anything.
+   */
+  readonly error?: string;
 }
 
 /** An ended notice read off the wire, its phases briefed again, or the reason it is not one. */
@@ -763,7 +769,7 @@ export const parseEndedNotice = (value: unknown): EndedNotice | string => {
   if (!isObject(value)) return "the notice is not an object";
   const held = parseHeld({ jobs: [value] });
   if (typeof held === "string") return held.replace("a held job", "the notice");
-  const { lane, startedAt, endedAt, outcome, phases } = value;
+  const { lane, startedAt, endedAt, outcome, phases, error } = value;
   const display = parseDisplay(value, "the notice");
   if (typeof display === "string") return display;
   if (!LANE_NAMES.some((known) => known === lane)) return "the notice's `lane` is not one of the worker's";
@@ -772,5 +778,15 @@ export const parseEndedNotice = (value: unknown): EndedNotice | string => {
   if (!JOB_OUTCOMES.some((known) => known === outcome)) return `the notice's \`outcome\` is not one of ${JOB_OUTCOMES.map((o) => `\`${o}\``).join(", ")}`;
   const brief = parsePhases(phases, "the notice's `phases`");
   if (typeof brief === "string") return brief;
-  return { ...(held[0] as HeldJob), ...display, lane: lane as LaneName, startedAt, endedAt, outcome: outcome as JobOutcome, phases: brief };
+  if (error !== undefined && typeof error !== "string") return "the notice's `error` is not a string";
+  return {
+    ...(held[0] as HeldJob),
+    ...display,
+    lane: lane as LaneName,
+    startedAt,
+    endedAt,
+    outcome: outcome as JobOutcome,
+    phases: brief,
+    ...(error === undefined ? {} : { error: briefOutcome(error) }),
+  };
 };

@@ -946,8 +946,29 @@ checkout (a fix job's `checkout` and `publish-checkout`, an update-branch job's 
 `checkout` and `publish-checkout`, an implement job's `checkout` and `publish-checkout`, and on the PRD path its `catch-up-checkout`
 as well, one per job of its reusable that checks out), each subcommand's output directory under `out/` and its log under `logs/`, and
 `summary.json`, the job, each phase's outcome, and each subcommand's environment, with every token
-redacted. The worker's own log says how each phase ended, redacted the same way. Nothing removes
-old runs: prune `WORK_DIR/runs` as you see fit.
+redacted. The worker's own log says how each phase ended, redacted the same way.
+
+**The checkouts go when the run ends** (#948), however it ended: finished, failed, timed out, or
+thrown. An implement or fix run's checkout holds the repository's installed dependencies, and
+kept, a box's disk filled within weeks. What stays is `out/`, `logs/` and `summary.json`, a few
+hundred kilobytes, so `agent-box-ctl runs` and a run's logs still work. A checkout the worker could
+not remove is named in its log, and the job ends as it would have. To keep them for debugging, set
+`KEEP_RUN_CHECKOUTS=true` (the worker's settings, below). Nothing removes the run folders
+themselves: delete old ones by hand, such as those older than two weeks, with
+`sudo find /var/lib/agent-worker/runs -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +`
+(your `WORK_DIR` in place of `/var/lib/agent-worker`). On a box upgraded from a release before this,
+the old runs still hold their checkouts; that command removes them with their runs.
+`check-box.sh` (`sudo agent-box-ctl check`) reports the free space on `WORK_DIR`'s filesystem: a
+warning below 10 GB or 15% free, whichever is larger, and a failure below 2 GB, each naming the run
+folders and that command.
+
+**A job that throws ends like any other** (#948). Where the worker's run of a job throws rather
+than ending, such as a full disk failing a `mkdir`, the worker still tells the dispatcher the job
+ended, `failed`, with the error's message, redacted as a phase's outcome is: the status door lists
+it among the finished jobs. The dispatcher posts one comment on the job's issue or pull request,
+quoting the error, since no run of the job got as far as saying anything there; where it cannot,
+its log says why. The trigger label stays on, so the scan dispatches the item again, and
+`SCAN_DISPATCH_LIMIT` keeps a failure that repeats from looping.
 
 The "Workflow run" link in each comment the service posts for an implement, implement-prd or
 follow-ups job is the App's own page with the job's id in its fragment,
@@ -1161,6 +1182,7 @@ Read from the environment. A missing required one stops the worker at start, nam
 | `JOBS_HOST` | optional | `127.0.0.1` | the address the job door listens on: one the dispatcher reaches |
 | `JOBS_PORT` | optional | `8787` | the job door's port; jobs arrive at `POST /jobs`, which the dispatcher's `WORKER_URL` names, and a scan asks what the worker holds at `POST /held` |
 | `AGENT_LANES` | optional | `1` | how many jobs the agent lane runs at once (#627): a whole number, at least `1`; the worker refuses to start on anything else, naming it. The light lane stays at one, and two jobs for one item never overlap whatever it is. More slots spend the plan's limits faster and add no capacity: see *Sizing `AGENT_LANES`* above. On the box, set it in `agent-service.conf` and re-run `install-box.sh`, which writes it into `worker.env` |
+| `KEEP_RUN_CHECKOUTS` | optional | `false` | whether a run keeps its checkouts in its directory under `WORK_DIR/runs` once it has ended (#948): `false` removes them, keeping `out/`, `logs/` and `summary.json`; `true` keeps them, for debugging. The worker refuses to start on anything but `true` or `false`, naming it. On the box, set it in `agent-service.conf` and re-run `install-box.sh`, which writes it into `worker.env` |
 | `WORKER_PROXY` | optional | `""` | an `http:` or `https:` URL: the proxy the worker's own requests (the CLI's install, its token requests) and every subcommand it starts leave through, by `HTTP_PROXY`, `HTTPS_PROXY`, their lower-case forms and `NODE_USE_ENV_PROXY=1`, never with a `NO_PROXY`; empty connects directly, and the worker refuses to start on anything else. It does not reach the sandbox, whose proxy is `AGENT_SANDBOX_PROXY`. Unlike that one it may be `https:`, since the worker names the proxy by its own host, which its certificate names |
 | `AGENT_SANDBOX` | optional | `bwrap` | the sandbox the agent runs in, `bwrap` or `none` (spec §3); `none` runs the agent with the worker's own filesystem |
 | `AGENT_SANDBOX_RO_BINDS` | optional | `""` | host directories, `:`-separated, bound read-only into the sandbox for the toolchain; the CLI's prefix is added |

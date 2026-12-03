@@ -14,7 +14,8 @@ import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
  * from a stub. `python3` is a stub too: it answers the ensurepip probe from
  * `FAKE_ENSUREPIP`, standing for a box with or without python3-venv (#818).
  * `dpkg-query` answers that a package is installed where it is named in
- * `FAKE_INSTALLED`, for the operator's BOX_EXTRA_PACKAGES (#820).
+ * `FAKE_INSTALLED`, for the operator's BOX_EXTRA_PACKAGES (#820). `df` answers
+ * `FAKE_DF_SIZE` and `FAKE_DF_FREE`, in KB, for WORK_DIR's filesystem (#948).
  */
 
 const DEPLOY = path.join(import.meta.dirname, "..", "..", "deploy", "box");
@@ -30,6 +31,8 @@ const STUBS: Record<string, string> = {
 if [ "$1" = cat ] && [ -f "$FAKE/unit" ]; then echo "# /etc/systemd/system/$2.service"; cat "$FAKE/unit"; exit 0; fi
 exit 1`,
   journalctl: `exit 0`,
+  // WORK_DIR's filesystem (#948), in KB as df -Pk prints it: 59 GB, 40 GB free, unless the test says.
+  df: `printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sda1 %s 0 %s 0%% /\\n' "\${FAKE_DF_SIZE:-61865984}" "\${FAKE_DF_FREE:-41943040}"`,
   curl: `printf 000`,
   python3: `
 if [ "$1" = -c ] && [ "$2" = "import ensurepip" ]; then
@@ -246,5 +249,42 @@ describe("check-box.sh, the version current points at (#901)", () => {
 
     expect(status).toBe(1);
     expect(output).toMatch(/ {2}FAIL {2}the worker's unit does not start it through \S+\/opt\/current: the box has the single-prefix layout, or was moved back to a release from before the folder per version, and an upgrade's restart refuses it; re-run install-box\.sh \(or agent-box-ctl sync-box <version>\)/);
+  });
+});
+
+describe("check-box.sh, on the free space of WORK_DIR's filesystem (#948)", () => {
+  const GB = 1024 * 1024;
+  const free = (size: number, available: number) => {
+    const root = setUp();
+    return { root, ...checkBox(root, { FAKE_DF_SIZE: String(size), FAKE_DF_FREE: String(available) }) };
+  };
+  const cleanUp = (root: string) => `sudo find ${root}/work/runs -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +`;
+
+  it("passes with 10 GB and 15% free or more, saying how much", () => {
+    const { root, output } = free(58 * GB, 12 * GB);
+
+    expect(output).toContain(`  PASS  ${root}/work's filesystem has 12 GB free (20%)\n`);
+  });
+
+  it("warns below 10 GB free, naming the run folders and the clean-up command", () => {
+    const { root, output } = free(58 * GB, 9 * GB);
+
+    expect(output).toContain(`  WARN  ${root}/work's filesystem has 9 GB free (15%), below 10 GB or 15%, whichever is larger.`);
+    expect(output).toContain(`The run folders in ${root}/work/runs fill it; delete old ones with: ${cleanUp(root)}\n`);
+  });
+
+  it("warns below 15% free on a disk where that is more than 10 GB", () => {
+    const { root, output } = free(200 * GB, 20 * GB);
+
+    expect(output).toContain(`  WARN  ${root}/work's filesystem has 20 GB free (10%), below 10 GB or 15%`);
+    expect(output).toContain(`${root}/work/runs`);
+  });
+
+  it("fails below 2 GB free, naming the run folders and the clean-up command", () => {
+    const { root, status, output } = free(58 * GB, GB);
+
+    expect(status).toBe(1);
+    expect(output).toContain(`  FAIL  ${root}/work's filesystem has 1 GB free (1%), below 2 GB: jobs fail at their first mkdir.`);
+    expect(output).toContain(`The run folders in ${root}/work/runs fill it; delete old ones with: ${cleanUp(root)}\n`);
   });
 });

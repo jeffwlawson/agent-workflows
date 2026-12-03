@@ -3619,6 +3619,70 @@ describe("the status door's telemetry", () => {
     expect((await older.dispatcher.status()).worker).toMatchObject({ reachable: false, error: expect.stringMatching(/^the worker's answer is not one this release reads: /) });
   });
 
+  // #948: a job that threw on the box ended with no run saying so anywhere.
+  describe("a job that threw", () => {
+    const error = "ENOSPC: no space left on device, mkdir with [redacted]";
+
+    it("posts one comment on its item, quoting the redacted error, with a token minted for the comment alone, and keeps it as failed", async () => {
+      const s = setup();
+      s.repository.items = [pullItem([REVIEW_LABEL])];
+      await s.dispatcher.scan();
+      const [job] = jobsPosted(s);
+      const minted = s.minted.length;
+
+      expect(end(s, notice(job?.id ?? "", { outcome: "failed", error, phases: [{ name: "the job", outcome: `failure: ${error}` }] })).status).toBe(202);
+      await tick();
+
+      expect(s.comments).toHaveLength(1);
+      expect(s.comments[0]).toMatchObject({ repo: REPO, number: 7, token: `minted-token-${minted + 1}` });
+      expect(s.comments[0]?.body).toContain(`> ${error}`);
+      expect(s.minted.slice(minted)).toEqual([{ repo: REPO, permissions: COMMENT_PERMISSIONS }]);
+      expect((await s.dispatcher.status()).recent[0]).toMatchObject({ outcome: "failed", error });
+    });
+
+    it("leaves the trigger label on, so the scan dispatches the item again, counted towards SCAN_DISPATCH_LIMIT", async () => {
+      const s = setup();
+      s.repository.items = [pullItem([REVIEW_LABEL])];
+      await s.dispatcher.scan();
+      const [job] = jobsPosted(s);
+
+      end(s, notice(job?.id ?? "", { outcome: "failed", error }));
+      await tick();
+      // The worker holds it no more, as a job it ran to its end.
+      s.worker.holds = [];
+      await s.dispatcher.scan();
+
+      expect(s.repository.items[0]?.labels).toEqual([REVIEW_LABEL]);
+      expect(jobsPosted(s)).toHaveLength(2);
+    });
+
+    it("posts nothing for a job that ended without throwing, failed or not", async () => {
+      const s = setup();
+
+      end(s, notice("job-1", { outcome: "failed" }));
+      end(s, notice("job-2"));
+      await tick();
+
+      expect(s.comments).toEqual([]);
+    });
+
+    it("logs why, where the comment cannot be posted, and still keeps the notice", async () => {
+      const s = setup();
+      s.commenting.fails = true;
+
+      expect(end(s, notice("job-1", { outcome: "failed", error })).status).toBe(202);
+      await tick();
+
+      expect(s.comments).toEqual([]);
+      expect(s.lines).toContain("job job-1: it threw on the box, and the comment saying so on owner/repo#7 could not be posted: GitHub answered 502");
+      expect((await s.dispatcher.status()).recent[0]).toMatchObject({ id: "job-1", error });
+    });
+
+    it("refuses a notice whose error is not a string", () => {
+      expect(end(setup(), notice("job-1", { outcome: "failed", error: 5 })).status).toBe(400);
+    });
+  });
+
   it("lists the items at SCAN_DISPATCH_LIMIT, and no other, among the ended jobs it keeps", async () => {
     const files = fakeFiles();
     files.disk.set(

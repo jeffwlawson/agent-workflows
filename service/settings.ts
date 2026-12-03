@@ -204,6 +204,10 @@ export const DISPATCHER = {
  *   verify, and every slot shares the one model token, so more slots spend
  *   the plan's limits faster and add no capacity: the deployment guide's
  *   sizing note says how far a host goes.
+ * - `KEEP_RUN_CHECKOUTS` (#948): `true` keeps a run's checkouts in its
+ *   directory under `WORK_DIR/runs` once it has ended, for debugging;
+ *   `false`, where unset, removes them, keeping its output directories, logs
+ *   and summary (`workJob` in `worker.ts`). Anything else is refused at start.
  */
 export const WORKER = {
   WORKER_SECRET: REQUIRED,
@@ -215,6 +219,7 @@ export const WORKER = {
   JOBS_PORT: { required: false, default: "8787" },
   WORKER_PROXY: { required: false, default: "" },
   AGENT_LANES: { required: false, default: "1" },
+  KEEP_RUN_CHECKOUTS: { required: false, default: "false" },
   ...SANDBOX,
   AGENT_SANDBOX: { ...SANDBOX.AGENT_SANDBOX, default: "bwrap" },
 } as const satisfies Inputs;

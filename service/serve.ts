@@ -10,7 +10,7 @@ import { liveAppGitHub } from "./github-app.js";
 import type { Job } from "./job.js";
 import { FLEET_DEFAULTS, REPOSITORY_ONLY, type DISPATCHER, type WORKER } from "./settings.js";
 import { statusDoor } from "./status-door.js";
-import { admit, endedNotice, heldDoor, jobDoor, lanes, outcomeOf, runJob, SUMMARY_FILE, type Progress } from "./worker.js";
+import { admit, heldDoor, jobDoor, lanes, SUMMARY_FILE, workJob, type JobEdges, type Progress } from "./worker.js";
 import { announceEnded, announceStart, installCli, liveGit, liveLauncher, liveSandbox, liveTokens, routeThroughProxy } from "./worker-live.js";
 
 /**
@@ -53,6 +53,12 @@ const slots = (name: string, value: string): number => {
  * a worker that took the connection and never answered.
  */
 export const HELD_TIMEOUT_MS = 5000;
+
+/** `true` or `false` from a setting, or a throw naming it (#948). */
+const trueOrFalse = (name: string, value: string): boolean => {
+  if (value !== "true" && value !== "false") throw new Error(`\`${name}\` is \`${value}\`, which is not \`true\` or \`false\`.`);
+  return value === "true";
+};
 
 /** A port from a setting, empty for none, or a throw naming it (#883). */
 const optionalPort = (name: string, value: string): number | undefined => {
@@ -289,7 +295,8 @@ export const serveDispatcher = async (
  * then the job door, whose jobs run in two lanes (`lanes`), the agent lane's
  * up to `AGENT_LANES` at once (#627), each in a directory of its
  * own under `WORK_DIR/runs`, kept afterwards with each subcommand's output
- * directory and log and the run's summary. Each phase's outcome is logged as the job ends.
+ * directory and log and the run's summary, its checkouts removed unless
+ * `KEEP_RUN_CHECKOUTS` is `true` (#948). Each phase's outcome is logged as the job ends.
  * Where `WORKER_PROXY` names a proxy, everything the worker asks of the
  * network, and everything it starts, goes through it. A `bwrap` sandbox with
  * no `AGENT_SANDBOX_PROXY` is refused before anything is installed (#461).
@@ -298,6 +305,7 @@ export const serveWorker = async (settings: InputValues<typeof WORKER>, stdout: 
   const log = (line: string): void => stdout(`${new Date().toISOString()} ${line}\n`);
   const port = wholeNumber("JOBS_PORT", settings.JOBS_PORT);
   const agentLanes = slots("AGENT_LANES", settings.AGENT_LANES);
+  const keepCheckouts = trueOrFalse("KEEP_RUN_CHECKOUTS", settings.KEEP_RUN_CHECKOUTS);
   const host = hostEnvironment(proxyUrl("WORKER_PROXY", settings.WORKER_PROXY));
   // Refused here as a runner would refuse it, but at start: `AGENT_SANDBOX` is
   // `bwrap` where unset, and every job would otherwise fail the same way.
@@ -322,9 +330,8 @@ export const serveWorker = async (settings: InputValues<typeof WORKER>, stdout: 
   const startedAt = new Date();
   const work = async (job: Job, agentLane: () => Promise<void>, progress: Progress): Promise<void> => {
     const runDir = path.join(settings.WORK_DIR, "runs", `${new Date().toISOString().replace(/[:.]/g, "-")}-${job.id}`);
-    fs.mkdirSync(runDir, { recursive: true });
     log(`job ${job.id}: ${job.workflow} on ${job.repo}#${"issue" in job ? job.issue : "headSha" in job ? `${job.pr} at ${job.headSha}` : job.pr}, in ${runDir}`);
-    const phases = await runJob(job, {
+    const edges: JobEdges = {
       token: liveTokens(settings.DISPATCHER_TOKEN_URL, settings.WORKER_SECRET, job.id),
       launch: liveLauncher,
       git: liveGit(host),
@@ -346,10 +353,15 @@ export const serveWorker = async (settings: InputValues<typeof WORKER>, stdout: 
       // What the held door reports of it as it runs (#882).
       onPhase: progress.phase,
       onPhaseEnded: progress.ended,
+    };
+    // Never throws (#948): a job that throws ends with a failed notice, and its checkouts go however it ended.
+    const { phases, notice } = await workJob(job, edges, {
+      startedAt: progress.startedAt,
+      keepCheckouts,
+      log: (line) => log(`job ${job.id}: ${line}`),
     });
     log(`job ${job.id}: ended. ${phases.map(({ name, outcome }) => `${name}: ${outcome}`).join("; ")}. Its summary: ${path.join(runDir, SUMMARY_FILE)}`);
     // Best effort, and not waited on: the next job need not wait for the dispatcher's answer.
-    const notice = endedNotice(job, { startedAt: progress.startedAt, endedAt: new Date(), outcome: outcomeOf(job, phases, runDir), phases });
     void announceEnded(settings.DISPATCHER_TOKEN_URL, settings.WORKER_SECRET, notice).then((said) => log(`job ${job.id}: ${notice.outcome}, told: ${said}`));
   };
   log(`the agent lane runs up to ${agentLanes} ${agentLanes === 1 ? "job" : "jobs"} at once (AGENT_LANES)`);

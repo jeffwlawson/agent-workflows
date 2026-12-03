@@ -139,6 +139,13 @@
 # here and re-run install-box.sh, which writes it into the worker's settings.
 #AGENT_LANES=1
 
+# Whether a run keeps its checkouts under WORK_DIR/runs once it has ended: true or
+# false. false, the default, removes them as each run ends, keeping its output
+# directories, logs and summary, so agent-box-ctl runs still works; an implement
+# run's checkout holds the repository's installed dependencies, and kept, they
+# fill the disk. true keeps them, for debugging. Re-run install-box.sh to apply.
+#KEEP_RUN_CHECKOUTS=false
+
 # Where the package is on the box (#901): each version in a folder of its own,
 # PREFIX/versions/<version>, and PREFIX/current a symlink naming the one the
 # worker's unit starts, which only a restart moves. install-box.sh,

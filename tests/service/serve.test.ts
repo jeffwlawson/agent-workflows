@@ -37,6 +37,7 @@ const SETTINGS = {
   AGENT_SANDBOX_PATH: "/usr/bin",
   AGENT_SANDBOX_PROXY: "",
   AGENT_LANES: "1",
+  KEEP_RUN_CHECKOUTS: "false",
 } as const;
 
 describe("the worker's start", () => {
@@ -92,6 +93,18 @@ describe("the worker's start", () => {
     expect(fs.readdirSync(scratch)).toEqual([]);
   });
 
+  // #948: whether a run's checkouts are kept once it has ended.
+  it.each(["yes", "TRUE", "1", ""])("refuses a KEEP_RUN_CHECKOUTS of %j, naming the setting, before it installs anything", async (keep) => {
+    const lines: string[] = [];
+
+    await expect(
+      serveWorker({ ...SETTINGS, WORK_DIR: scratch, AGENT_SANDBOX_PROXY: "http://127.0.0.1:3128", KEEP_RUN_CHECKOUTS: keep }, (text) => lines.push(text)),
+    ).rejects.toThrow(/`KEEP_RUN_CHECKOUTS` is `[^`]*`, which is not `true` or `false`/);
+
+    expect(lines).toEqual([]);
+    expect(fs.readdirSync(scratch)).toEqual([]);
+  });
+
   // Past the refusal it installs the CLI, which this test stops at once with a
   // `WORK_DIR` that is a file, rather than reaching a registry.
   it.each([
@@ -100,6 +113,7 @@ describe("the worker's start", () => {
     ["none, with an https: sandbox proxy", { AGENT_SANDBOX: "none", AGENT_SANDBOX_PROXY: "https://proxy.example:3128" }],
     ["bwrap, with an https: WORKER_PROXY and an http: sandbox proxy", { WORKER_PROXY: "https://proxy.example:3128", AGENT_SANDBOX_PROXY: "http://127.0.0.1:3128" }],
     ["two agent slots", { AGENT_SANDBOX_PROXY: "http://127.0.0.1:3128", AGENT_LANES: "2" }],
+    ["its checkouts kept", { AGENT_SANDBOX_PROXY: "http://127.0.0.1:3128", KEEP_RUN_CHECKOUTS: "true" }],
   ] as const)("starts with %s", async (_, given) => {
     const lines: string[] = [];
     const file = path.join(scratch, "not-a-directory");

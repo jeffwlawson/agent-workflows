@@ -528,7 +528,7 @@ echo
 echo "== Staging: no service is touched"
 # The cleanup is set before either folder is made, so a run stopped between the
 # two leaves neither behind; it removes only what was made.
-stage= private= master=
+stage='' private='' master=''
 cleanup() {
   if [ -n "$master" ]; then ssh "${ssh_opts[@]}" -O exit "$box" >/dev/null 2>&1 || true; fi
   rm -rf "$stage" "$private"

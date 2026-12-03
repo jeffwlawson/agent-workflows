@@ -12,10 +12,21 @@ import type { COMMANDS } from "../../shared/contract.js";
 import type { InputValues } from "../../shared/env.js";
 import { renderPullRequestFrame } from "../../shared/pr-frame.js";
 import { renderPrdStatus, renderProgressList, statusBlock, type ProgressInputs } from "../../shared/progress-list.js";
-import { ALLOW_PROTECTED_LABEL, CATCH_UP_TRAILER, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, REVIEW_LABEL, SLICE_TRAILER } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, CATCH_UP_TRAILER, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, REVIEW_LABEL, SLICE_TRAILER, withoutStagedSection } from "../../shared/record.js";
+import { APPROVAL_UNPUSHED_STOP, stopParts } from "../../shared/staging.js";
 import { sliceRanges, type BranchCommit } from "../../shared/slice-ranges.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `implement-prd:publish` (#502, #503), called the way the CLI calls it: its
@@ -143,7 +154,6 @@ const remoteTip = (branch: string): string | undefined => {
   }
 };
 
-/** Every line of a commit's message naming the key, wherever in the message it sits. */
 /** Where a refused slice is staged on the PRD (#928). */
 const STAGED = `refs/agent-staged/prd-${PARENT}`;
 
@@ -165,6 +175,7 @@ const protectedSlice = (): void => {
   bundle();
 };
 
+/** Every line of a commit's message naming the key, wherever in the message it sits. */
 const trailerLines = (sha: string): string[] =>
   git(origin, "log", "-1", "--format=%B", sha)
     .split("\n")
@@ -1185,15 +1196,50 @@ describe("implement-prd:publish on an approval", () => {
     expect(prdPr()?.labels).toEqual([REVIEW_LABEL]);
   });
 
+  /**
+   * #928: the run that staged the slice stopped with its bundle, so conclude
+   * saved its commits, unmarked, as the PRD's rescue. The approval pushed
+   * their marked rewrite, so that rescue is landed work, not a stopped run's.
+   */
+  it("deletes the rescue the staging run saved, the approved slice's commits unmarked", async () => {
+    const unmarked = git(agent, "rev-parse", "HEAD");
+    git(agent, "push", "--quiet", origin, `HEAD:${RESCUE}`);
+    github.branches.set(RESCUE, unmarked);
+
+    await run(approving());
+
+    expect(remoteTip(PRD_BRANCH)).toBe(staged);
+    expect(remoteRef(RESCUE)).toBeUndefined();
+    expect(made?.writes.filter((w) => w.type === "deleteRef").map((w) => w.args)).toEqual([
+      [{ ref: STAGED, lease: { tip: staged } }],
+      [{ ref: RESCUE, lease: { tip: unmarked } }],
+    ]);
+  });
+
+  it("keeps a rescue that holds other work than the approved slice", async () => {
+    git(agent, "checkout", "--quiet", "-B", "other", tip);
+    const other = commit(agent, "feat: a later run's half-done work");
+    git(agent, "push", "--quiet", origin, `HEAD:${RESCUE}`);
+    github.branches.set(RESCUE, other);
+
+    await run(approving());
+
+    expect(remoteTip(PRD_BRANCH)).toBe(staged);
+    expect(remoteRef(RESCUE)).toBe(other);
+    expect(made?.writes.filter((w) => w.type === "deleteRef").map((w) => w.args)).toEqual([[{ ref: STAGED, lease: { tip: staged } }]]);
+  });
+
   /** #928: never pushable now, so it ends, and the next `agent:implement` runs the agent. */
   it("refuses, pushing nothing, where the PRD branch moved since staging, and deletes the staged slice and the grant", async () => {
     git(seed, "checkout", "--quiet", PRD_BRANCH);
     const moved = commit(seed, "fix: a human's commit");
     git(seed, "push", "--quiet", origin, PRD_BRANCH);
 
-    await expect(run(approving({ PRD_TIP: moved }))).rejects.toThrow(
-      `\`${PRD_BRANCH}\` moved since the slice was staged, so the approved commit \`${staged.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${IMPLEMENT_LABEL}\` again to have the agent build it from the branch as it is now.`,
-    );
+    const error = await run(approving({ PRD_TIP: moved })).then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain(`\`${PRD_BRANCH}\` moved since the slice was staged, so the approved commit \`${staged.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${IMPLEMENT_LABEL}\` again to have the agent build it from the branch as it is now.`);
+    expectHeldBack(reason, APPROVAL_UNPUSHED_STOP);
     expect(remoteTip(PRD_BRANCH)).toBe(moved);
     expect(remoteRef(STAGED)).toBeUndefined();
     expect(github.issueLabels.get(PARENT)).toEqual([IMPLEMENT_LABEL]);

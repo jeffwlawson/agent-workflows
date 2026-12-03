@@ -8,10 +8,20 @@ import type { CommitStatus, GitHubReader } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
 import type { MergingCheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
-import { ALLOW_PROTECTED_LABEL, armDescription, LOOP_COMMITTER, MERGE_CONTEXT, readArmDescription, REVIEW_LABEL, UPDATE_BRANCH_LABEL, VERDICT_CONTEXT } from "../../shared/record.js";
-import { UNSTAGED_STOP } from "../../shared/staging.js";
+import { ALLOW_PROTECTED_LABEL, armDescription, LOOP_COMMITTER, MERGE_CONTEXT, readArmDescription, REVIEW_LABEL, UPDATE_BRANCH_LABEL, VERDICT_CONTEXT, withoutStagedSection } from "../../shared/record.js";
+import { APPROVAL_UNPUSHED_STOP, stopParts, UNSTAGED_STOP } from "../../shared/staging.js";
 import { publish } from "../../update-branch/publish.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `update-branch:publish` (#484), called the way the CLI calls it: its
@@ -811,9 +821,11 @@ describe("update-branch:publish on an approval", () => {
   it("refuses, pushing nothing, where the PR's head moved since staging, and deletes the staged resolution and the grant", async () => {
     git = holding({ [BASE_TIP]: [BASE, BASE_TIP], [MERGE]: [BASE, MERGE] });
 
-    await expect(run(approving())).rejects.toThrow(
-      `PR #${PR}'s head moved since the conflict resolution was staged, so the approved commit \`${MERGE.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${UPDATE_BRANCH_LABEL}\` again to have the agent build it from the branch as it is now.`,
-    );
+    const error = await run(approving()).then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain(`PR #${PR}'s head moved since the conflict resolution was staged, so the approved commit \`${MERGE.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${UPDATE_BRANCH_LABEL}\` again to have the agent build it from the branch as it is now.`);
+    expectHeldBack(reason, APPROVAL_UNPUSHED_STOP);
     expect(github.branches.get(BRANCH)).toBe(HEAD);
     expect(github.branches.has(STAGED)).toBe(false);
     expect(labels()).not.toContain(ALLOW_PROTECTED_LABEL);

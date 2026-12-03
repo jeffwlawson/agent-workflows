@@ -31,6 +31,7 @@ import {
   prdStagedRef,
   PROGRESS_END,
   PROGRESS_START,
+  RESCUE_REF_PREFIX,
   REVIEW_LABEL,
   SLICE_TRAILER,
   sliceTrailer,
@@ -228,8 +229,11 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
       await useUpGrant(loop, sub, `sub-issue #${sub}`);
     }
     if (approving) {
-      // A rescue is a later stopped run's own work, never this push's.
       await deleteStaged(loop, stagedRef, marked);
+      // The run that staged the slice stopped with its bundle, so conclude
+      // saved those commits, unmarked, as the rescue: landed now, they are
+      // deleted. Any other rescue is a later stopped run's own work.
+      await deleteStagingRescue(io, loop, rescueRef, { tip: marked, onto: inputs.PRD_TIP === "" ? fetched : inputs.PRD_TIP, fetched });
     } else {
       await deleteRescue(io, loop, rescueRef);
       // A slice pushed without staging declines what an earlier run staged.
@@ -732,6 +736,54 @@ const deleteRescue = async (io: Io, loop: Writer, rescue: string): Promise<void>
     () => loop.deleteRef({ ref: rescue, lease: { tip } }),
   );
   if (deleted) console.log(`Deleted ${rescue}: this run succeeded.`);
+};
+
+/**
+ * **The staging run's rescue, deleted once its slice is approved** (#928).
+ * The run that staged the slice stopped with a bundle, so conclude saved its
+ * commits, before they were marked, on the rescue ref; the approval pushed
+ * their marked rewrite, `tip`. A rescue that is that slice, built on `onto`
+ * as the slice is, with as many commits and the same tree (marking changes
+ * messages and nothing else), would otherwise be resumed by the next slice's
+ * run as unfinished work that has already landed; it is deleted, leased on
+ * its tip as read here. Anything else is a later stopped run's own work, and
+ * kept. Never stops the command.
+ */
+const deleteStagingRescue = async (
+  io: Io,
+  loop: Writer,
+  rescue: string,
+  slice: { readonly tip: string; readonly onto: string; readonly fetched: string },
+): Promise<void> => {
+  let saved: string;
+  try {
+    saved = await io.github.refTip(rescue);
+  } catch (error) {
+    if (!(error instanceof GitHubError && error.status === 404)) {
+      console.log(`::warning::Could not read ${rescue}, so it was not deleted; delete it by hand if it holds the approved slice's commits: ${describe(error)}`);
+    }
+    return;
+  }
+  let same: boolean;
+  try {
+    const exclude = [slice.onto, slice.fetched];
+    same =
+      (await io.fetcher.fetchRef(rescue, `refs/rescued/${rescue.slice(RESCUE_REF_PREFIX.length)}`)) === saved &&
+      (await io.git.isAncestor(slice.onto, saved)) &&
+      (await io.git.changedPaths(saved, slice.tip, ".")).length === 0 &&
+      (await io.git.newCommits(saved, exclude)).length === (await io.git.newCommits(slice.tip, exclude)).length;
+  } catch (error) {
+    console.log(`::warning::Could not tell whether ${rescue} holds the approved slice's commits, so it was not deleted; delete it by hand if it does: ${describe(error)}`);
+    return;
+  }
+  if (!same) {
+    console.log(`Kept ${rescue}: it is not the approved slice's commits.`);
+    return;
+  }
+  const deleted = await tolerated(inWriteLog(`Could not delete ${rescue}, the approved slice's commits unmarked; delete it by hand.`), () =>
+    loop.deleteRef({ ref: rescue, lease: { tip: saved } }),
+  );
+  if (deleted) console.log(`Deleted ${rescue}: it held the approved slice's commits, now pushed.`);
 };
 
 /**

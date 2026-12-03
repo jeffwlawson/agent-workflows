@@ -4,9 +4,20 @@ import type { GitHubReader } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
 import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { APPROVAL_UNREAD_STOP, UNAPPROVED_STOP, stopParts } from "../../shared/staging.js";
 import { gate } from "../../update-branch/gate.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `update-branch:gate` (#481), called the way the CLI calls it: its declared
@@ -361,12 +372,33 @@ describe("update-branch:gate on a staged conflict resolution", () => {
   it("stops where the grant was last added before the stop comment that showed the resolution", async () => {
     github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T08:00:00Z", by: "maintainer" }]);
 
-    await expect(run()).rejects.toThrow(`was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`);
+    const error = await run().then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain(`was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`);
+    expectHeldBack(reason, UNAPPROVED_STOP);
     expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 
   it("stops where the gate was handed no loop token to read the labeller with", async () => {
     await expect(run(INPUTS({ LOOP_TOKEN: "", LOOP_TOKEN_SOURCE: "" }))).rejects.toThrow("the loop's token was not minted for this run");
+  });
+
+  /** #928: a read that fails names the staged ref, which no agent hears of, so it opens with a sentence naming none. */
+  it("stops where whether a resolution is staged cannot be read, saying so only below the opening an agent is handed", async () => {
+    const failing: GitHubReader = {
+      ...reader,
+      refTip: async (ref) => {
+        if (ref === STAGED) throw new GitHubError("GET git/ref: 502", 502);
+        return reader.refTip(ref);
+      },
+    };
+
+    const error = await run(INPUTS(), failing).then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain(`Couldn't read whether a protected change is staged on \`${STAGED}\`, so nothing was started.`);
+    expectHeldBack(reason, APPROVAL_UNREAD_STOP);
   });
 
   it("approves only the resolution's own staged ref, not a fix staged on the same pull request", async () => {

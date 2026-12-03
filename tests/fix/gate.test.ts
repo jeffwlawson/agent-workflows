@@ -5,8 +5,19 @@ import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../fix/gate.js";
 import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { UNAPPROVED_STOP, stopParts } from "../../shared/staging.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `fix:gate` (#470), called the way the CLI calls it: its declared inputs, a
@@ -462,7 +473,11 @@ describe("fix:gate on a staged protected change", () => {
   it("stops where only another bot's comment shows the commit", async () => {
     github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "dependabot[bot]", association: "NONE" }]);
 
-    await expect(run()).rejects.toThrow("no stop comment here shows it");
+    const error = await run().then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain("no stop comment here shows it");
+    expectHeldBack(reason, UNAPPROVED_STOP);
     expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 

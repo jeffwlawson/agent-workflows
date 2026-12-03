@@ -955,7 +955,6 @@ describe("fix:conclude ends a run the plan's usage limit stopped (#635)", () => 
   });
 });
 
-/** #903: a protected change `fix:publish` staged is shown under the reason, with the compare link from the head it builds on and the marker. */
 /** #931: a protected change that could not be staged names its paths only below the opening an agent is handed. */
 describe("fix:conclude on a protected change that could not be staged", () => {
   it("names no protected path, the staged ref or the label in what an agent is handed, and every path below it", async () => {
@@ -978,6 +977,7 @@ describe("fix:conclude on a protected change that could not be staged", () => {
   });
 });
 
+/** #903: a protected change `fix:publish` staged is shown under the reason, with the compare link from the head it builds on and the marker. */
 describe("fix:conclude shows a staged protected change", () => {
   it("lists the file, shows the diff, links the compare view from the PR's head, says how to approve, and ends in the marker", async () => {
     bundled();

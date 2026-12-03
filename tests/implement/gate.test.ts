@@ -5,7 +5,8 @@ import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../implement/gate.js";
 import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, IMPLEMENT_LABEL } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, IMPLEMENT_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { UNAPPROVED_STOP } from "../../shared/staging.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
 /**
@@ -560,6 +561,8 @@ describe("implement:gate on a staged protected change", () => {
       `\`${ALLOW_PROTECTED_LABEL}\` was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`,
     );
     expect(comments()[0]).toContain(`To approve it, remove \`${ALLOW_PROTECTED_LABEL}\`, add it again, then add \`${IMPLEMENT_LABEL}\`.`);
+    // #928: the refusal names the flag and the staged ref, which no agent hears of.
+    expect(withoutStagedSection(comments()[0] ?? "")).toBe(`**\`${IMPLEMENT_LABEL}\` didn't run:** ${UNAPPROVED_STOP}`);
     expect(labels()).toEqual([ALLOW_PROTECTED_LABEL, BLOCKED_LABEL]);
   });
 

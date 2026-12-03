@@ -7,15 +7,8 @@ import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
 import { renderPrdStatus, renderProgressList, spliceProgressList, statusBlock, type ProgressInputs } from "../../shared/progress-list.js";
 import { renderCriteriaGroup, VERDICTS, type CriterionResult } from "../../shared/review-output.js";
-import {
-  ALLOW_PROTECTED_LABEL,
-  BLOCKED_LABEL,
-  FINAL_REVIEW_MARK,
-  IMPLEMENT_LABEL,
-  PRD_STARTED_MARK,
-  PROGRESS_START,
-  sliceApprovedMark,
-} from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, PRD_STARTED_MARK, PROGRESS_START, sliceApprovedMark, withoutStagedSection } from "../../shared/record.js";
+import { UNAPPROVED_STOP } from "../../shared/staging.js";
 import { sliceRanges } from "../../shared/slice-ranges.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
@@ -1080,6 +1073,8 @@ describe("implement-prd:gate on a staged slice", () => {
 
     expect(decided).toEqual({ proceed: "false" });
     expect(comments()[0]?.[1]).toContain(`was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`);
+    // #928: the refusal names the flag and the staged ref, which no agent hears of.
+    expect(withoutStagedSection(comments()[0]?.[1] ?? "")).toBe(`**\`${IMPLEMENT_LABEL}\` didn't run:** ${UNAPPROVED_STOP}`);
     expect(labels()).toContain(BLOCKED_LABEL);
   });
 

@@ -9,18 +9,22 @@ import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { readOutOfScopeNote, renderOutOfScopeNote, type OutOfScopeNote } from "../../shared/fix-notes.js";
 import { renderConversationOutcomes } from "../../shared/fix-output.js";
-import {
-  ALLOW_PROTECTED_LABEL,
-  CONVERSATION_OUTCOME_MARKER,
-  FIX_LABEL,
-  OUT_OF_SCOPE_NOTE_MARKER,
-  REVIEW_LABEL,
-  TOP_LEVEL_COMMENT_MARKER,
-} from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, CONVERSATION_OUTCOME_MARKER, FIX_LABEL, OUT_OF_SCOPE_NOTE_MARKER, REVIEW_LABEL, TOP_LEVEL_COMMENT_MARKER, withoutStagedSection } from "../../shared/record.js";
+import { APPROVAL_UNPUSHED_STOP, stopParts } from "../../shared/staging.js";
 import { ignoredNote } from "../../shared/rescue.js";
 import { SecretFound } from "../../shared/secrets.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `fix:publish` (#468), called the way the CLI calls it: its declared inputs,
@@ -946,9 +950,11 @@ describe("fix:publish on an approval", () => {
   it("refuses, pushing nothing, where the PR's head moved since staging, and deletes the staged change and the grant", async () => {
     git = fakeGit({ history: { [TIP]: [TIP] } });
 
-    await expect(run(approving())).rejects.toThrow(
-      `PR #${PR}'s head moved since the protected change was staged, so the approved commit \`${TIP.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`agent:fix\` again to have the agent build it from the branch as it is now.`,
-    );
+    const error = await run(approving()).then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain(`PR #${PR}'s head moved since the protected change was staged, so the approved commit \`${TIP.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`agent:fix\` again to have the agent build it from the branch as it is now.`);
+    expectHeldBack(reason, APPROVAL_UNPUSHED_STOP);
     expect(github.branches.get(BRANCH)).toBe(HEAD);
     expect(github.branches.has(STAGED)).toBe(false);
     expect(github.pullRequests.get(PR)?.labels).not.toContain(ALLOW_PROTECTED_LABEL);

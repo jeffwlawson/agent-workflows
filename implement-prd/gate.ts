@@ -18,7 +18,7 @@ import {
   VERDICT_CONTEXT,
 } from "../shared/record.js";
 import { readCriteriaChanges } from "../shared/review-output.js";
-import { stagedApproval } from "../shared/staging.js";
+import { stagedApproval, stopParts } from "../shared/staging.js";
 import {
   afterVerdict,
   blockerRefusal,
@@ -542,7 +542,7 @@ const showSliceBuilding = async (
  */
 const refuse = async (parent: number, workflow: Writer, sentence: string, blocked: boolean): Promise<void> => {
   await tolerated(`Could not post the refusal comment on #${parent}.`, () =>
-    workflow.comment(parent, `**\`${IMPLEMENT_LABEL}\` didn't run:** ${sentence}`),
+    workflow.comment(parent, refusalComment(sentence)),
   );
   await tolerated(undefined, () => workflow.removeLabel(parent, IMPLEMENT_LABEL));
   if (blocked) await tolerated(undefined, () => workflow.addLabel(parent, BLOCKED_LABEL));
@@ -574,3 +574,14 @@ const OLD_SLICE_PREFIX = "agent/slice-";
  * edit that shows the slice building. Never both.
  */
 const LIMITS: Limits = { comment: 4, removeLabel: 2, addLabel: 2, editPullRequest: 1 };
+
+/**
+ * The refusal comment: the label that did not run, then the sentence. A
+ * staged change's refusal (#928) names the flag and the staged ref, which no
+ * agent hears of, so they go in the section `withoutStagedSection` cuts out
+ * (`stopParts`), under an opening that names neither.
+ */
+const refusalComment = (sentence: string): string => {
+  const { opening, shown } = stopParts(sentence);
+  return `**\`${IMPLEMENT_LABEL}\` didn't run:** ${opening}${shown}`;
+};

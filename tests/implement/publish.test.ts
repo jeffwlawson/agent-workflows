@@ -8,9 +8,19 @@ import { publish } from "../../implement/publish.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { renderPullRequestFrame } from "../../shared/pr-frame.js";
-import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL } from "../../shared/record.js";
-import { INLINE_DIFF_LINES, UNSTAGED_STOP } from "../../shared/staging.js";
+import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { APPROVAL_UNPUSHED_STOP, INLINE_DIFF_LINES, stopParts, UNSTAGED_STOP } from "../../shared/staging.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
+
+/** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
+const expectHeldBack = (reason: string, opening: string): void => {
+  const { opening: said, shown } = stopParts(reason);
+  expect(said).toBe(opening);
+  expect(shown).toContain(reason.slice(opening.length).trim());
+  const handed = withoutStagedSection(`${said}${shown}`);
+  expect(handed).toBe(opening);
+  for (const named of ["allow-protected", "agent-staged", "protected"]) expect(handed, named).not.toContain(named);
+};
 
 /**
  * `implement:publish` (#492), called the way the CLI calls it: its declared
@@ -437,9 +447,11 @@ describe("implement:publish on an approval", () => {
   it("refuses, pushing nothing, where the branch was pushed to since staging, and deletes the staged change and the grant", async () => {
     github.branches.set(BRANCH, LEFT);
 
-    await expect(run(approving({ BRANCH_TIP: LEFT }))).rejects.toThrow(
-      `\`${BRANCH}\` was pushed to since the protected change was staged, so the approved commit \`${TIP.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${IMPLEMENT_LABEL}\` again to have the agent build it from the branch as it is now.`,
-    );
+    const error = await run(approving({ BRANCH_TIP: LEFT })).then(() => undefined, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    const reason = (error as Error).message;
+    expect(reason).toContain(`\`${BRANCH}\` was pushed to since the protected change was staged, so the approved commit \`${TIP.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${IMPLEMENT_LABEL}\` again to have the agent build it from the branch as it is now.`);
+    expectHeldBack(reason, APPROVAL_UNPUSHED_STOP);
     expect(github.branches.get(BRANCH)).toBe(LEFT);
     expect(github.branches.has(STAGED)).toBe(false);
     expect(github.issueLabels.get(ISSUE)).toEqual([IMPLEMENT_LABEL]);

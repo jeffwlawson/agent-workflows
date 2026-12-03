@@ -1005,7 +1005,8 @@ sub-issue's its own slice.
 around it, and the rule, not the task, chooses the design. So no prompt names them, no comment an
 agent is handed does (a stop comment's staged section, below, is cut out of every one, and its
 opening names none, a change that could not be staged either included, #931, whose paths go in
-the same cut-out part), and the agent makes the change the task needs; what changes is the step
+the same cut-out part, and so does a refused or failed approval, #928, whose reason names the flag
+and the staged ref, the gate's own refusal comment included), and the agent makes the change the task needs; what changes is the step
 after the refusal. **A refused change is staged**: publish checks protected paths last, so a
 refusal there is a bundle every other check passed, and pushes its tip to
 `refs/agent-staged/issue-<n>` (`implement`), `refs/agent-staged/fix-<pr>` (`fix`),

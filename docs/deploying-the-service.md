@@ -568,8 +568,9 @@ cleanly, leaves its label on; the worker is restarted, its start makes the dispa
 scan dispatches the item again, which ends the process again. So the dispatcher counts the
 dispatches its scans make, whatever started the scan, per item and label: another item, and
 another label on the same item, count apart. A dispatch is counted when its job **starts**, at the
-job's first token request, which every kind makes before it does any work, and once however many
-kinds the label starts. A job lost from the worker's queue before it started, such as one queued
+job's first token request, which every kind makes before it does any work, or, where the worker's
+run of it threw before making one (#948), at the worker's notice that it ended, and once however
+many kinds the label starts. A job lost from the worker's queue before it started, such as one queued
 behind a job that crashed the worker, asks for no token and is not counted, however many restarts
 it sits through. A job that started and was then lost is counted, whatever ended it: a long job
 cut by two unrelated restarts counts twice, as a crash does. A scan's job dispatched before a
@@ -968,7 +969,8 @@ ended, `failed`, with the error's message, redacted as a phase's outcome is: the
 it among the finished jobs. The dispatcher posts one comment on the job's issue or pull request,
 quoting the error, since no run of the job got as far as saying anything there; where it cannot,
 its log says why. The trigger label stays on, so the scan dispatches the item again, and
-`SCAN_DISPATCH_LIMIT` keeps a failure that repeats from looping, except for `agent:merge`, which
+`SCAN_DISPATCH_LIMIT` keeps a failure that repeats from looping: a scan's job that threw before
+its first token request is counted at that notice instead. The exception is `agent:merge`, which
 the scan does not count and events start as well. So the comment is posted once per item until a
 job on it ends without throwing; a later throw on it is only logged. That memory is the
 dispatcher's process's: a restart may post it once more.

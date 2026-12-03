@@ -3640,19 +3640,48 @@ describe("the status door's telemetry", () => {
       expect((await s.dispatcher.status()).recent[0]).toMatchObject({ outcome: "failed", error });
     });
 
-    it("leaves the trigger label on, so the scan dispatches the item again, counted towards SCAN_DISPATCH_LIMIT", async () => {
-      const s = setup();
+    // A job that throws before its first token request, as a full disk's
+    // `mkdir` does, is counted at its end instead, or it would never be.
+    it("leaves the trigger label on, so the scan dispatches the item again, counted towards SCAN_DISPATCH_LIMIT though it asked no token", async () => {
+      const s = setup({ scanLimit: 2 });
       s.repository.items = [pullItem([REVIEW_LABEL])];
-      await s.dispatcher.scan();
-      const [job] = jobsPosted(s);
-
-      end(s, notice(job?.id ?? "", { outcome: "failed", error }));
-      await tick();
-      // The worker holds it no more, as a job it ran to its end.
-      s.worker.holds = [];
+      for (const _ of [1, 2]) {
+        await s.dispatcher.scan();
+        end(s, notice(jobsPosted(s).at(-1)?.id ?? "", { outcome: "failed", error }));
+        await tick();
+        // The worker holds it no more, as a job it ran to its end.
+        s.worker.holds = [];
+      }
+      expect(jobsPosted(s)).toHaveLength(2);
       await s.dispatcher.scan();
 
       expect(s.repository.items[0]?.labels).toEqual([REVIEW_LABEL]);
+      expect(jobsPosted(s)).toHaveLength(2);
+      expect(s.lines).toContain(`${STOPPED("owner/repo#7", REVIEW_LABEL)}; commented on it`);
+    });
+
+    it("counts a scan's job once, at its first token request, not again at its end", async () => {
+      const s = setup({ scanLimit: 2 });
+      s.repository.items = [pullItem([REVIEW_LABEL])];
+      await s.dispatcher.scan();
+      await startHeld(s);
+      end(s, notice(jobsPosted(s).at(-1)?.id ?? "", { outcome: "failed", error }));
+      await tick();
+      s.worker.holds = [];
+      await s.dispatcher.scan();
+
+      expect(jobsPosted(s)).toHaveLength(2);
+    });
+
+    it("counts nothing for a job an event started, which no scan dispatched", async () => {
+      const s = setup({ scanLimit: 1 });
+      s.repository.items = [pullItem([REVIEW_LABEL])];
+      await deliver(s, labelled());
+      end(s, notice(jobsPosted(s).at(-1)?.id ?? "", { outcome: "failed", error }));
+      await tick();
+      s.worker.holds = [];
+      await s.dispatcher.scan();
+
       expect(jobsPosted(s)).toHaveLength(2);
     });
 

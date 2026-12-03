@@ -655,7 +655,7 @@ has is a **column**:
 | `agent:implement` on an ordinary issue | **on while its run works** | the run, as it ends |
 | `agent:setup-check` on an issue | **on while its run works** | the check's report, as it ends, however the check went |
 | `agent:implement` on a PRD parent | **cursor** | each run, as it ends, and put back by review's advance when a slice round on the PRD PR ends on an approval, which never happens after the final review |
-| `agent:follow-ups` on a pull request | **marker, removed on success** | the filing run, on any run that reached a verdict — or you, to opt out |
+| `agent:follow-ups` on a pull request | **marker, removed on success** | the filing run, on any run that reached a verdict; a later review that records none; or you, to opt out |
 | `agent:merge` on a pull request | **armed until merged or disarmed** | the merge; a disarm, where the head gained anything but a clean merge of its base; a refusal or a stopped run; or you, to take the decision back |
 | `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission for one push** | you, and it starts nothing alone; `implement`, `fix`, `update-branch` (for a resolution) and `implement-prd` (off the PRD and the slice's sub-issue) take it off once the push it allowed lands, and added after the stop comment that showed a staged change, then the trigger label approves that change (*Letting the agent change workflows*, below) |
 
@@ -687,7 +687,9 @@ due. An approved slice round with no label on its parent and no run happening me
 missing (§1), and the PRD PR carries a comment saying so.
 
 **The marker.** `agent:follow-ups` says *this pull request's latest review recorded out-of-scope
-findings*. The review half adds it on any run that recorded one and never removes it; removing it
+findings*. The review half adds it on any run that recorded one, and takes it off on a run that
+recorded none where an earlier one had put it on (#888), so it never points at an empty list; a
+review that records some never removes it. Removing it yourself
 is how an author **opts out** before the merge, and the filing half removes it on any run that
 reached a verdict — including one where an earlier attempt had already filed every finding, or
 where the latest review retracted them — so a failed or partial run leaves the retry affordance

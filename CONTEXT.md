@@ -565,7 +565,9 @@ than the normal path — and it is the one workflow an adopter can decline by no
 the one the review reads its criteria from, or on a PRD PR of the parent's and every sub-issue's,
 each under its issue, read from trusted text only and cleaned, and posted once. Then, only where
 the label is on, it **files**: the label gates the filing and nothing else, since removing it is
-the opt-out of filing, not of being reminded. It is also the only one that runs **no model**: the review agent records
+the opt-out of filing, not of being reminded. The review puts the label on where it records
+follow-ups and takes it off where a later review records none (#888), so it never points at an
+empty list; a review that records some never takes it off, so a person's removal stays the opt-out. It is also the only one that runs **no model**: the review agent records
 the findings and cannot file them, and the workflow holding `issues: write` decides what to file
 with a pure function (`docs/parity.md` §10). On a PRD chain it fires once, at the PRD PR's merge, since nothing
 merges into the PRD branch through a pull request any more (#247). That PR's newest review carries
@@ -782,8 +784,8 @@ check suite's completion and a final status on the head of an open pull request 
 since the service's gate waits for nothing and those are what change its answer. Per pull request at
 most one merge job runs and one waits in the worker's queue. A deadline is arrival plus `MERGE_MINUTES`
 plus a margin, so in practice a later delivery replaces the one waiting (#645, logged `replaced merge
-job …`) and joins the back of the queue, as a person's `agent:merge` does whatever the deadline; one
-no later is absorbed. One waiting that arms is never replaced by one that does not. Every trigger label the loop has is served. And
+job …`) and joins the back of the queue, as a person's `agent:merge` does whatever the deadline.
+A later merge job whose deadline is no later than the waiting one's is absorbed by it (logged `absorbed by merge job …`). One waiting that arms is never replaced by one that does not. Every trigger label the loop has is served. And
 one kind is the service's alone: `setup-check` (`SetupCheckJob`, #821), from `agent:setup-check`
 on an open issue, runs the repository's setup, `AGENT_SETUP`, and its verify command,
 `AGENT_VERIFY`, on the default branch in the sandbox, starts no agent, and reports on the issue

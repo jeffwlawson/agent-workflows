@@ -13,10 +13,10 @@ name: Publish
 # the first commit, so that constraint is gone. The package is now the whole
 # repository, so there is no second version line to keep tags away from either.
 #
-# `on: release` is the reasonable alternative and was considered: it buys release
-# notes and a visible artifact list, at the cost of a second manual step. One
-# maintainer, one package — the tag is enough. Revisit if this ever grows an
-# audience that reads changelogs.
+# `on: release` is the reasonable alternative and was considered, at the cost of
+# a second manual step. What it would have bought, the tag push now does itself:
+# the publish job below writes the release, with its notes from
+# `scripts/release-notes.ts` and its assets attached, so the tag is enough.
 #
 # The tag is a bare `v*` rather than the old `agent-workflows-v*`: the prefix
 # existed to separate this package's versions from the linter's, and there is

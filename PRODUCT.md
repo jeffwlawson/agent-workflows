@@ -47,7 +47,7 @@ glance: does anything need me, what is running, what is next, and what just fini
   `agent:update-branch`, `agent:merge`, `agent:follow-ups`, `agent:setup-check`. Adding a label is
   how a human starts or retries a job; the labels are GitHub's, with the colours `init` gives them.
 - **The service**: a dispatcher (webhook door, token door, status door) and a worker with two
-  lanes, the agent lane (one job at a time, held by the Claude usage limit) and the light lane.
+  lanes, the agent lane (up to `AGENT_LANES` jobs at once, one by default, held by the Claude usage limit) and the light lane.
   Installed and operated with `agent-service.sh`; on Unraid, the status door is published over
   Tailscale Serve.
 - **Recovery** happens on GitHub (re-adding a label) or on the host (`agent-service.sh status`),

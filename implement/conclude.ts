@@ -453,7 +453,8 @@ const failureComment = (inputs: Inputs, reason: string, retry: string): string =
 
 /**
  * The trigger label comes off however a decided run ends (#236), so it never
- * outlives the run that decided the issue was its own.
+ * outlives the run that decided the issue was its own, except where the
+ * plan's usage limit stopped it (#635), which keeps it on so the run resumes.
  */
 const removeTrigger = (issue: number, workflow: Writer): Promise<boolean> =>
   tolerated(undefined, () => workflow.removeLabel(issue, IMPLEMENT_LABEL));

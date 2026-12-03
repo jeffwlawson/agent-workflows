@@ -18,7 +18,8 @@ repository opts in with the repository variable `AGENT_ORCHESTRATOR=service`
 ([ADOPTING §2e](./ADOPTING.md#2e-choosing-the-orchestrator)); the service refuses every other
 repository, and answers every trigger label the loop has: `agent:review`, `agent:fix`,
 `agent:update-branch`, `agent:follow-ups` and `agent:merge` on a pull request, `agent:implement` on
-an issue, a regular one or a PRD, and every merge, which posts the post-merge checklist and, where
+an issue, a regular one or a PRD, `agent:setup-check` on an open issue
+([*The setup check*](#the-setup-check)), and every merge, which posts the post-merge checklist and, where
 `agent:follow-ups` is on, files the follow-ups its review recorded. `agent:merge`, the maintainer's
 merge decision, is carried out by a merge job, which a push, a check suite's completion and a status
 on the armed head start again, so the wait for CI holds no worker slot
@@ -917,7 +918,10 @@ to the review's CI wait, but a merge job runs in the **light lane**, beside foll
 update-branch's gate and clean merge, and a polling gate would hold that lane, so it decides once
 and ends, `wait` included, and the next push, check suite's completion or status starts it again.
 Merge jobs are **coalesced** per pull request, so they cannot pile up in the light lane: at most
-one runs and one waits. A merge job for a pull request with one waiting whose deadline is no
+one runs and one waits. Every merge job's deadline is its arrival plus `MERGE_MINUTES` plus a
+margin, so in practice a later delivery **replaces** the one waiting, logged `replaced merge job …`,
+and the replacing job joins the back of the queue; the rest of this paragraph is the rule that
+decides it. A merge job for a pull request with one waiting whose deadline is no
 earlier than its own is absorbed by it, and the worker's log says `absorbed by merge job …`; the
 one waiting reads the record when it starts, so what the absorbed delivery reported is read too.
 Where the one waiting has the earlier deadline, the new one replaces it instead, logged `replaced

@@ -1072,7 +1072,9 @@ before merge, as before this setting, set the variable to `low`.
 the pin bump, so a review whose findings are all `low` approves instead of starting a round. That is
 deliberate: about two thirds of first-posted findings in this loop are `low`, and a round spent on
 lows alone costs the same agent run and re-review as one on a real defect. Set
-`AGENT_FIX_MIN_SEVERITY` to `low` before you bump to keep today's behaviour.
+`AGENT_FIX_MIN_SEVERITY` to `low` before you bump to keep today's behaviour. Minor entries already
+recorded on a pull request stay minor after the switch: it changes what later reviews record, not
+what earlier ones did.
 
 The `auto-fix` input this replaced has been **removed** (#366), after a deprecation that ran from
 v0.7.5. A caller that still passes it is refused by GitHub before any job starts, every job in that
@@ -1421,7 +1423,8 @@ with it:
   merge, and a review that approves over minor findings leaves no thread of the loop's open, so it
   does not hold the merge; a review with any finding at or above the threshold threads its lows too,
   and they hold it as every thread does. Set `AGENT_FIX_MIN_SEVERITY` to `low` to keep every finding
-  a thread to fix before merge. So this setting and the required check cover much the same set from two
+  a thread to fix before merge; minor entries already recorded on a pull request stay minor after
+  the switch. So this setting and the required check cover much the same set from two
   directions: the check gates the verdict, this gates each finding in it. Running both is still
   the argument, since a verdict is one line and a finding is a decision.
 - **Give the resolutions a few rounds first.** Which threads close is a judgement the review now

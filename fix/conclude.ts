@@ -426,7 +426,8 @@ const failureComment = (inputs: Inputs, reason: string, retry: string): string =
 
 /**
  * The trigger label comes off however the run ends (#236), so it never
- * outlives the run. Unlike review and update-branch, a fix run whose pull
+ * outlives the run, except where the plan's usage limit stopped it (#635),
+ * which keeps it on so the run resumes. Unlike review and update-branch, a fix run whose pull
  * request moved while it worked does **not** ask for itself again: a second
  * fix run reads the same threads, which stay open until a review verifies
  * them (#111), and answers them twice. A push made during a fix makes this

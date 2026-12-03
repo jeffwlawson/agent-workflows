@@ -167,9 +167,9 @@ const ORCHESTRATED = {
  *
  * - `AGENT_SANDBOX`: `none` or `bwrap`. Unset or empty is `none`, and any
  *   other value fails the run, naming it, so a typo never runs the agent
- *   unsandboxed. No `docker` or `podman`: in Sandcastle 0.12.0 they are
- *   isolated providers that resume no session, and a runner that extracts a
- *   structured result resumes one.
+ *   unsandboxed. No `docker` or `podman`: in the Sandcastle this package pins
+ *   they are bind-mount providers, which hand the agent the checkout's `.git`
+ *   read-write (sandcastle#1010), and that is why `bwrap` is used.
  * - `AGENT_SANDBOX_RO_BINDS`: host directories, `:`-separated, that `bwrap`
  *   binds read-only at the same path, for the toolchain. Empty is none.
  * - `AGENT_SANDBOX_PATH`: `PATH` inside `bwrap`.
@@ -995,8 +995,9 @@ const MERGE_PUBLISH = {
  *   claims has the permission probe, `agent:blocked` off and the wait,
  *   bounded by `POST_WAIT_SECONDS` and polled every `POST_POLL_SECONDS`,
  *   while a review is posting. `HEAD_SHA`, `PR_STATE` and `PR_MERGED` are
- *   the pull request as the label's event saw it. It declares no loop token:
- *   every write it makes is the workflow token's. `gate.json` is its
+ *   the pull request as the label's event saw it. Its optional loop token
+ *   (#903) only reads the labeller's permission: every write it makes is the
+ *   workflow token's. `gate.json` is its
  *   decision, `proceed`, written as soon as it decides and however it ends, and absent where it died
  *   before deciding.
  * - `fix:prepare` fetches `RESCUE_REF`, where an earlier stopped run left
@@ -1048,8 +1049,9 @@ const MERGE_PUBLISH = {
  *   it reads itself. One it claims has the permission probe, `agent:blocked`
  *   off and the start comment linking `RUN_URL`, and then its branch, named
  *   from `ISSUE_NUMBER` and `ISSUE_TITLE`, the commit `BASE_REF` is at, and
- *   the branch's current tip, empty where it does not exist. It declares no
- *   loop token. `gate.json` is its decision, `proceed`, written as soon as it
+ *   the branch's current tip, empty where it does not exist. Its optional
+ *   loop token (#903) only reads the labeller's permission: every write it
+ *   makes is the workflow token's. `gate.json` is its decision, `proceed`, written as soon as it
  *   decides and however it ends, with `branch`, `base` and `tip` once read.
  * - `implement-prd:gate` refuses, defers or claims a PRD parent before any
  *   checkout, and decides what the run does: build the next slice, only
@@ -1063,8 +1065,9 @@ const MERGE_PUBLISH = {
  *   has the permission probe, `agent:blocked` off and the start comments,
  *   the sub-issue's linking `RUN_URL`; past an approval, the note on the
  *   approved slice, linking its head under `GITHUB_SERVER_URL`; and on a
- *   build with a PRD PR, the slice building in its progress list. It
- *   declares no loop token. `gate.json` is its decision, `proceed`, written
+ *   build with a PRD PR, the slice building in its progress list. Its
+ *   optional loop token (#903) only reads the labeller's permission: every
+ *   write it makes is the workflow token's. `gate.json` is its decision, `proceed`, written
  *   as soon as it decides and however it ends, with the decision and its
  *   facts beside it on a run it claims; `prd-issue.json` is the parent's
  *   snapshot, which the publish job writes the PRD PR's `Closes` lines and
@@ -1209,8 +1212,9 @@ const MERGE_PUBLISH = {
  *   it claims has the permission probe, `agent:blocked` off and the wait,
  *   bounded by `POST_WAIT_SECONDS` and polled every `POST_POLL_SECONDS`,
  *   while a review is posting. `PR_STATE` and `PR_MERGED` are the pull
- *   request as the label's event saw it, and `BRANCH` its head branch. It
- *   declares no loop token, and reads no branch tip: it adds no refusal the
+ *   request as the label's event saw it, and `BRANCH` its head branch. Its
+ *   optional loop token (#903) only reads the labeller's permission, so every
+ *   write it makes is the workflow token's; it reads no branch tip: it adds no refusal the
  *   shell pre-flight it replaced lacked. `gate.json` is its decision,
  *   `proceed`, as `fix:gate`'s is.
  * - `update-branch:merge` fetches `BASE_REF` and merges it into `BRANCH`, the

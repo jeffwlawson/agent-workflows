@@ -1443,7 +1443,7 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   // finished. There is nothing to download: the hand-over is on this disk,
   // so the download the reusable's posting job makes is always a success.
   // Publish is handed `resolve`, the one phase that resolves threads, and
-  // conclude reuses it, the one phase that marks a pull request ready (#904);
+  // conclude reuses it, since its ready mark needs Contents: write (#904);
   // where it is refused, the `write` token publish falls back to is the one
   // conclude reuses.
   const finished = proceeds && review.result === "success";
@@ -3346,8 +3346,8 @@ export const LANES: Readonly<Record<JobKind, "light" | "agent" | "hand-off">> = 
 /**
  * The items a job is ordered by: its own pull request or issue, and, for a
  * job on a pull request whose head is a loop branch, the issue that branch is
- * built for (`branchIssue`). A PRD PR's jobs and its parent's implement-prd
- * jobs push to one branch, the PRD branch, so they share a chain, as an issue
+ * built for (`branchIssue`). A PRD PR's jobs and its parent's implement jobs
+ * (and held implement-prd ones) push to one branch, the PRD branch, so they share a chain, as an issue
  * branch's PR shares one with its issue's implement jobs.
  */
 const itemsOf = (job: Job): readonly string[] => {

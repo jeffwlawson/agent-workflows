@@ -1,4 +1,4 @@
-import { fitted, type Cleaned } from "../shared/clean.js";
+import { BODY_LIMIT, fitted, type Cleaned } from "../shared/clean.js";
 import * as path from "node:path";
 import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
@@ -13,10 +13,11 @@ import { choice, count, json, matching, object, optional, readDirectory, text, t
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { readBranchLog } from "../shared/prd-round.js";
 import { renderPrdStatus, renderProgressList, spliceProgressList, spliceStatus, statusBlock, type ProgressInputs } from "../shared/progress-list.js";
-import { BLOCKED_LABEL, FIX_LABEL, IMPLEMENT_LABEL, PROGRESS_END, PROGRESS_START, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
+import { BLOCKED_LABEL, FIX_LABEL, IMPLEMENT_LABEL, prdStagedRef, PROGRESS_END, PROGRESS_START, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { roundCounts, type RoundCounts } from "../shared/round-header.js";
 import { sliceRanges } from "../shared/slice-ranges.js";
 import { checkRescueRef, keepSetAside, rescueCompareUrl, rescueHowTo, savedOn, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
+import { stagedParser, stagedSection, stopParts } from "../shared/staging.js";
 import { limitEnding, type LimitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote, SNAPSHOT } from "./hand-over.js";
 
@@ -96,7 +97,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
     bundle: readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "failure_reason.txt", text, { server: inputs.GITHUB_SERVER_URL }),
   };
   const setAside = readFile(declared.IMPLEMENT_PRD_DIR, inputs.IMPLEMENT_PRD_DIR, "rescue_ignored.json", rescueIgnored(inputs.RESCUE_REF), NO_TEXT);
-  const state = readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "published.json", PUBLISHED, NO_TEXT);
+  const state = readFile(declared.PUBLISH_DIR, inputs.PUBLISH_DIR, "published.json", published(parent), NO_TEXT);
   const bundled = readFile(declared.BUNDLE_DIR, inputs.BUNDLE_DIR, "branch.bundle", present, NO_TEXT) === true;
   const snapshot = readFile(declared.GATE_DIR, inputs.GATE_DIR, "prd-issue.json", SNAPSHOT, NO_TEXT);
 
@@ -132,9 +133,31 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
             accounts: loopAccounts(inputs.AGENT_LOOP_LOGINS),
             now: new Date(),
           });
+    // A slice publish staged for approval (#928), shown in a section under
+    // an opening that says only that it waits, as `implement:conclude` shows
+    // a change; and one that could not be staged either names its paths only
+    // there (#931). The section is cut out of every comment an agent is handed.
+    const staged = state?.staged;
+    const compare =
+      staged === undefined || inputs.BASE_SHA === "" ? undefined : rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, inputs.BASE_SHA, staged.sha);
+    const { opening, shown } = stopParts(
+      reason,
+      staged === undefined
+        ? undefined
+        : stagedSection({
+            reason,
+            staged,
+            trigger: IMPLEMENT_LABEL,
+            then: `pushes it to the PRD branch as sub-issue #${inputs.SUB}'s slice and asks for its review`,
+            ...(compare === undefined ? {} : { compare }),
+          }),
+    );
     const comment =
       limited === undefined
-        ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(inputs, ending.kind === "undecided", pushed, state?.pr ?? prdPr(inputs), saved)))
+        ? fitted(
+            (part) => failureComment(inputs, part(opening as Cleaned), retryOf(inputs, ending.kind === "undecided", pushed, state?.pr ?? prdPr(inputs), saved)),
+            BODY_LIMIT - shown.length,
+          ) + shown
         : limited.kind === "resumes"
           ? USAGE_LIMIT.resumes(IMPLEMENT_LABEL, limited.until, limited.stopped)
           : USAGE_LIMIT.waits(IMPLEMENT_LABEL, limited.until, inputs.RUN_URL);
@@ -189,9 +212,14 @@ const endingOf = (inputs: Inputs): Ending => {
     if (build && inputs.CATCH_UP_RESULT === "success" && inputs.AGENT_RESULT === "skipped" && inputs.PUBLISH_OUTCOME === "skipped") {
       return { kind: "parked" };
     }
-    const jobsRan = build
-      ? inputs.CATCH_UP_RESULT === "success" && inputs.AGENT_RESULT === "success"
-      : !ended(inputs.CATCH_UP_RESULT) && !ended(inputs.AGENT_RESULT);
+    // An approval (#928) runs no catch-up and no agent: the slice is already
+    // made and shown, and publish pushes it.
+    const approving = build && inputs.APPROVED !== "";
+    const jobsRan = approving
+      ? inputs.CATCH_UP_RESULT === "skipped" && inputs.AGENT_RESULT === "skipped"
+      : build
+        ? inputs.CATCH_UP_RESULT === "success" && inputs.AGENT_RESULT === "success"
+        : !ended(inputs.CATCH_UP_RESULT) && !ended(inputs.AGENT_RESULT);
     if (jobsRan && inputs.PUBLISH_OUTCOME === "success") return { kind: "finished" };
   }
 
@@ -538,12 +566,14 @@ const LIMITS: Limits = { comment: 2, removeLabel: 1, addLabel: 1, pushRef: 2, ed
 const FLAG = choice([true, false]);
 
 /** `published.json`, as `implement-prd:publish` writes it. */
-const PUBLISHED = json(
-  object({
-    pushed: FLAG,
-    head: optional(matching(/[0-9a-f]{40}/, "a full commit id")),
-    pr: optional(count({ min: 1, max: 9_999_999_999 })),
-    requested: FLAG,
-    handedOver: FLAG,
-  }),
-);
+const published = (parent: number) =>
+  json(
+    object({
+      pushed: FLAG,
+      head: optional(matching(/[0-9a-f]{40}/, "a full commit id")),
+      pr: optional(count({ min: 1, max: 9_999_999_999 })),
+      requested: FLAG,
+      handedOver: FLAG,
+      staged: stagedParser(prdStagedRef(parent)),
+    }),
+  );

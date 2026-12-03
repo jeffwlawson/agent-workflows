@@ -1,9 +1,10 @@
 import type { GitHubReader, SubIssue } from "../engine/read.js";
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
 import { describe, inWriteLog, issueNumber, tolerated } from "../shared/command-helpers.js";
-import type { CommandIo } from "../shared/command-io.js";
+import type { LoopReadingIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
+import { loopAccounts } from "../shared/loop-accounts.js";
 import { showBuilding } from "../shared/progress-list.js";
 import {
   ALLOW_PROTECTED_LABEL,
@@ -11,11 +12,13 @@ import {
   IMPLEMENT_LABEL,
   PRD_STARTED_MARK,
   prdBranch,
+  prdStagedRef,
   prdBranchStem,
   sliceApprovedMark,
   VERDICT_CONTEXT,
 } from "../shared/record.js";
 import { readCriteriaChanges } from "../shared/review-output.js";
+import { stagedApproval } from "../shared/staging.js";
 import {
   afterVerdict,
   blockerRefusal,
@@ -31,7 +34,8 @@ import {
 
 type Declared = (typeof COMMANDS)["implement-prd:gate"];
 type Inputs = InputValues<Declared["inputs"]>;
-type Io = CommandIo<Declared["outputs"]>;
+/** With a reader over the loop's token, which reads who approved a staged slice (#928). */
+type Io = LoopReadingIo<Declared["outputs"]>;
 
 /**
  * What `gate.json` holds: the decision, and with it the facts the later jobs
@@ -56,6 +60,8 @@ interface Decided {
   total?: number;
   slice?: { readonly number: number; readonly position: number; readonly title: string };
   approved?: { readonly number: number; readonly sha: string; readonly review: string };
+  /** The staged slice a person approved (#928), which publish pushes with no agent run; absent otherwise. */
+  approvedChange?: string;
 }
 
 /**
@@ -110,9 +116,32 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
         (await read(`the labels of sub-issue #${next.subIssue.number}`, () => io.github.issueShape(next.subIssue.number))).labels.includes(
           ALLOW_PROTECTED_LABEL,
         ));
+    // **An approval** (#928): the PRD's grant, on a build with a slice staged
+    // on the PRD, approves that slice, and the run pushes it with no agent. A
+    // sub-issue's grant approves nothing, as a pre-grant for its own slice;
+    // with nothing staged the PRD's is a pre-grant for the next slice too; and
+    // a slice staged that it cannot approve is refused, never an agent run.
+    let approvedChange: string | undefined;
+    if (next !== undefined && ruling.labels.includes(ALLOW_PROTECTED_LABEL)) {
+      const approval = await stagedApproval({
+        github: io.github,
+        loopGithub: inputs.LOOP_TOKEN === "" ? undefined : io.loopGithub,
+        accounts: loopAccounts(inputs.AGENT_LOOP_LOGINS),
+        item: parent,
+        ref: prdStagedRef(parent),
+        trigger: IMPLEMENT_LABEL,
+      });
+      if (approval.kind === "refused") {
+        record({ proceed: "false" });
+        await refuse(parent, workflow, approval.sentence, true);
+        return;
+      }
+      if (approval.kind === "approved") approvedChange = approval.sha;
+    }
     record({
       proceed: "true",
       allowProtected: allowed ? "true" : "false",
+      ...(approvedChange === undefined ? {} : { approvedChange }),
       decision: outcome.kind,
       prdBranch: branch.name,
       prdBranchExists: branch.tip !== "",

@@ -9,6 +9,7 @@ import type { Limits } from "../../engine/writer.js";
 import type { MergingCheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { ALLOW_PROTECTED_LABEL, armDescription, LOOP_COMMITTER, MERGE_CONTEXT, readArmDescription, REVIEW_LABEL, UPDATE_BRANCH_LABEL, VERDICT_CONTEXT } from "../../shared/record.js";
+import { UNSTAGED_STOP } from "../../shared/staging.js";
 import { publish } from "../../update-branch/publish.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
@@ -57,6 +58,8 @@ let asked: Limits | undefined;
 let git: ReturnType<typeof fakeGit>;
 let merged: Merged | Error;
 let fetched: string | Error;
+/** What a fetch of a ref named here comes to, ahead of `fetched`: a staged ref, on an approval (#928). */
+let fetchedRefs: Map<string, string>;
 let merges: Parameters<GitMerger["merge"]>[0][];
 let fetches: string[];
 let log: ReturnType<typeof vi.spyOn>;
@@ -83,6 +86,7 @@ beforeEach(() => {
   git = holding();
   merged = { status: "clean", base: BASE, commit: MERGE };
   fetched = BASE_TIP;
+  fetchedRefs = new Map();
   merges = [];
   fetches = [];
   log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -112,6 +116,7 @@ type Inputs = Parameters<typeof publish>[0];
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   GITHUB_SERVER_URL: "",
   ALLOW_PROTECTED: "false",
+  APPROVED: "",
   OUTPUT_DIR: path.join(root, "out"),
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",
@@ -147,6 +152,8 @@ const run = async (inputs: Inputs = INPUTS()): Promise<void> => {
   const fetcher: GitFetcher = {
     fetchRef: async (ref, into) => {
       fetches.push(`${ref} ${into}`);
+      const named = fetchedRefs.get(ref);
+      if (named !== undefined) return named;
       if (fetched instanceof Error) throw fetched;
       return fetched;
     },
@@ -596,13 +603,35 @@ describe("update-branch:publish refuses a resolution it cannot trust, before its
     expect(git.calls).toContain(`changedPaths ${BASE} ${MERGE} .`);
   });
 
-  it("refuses a resolution that changes a protected path from both the PR's head and the base, naming the PR", async () => {
+  /** #928: refused, then staged for approval, as `fix` stages a fix, and nothing else pushed or posted. */
+  it("stages a resolution that changes a protected path from both the PR's head and the base, pushing nothing to the branch", async () => {
     bundle();
     git = resolving({ [`${HEAD} ${MERGE}`]: [".github/workflows/ci.yml", ".github/actions/a/action.yml"], [`${BASE} ${MERGE}`]: [".github/actions/a/action.yml"] });
+    const staged = `refs/agent-staged/update-branch-${PR}`;
 
-    await refused(
-      `The agent's commits change protected paths, \`.github/actions/a/action.yml\`, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`agent:allow-protected\` to PR #${PR}.`,
+    await expect(run(CONFLICTS())).rejects.toThrow(
+      "The agent's commits change protected paths, `.github/actions/a/action.yml`, so nothing was pushed. The resolution is staged for approval, as said below.",
     );
+    expect(github.branches.get(BRANCH)).toBe(HEAD);
+    expect(github.branches.get(staged)).toBe(MERGE);
+    expect(writes()).toEqual(["loop pushRef"]);
+    expect(commentBodies()).toEqual([]);
+    expect(files.get("published.json")).toEqual({
+      pushed: false,
+      requested: false,
+      staged: { sha: MERGE, ref: staged, files: [{ path: ".github/actions/a/action.yml", added: 1, removed: 0 }] },
+    });
+    expect(git.calls).toContain(`lineCounts ${HEAD} ${MERGE} .github/actions/a/action.yml`);
+  });
+
+  /** #931: a staging that fails opens its reason with a sentence naming no path. */
+  it("says the resolution could not be staged either, opening with a sentence naming no path, where the staged push is refused", async () => {
+    bundle();
+    git = resolving({ [`${HEAD} ${MERGE}`]: [".claude/settings.json"], [`${BASE} ${MERGE}`]: [".claude/settings.json"] });
+    github.fails = (write) => write.type === "pushRef";
+
+    await expect(run(CONFLICTS())).rejects.toThrow(`${UNSTAGED_STOP} The agent's commits change protected paths, \`.claude/settings.json\`, so nothing was pushed.`);
+    expect(github.branches.get(BRANCH)).toBe(HEAD);
   });
 
   /** #903: the grant is used up by the push it allowed, so the next round's protected change on this PR is staged and shown. */
@@ -720,6 +749,108 @@ describe("update-branch:publish pushes under a lease", () => {
   it("asks for the writes it can make and no more", async () => {
     await run();
 
-    expect(asked).toEqual({ pushRef: 1, setCommitStatus: 2, comment: 2, removeLabel: 3, addLabel: 1 });
+    expect(asked).toEqual({ pushRef: 1, deleteRef: 2, setCommitStatus: 2, comment: 2, removeLabel: 3, addLabel: 1 });
+  });
+});
+
+/**
+ * #928: an approval. The gate found the resolution the stop comment showed on
+ * `refs/agent-staged/update-branch-<pr>`, so the agent's job was skipped and
+ * handed nothing over: publish pushes exactly that commit onto the head it
+ * builds on, says so, uses up the grant and asks for the review, whatever the
+ * gate's merge found.
+ */
+describe("update-branch:publish on an approval", () => {
+  const STAGED = `refs/agent-staged/update-branch-${PR}`;
+  const approving = (over: Partial<Inputs> = {}) => INPUTS({ STATUS: "conflicts", APPROVED: MERGE, ALLOW_PROTECTED: "true", AGENT_RESULT: "skipped", ...over });
+
+  beforeEach(() => {
+    github.branches.set(STAGED, MERGE);
+    fetchedRefs.set(STAGED, MERGE);
+    github.pullRequests.get(PR)?.labels.push(ALLOW_PROTECTED_LABEL);
+  });
+
+  it("pushes the staged resolution, says so, uses up the grant, deletes the staged ref and asks for the review, reading no hand-over", async () => {
+    await run(approving());
+
+    expect(fetches).toEqual([`${STAGED} refs/staged/update-branch-${PR}`, "refs/heads/main refs/remotes/origin/main"]);
+    expect(git.calls).toContain(`newCommits ${MERGE} ${HEAD} ${BASE_TIP}`);
+    expect(merges).toEqual([]);
+    expect(github.branches.get(BRANCH)).toBe(MERGE);
+    expect(github.branches.has(STAGED)).toBe(false);
+    expect(writes()).toEqual([
+      "loop pushRef",
+      "workflow removeLabel",
+      "loop deleteRef",
+      "workflow comment",
+      "loop removeLabel",
+      "loop removeLabel",
+      "loop addLabel",
+    ]);
+    expect(commentBodies()).toEqual([`\`${UPDATE_BRANCH_LABEL}\`: pushed the approved resolution of the conflicts merging \`main\`, commit \`${MERGE.slice(0, 7)}\`.`]);
+    expect(labels()).toEqual([REVIEW_LABEL]);
+    expect(files.get("published.json")).toEqual({ pushed: true, head: MERGE, requested: true });
+  });
+
+  it("pushes it whatever the gate's merge found this time", async () => {
+    await run(approving({ STATUS: "clean" }));
+
+    expect(github.branches.get(BRANCH)).toBe(MERGE);
+    expect(merges).toEqual([]);
+  });
+
+  it("deletes a fix staged on the same pull request, which built on the head this replaced", async () => {
+    github.branches.set(`refs/agent-staged/fix-${PR}`, BASE);
+
+    await run(approving());
+
+    expect(github.branches.has(`refs/agent-staged/fix-${PR}`)).toBe(false);
+  });
+
+  /** #928: never pushable now, so it ends, and the next `agent:update-branch` runs the agent. */
+  it("refuses, pushing nothing, where the PR's head moved since staging, and deletes the staged resolution and the grant", async () => {
+    git = holding({ [BASE_TIP]: [BASE, BASE_TIP], [MERGE]: [BASE, MERGE] });
+
+    await expect(run(approving())).rejects.toThrow(
+      `PR #${PR}'s head moved since the conflict resolution was staged, so the approved commit \`${MERGE.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${UPDATE_BRANCH_LABEL}\` again to have the agent build it from the branch as it is now.`,
+    );
+    expect(github.branches.get(BRANCH)).toBe(HEAD);
+    expect(github.branches.has(STAGED)).toBe(false);
+    expect(labels()).not.toContain(ALLOW_PROTECTED_LABEL);
+    expect(writes()).toEqual(["loop deleteRef", "workflow removeLabel"]);
+  });
+
+  it("refuses, pushing nothing, where the staged ref holds another commit than the one approved", async () => {
+    fetchedRefs.set(STAGED, BASE);
+
+    await expect(run(approving())).rejects.toThrow(`\`${STAGED}\` holds commit \`${BASE.slice(0, 7)}\`, not \`${MERGE.slice(0, 7)}\`, the one approved, so nothing was pushed.`);
+    expect(made).toBeUndefined();
+    expect(github.branches.get(BRANCH)).toBe(HEAD);
+  });
+});
+
+/**
+ * #928: a push that stages nothing moves the branch every staged change on
+ * the pull request was built on, so it declines them: `fix`'s and this
+ * command's staged refs are deleted once the branch has moved.
+ */
+describe("update-branch:publish declines a staged change", () => {
+  it("deletes the pull request's staged refs once a clean merge is pushed", async () => {
+    github.branches.set(`refs/agent-staged/fix-${PR}`, BASE);
+    github.branches.set(`refs/agent-staged/update-branch-${PR}`, BASE_TIP);
+
+    await run();
+
+    expect(github.branches.get(BRANCH)).toBe(MERGE);
+    expect(github.branches.has(`refs/agent-staged/fix-${PR}`)).toBe(false);
+    expect(github.branches.has(`refs/agent-staged/update-branch-${PR}`)).toBe(false);
+  });
+
+  it("leaves them where nothing was pushed", async () => {
+    github.branches.set(`refs/agent-staged/fix-${PR}`, BASE);
+
+    await run(INPUTS({ STATUS: "uptodate" }));
+
+    expect(github.branches.get(`refs/agent-staged/fix-${PR}`)).toBe(BASE);
   });
 });

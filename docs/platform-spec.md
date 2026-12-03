@@ -1574,6 +1574,9 @@ them has to start a run. A refusal or a deferral is a decision, and the command 
 
 | Input | Kind | Default | What it is |
 |---|---|---|---|
+| `LOOP_TOKEN` | optional | `""` | The loop's token, read with and never written with: who added `agent:allow-protected` to the PRD where a slice is staged, and when, and their permission (#928). Empty where it was not minted, and an approval is then refused. |
+| `LOOP_TOKEN_SOURCE` | optional | `""` | Where `LOOP_TOKEN` came from: `app`, `pat` or `workflow`. |
+| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts, a comma-separated list, recognised beside `github-actions[bot]` (§4.1). Empty is that one alone. Read only for the staged-change marker, honoured only in a comment one of them posted. |
 | `ISSUE_NUMBER` | required | | The PRD parent. |
 | `ISSUE_TITLE` | required | | Its title, which a PRD branch not yet made is named from. |
 | `ISSUE_STATE` | required | | The parent's state as the event saw it: `open` or `closed`. |
@@ -1585,7 +1588,7 @@ them has to start a run. A refusal or a deferral is a decision, and the command 
 
 | Output | When it is written |
 |---|---|
-| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, as a string, with `deferred`, `true`, beside it where it deferred an issue with no sub-issues to `implement`. On a run it claims, beside it: `allowProtected`, `true` or `false`; `decision`, `build`, `open-only` or `finishing`; `prdBranch`, `prdBranchExists` and `prdTip`, empty where the branch does not exist; `prdPr`, where one is open; `landed`, every slice landed, those before the upgrade included; `total`, the sub-issues; on a build, `slice`, its `number`, `position` from 1 and `title`; and past an approval, `approved`, the approved slice's `number`, the head's `sha` and the approving `review`'s link. Written the moment it decides, and again however it ends: one that died before deciding writes none where an input could not be read, and `{}` where it failed after that. |
+| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused or deferred, as a string, with `deferred`, `true`, beside it where it deferred an issue with no sub-issues to `implement`. On a run it claims, beside it: `allowProtected`, `true` or `false`; `decision`, `build`, `open-only` or `finishing`; `prdBranch`, `prdBranchExists` and `prdTip`, empty where the branch does not exist; `prdPr`, where one is open; `landed`, every slice landed, those before the upgrade included; `total`, the sub-issues; on a build, `slice`, its `number`, `position` from 1 and `title`; past an approval, `approved`, the approved slice's `number`, the head's `sha` and the approving `review`'s link; and where a person approved a slice staged on the PRD (#928), `approvedChange`, the staged commit. Written the moment it decides, and again however it ends: one that died before deciding writes none where an input could not be read, and `{}` where it failed after that. |
 | `prd-issue.json` | Once the sub-issues are read: the parent's labels and its sub-issues, each with its number, title and state, as the shell query this replaced gave them. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended, as `review:conclude`'s. Not written where it wrote nothing. |
 
@@ -1912,7 +1915,8 @@ nothing. ``
 | `SUB` | optional | `""` | Required on a build: the sub-issue this run built, which the trailer names. |
 | `RESCUE_REF` | required | | Where an earlier run of this PRD that stopped left its commits, deleted once the slice is pushed. A full ref under `refs/agent-rescue/`, never a branch (#924). |
 | `CHECKOUT` | required | | A checkout of the repository holding `BASE_SHA`, the bundle is checked, marked and pushed in. |
-| `ALLOW_PROTECTED` | required | | `implement-prd:gate`'s `allowProtected`: `true` where the sub-issue built or the PRD carries `agent:allow-protected`, and then a push may change a protected path; `false` otherwise. |
+| `ALLOW_PROTECTED` | required | | `implement-prd:gate`'s `allowProtected`: `true` where the sub-issue built or the PRD carries `agent:allow-protected`, and then a push may change a protected path, and the label comes off both once it lands (#928); `false` otherwise, and a protected change is staged. |
+| `APPROVED` | optional | `""` | `implement-prd:gate`'s `approvedChange`: the staged slice a person approved (#928), which is pushed with no bundle read. Empty is a run with an agent. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the PRD PR to show the pushed commit before asking for the review anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
 | `GATE_DIR` | directory | | `implement-prd:gate`'s `OUTPUT_DIR`. Reads `prd-issue.json`. |
@@ -2063,6 +2067,7 @@ one GitHub refuses is a warning. The note, the comment and the labels are made w
 | `SUB` | optional | `""` | The sub-issue this run builds, which the comment names. |
 | `BASE_SHA` | optional | `""` | The PRD branch's tip as `implement-prd:catch-up` left it, which the bundle has to build on. |
 | `MERGED` | optional | `""` | The catch-up's merge of the default branch, where it pushed one. |
+| `APPROVED` | optional | `""` | `implement-prd:gate`'s `approvedChange` (#928): set, the catch-up, the agent's job and the download are skipped on a build that goes well. |
 | `GATE_RESULT` | required | | How the gate's job ended: `success`, `failure`, `cancelled` or `skipped`. |
 | `GATE_REASON` | optional | `""` | The sentence `implement-prd:gate` failed with, where it wrote one. |
 | `CATCH_UP_RESULT` | required | | How the catch-up's job ended: `success`, `failure`, `cancelled` or `skipped`. |
@@ -3595,6 +3600,9 @@ claimed, and again however the command ends, and not at all where it died before
 
 | Input | Kind | Default | What it is |
 |---|---|---|---|
+| `LOOP_TOKEN` | optional | `""` | The loop's token, read with and never written with: who added `agent:allow-protected` where a resolution is staged, and when, and their permission (#928). Empty where it was not minted, and an approval then stops the command. |
+| `LOOP_TOKEN_SOURCE` | optional | `""` | Where `LOOP_TOKEN` came from: `app`, `pat` or `workflow`. |
+| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts, a comma-separated list, recognised beside `github-actions[bot]` (§4.1). Empty is that one alone. Read only for the staged-change marker, honoured only in a comment one of them posted. |
 | `PR_NUMBER` | required | | The pull request. |
 | `BRANCH` | required | | Its head branch. |
 | `PR_STATE` | required | | The pull request's state as the event saw it: `open` or `closed`. |
@@ -3865,7 +3873,8 @@ warns, as the verdict's does.
 | `BASE_SHA` | required | | The base commit `update-branch:merge` merged, its `merge.json`'s `base`: a gate fact. |
 | `AGENT_RESULT` | required | | How the agent's job ended: `success`, `failure`, `cancelled` or `skipped`. On `conflicts`, only `success` publishes. |
 | `CHECKOUT` | required | | A checkout of the repository, at `HEAD_SHA`, the merge is made in, the bundle checked in, and both pushed from. |
-| `ALLOW_PROTECTED` | required | | `update-branch:gate`'s `allowProtected`: `true` where the pull request carries `agent:allow-protected`, and then a resolution may change a protected path, and the label comes off once it lands (#903); `false` otherwise. |
+| `ALLOW_PROTECTED` | required | | `update-branch:gate`'s `allowProtected`: `true` where the pull request carries `agent:allow-protected`, and then a resolution may change a protected path, and the label comes off once it lands (#903); `false` otherwise, and a resolution's protected change is staged (#928). |
+| `APPROVED` | optional | `""` | `update-branch:gate`'s `approved`: the staged resolution a person approved (#928), which is pushed with no hand-over read, whatever `STATUS` is. Empty is a run as `STATUS` says. |
 | `LOOP_LOGIN` | optional | `""` | The account `LOOP_TOKEN` writes as, in REST's spelling, as `merge:gate` takes it: the arm is carried only where this account posted it. Empty carries none. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
@@ -3977,6 +3986,7 @@ that cannot comment still takes its label off. The re-request and the hand-back 
 | `GATE_RESULT` | required | | How the gate's job ended: `success`, `failure`, `cancelled` or `skipped`. |
 | `GATE_REASON` | optional | `""` | The sentence `update-branch:gate` or `update-branch:merge` failed with, where it failed after the run was claimed, such as at the permission probe or the base's fetch. |
 | `STATUS` | optional | `""` | Accepts `uptodate`, `clean` or `conflicts`: what `update-branch:merge` came to. Empty where it came to nothing. |
+| `APPROVED` | optional | `""` | `update-branch:gate`'s `approved` (#928): set, the agent's job and the download are skipped on a run that goes well, whatever `STATUS` is. |
 | `AGENT_RESULT` | required | | How the agent's job ended: `success`, `failure`, `cancelled` or `skipped`. |
 | `TIMED_OUT` | optional | `""` | `true` where the agent's job ran its whole limit. |
 | `TIMEOUT_MINUTES` | optional | `""` | That limit, for the comment. |

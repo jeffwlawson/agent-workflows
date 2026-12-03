@@ -658,6 +658,7 @@ const UPDATE_BRANCH_PUBLISH = {
     AGENT_RESULT: { required: true, accepts: RESULTS },
     CHECKOUT: REQUIRED,
     ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
+    APPROVED: EMPTY,
     LOOP_LOGIN: EMPTY,
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
@@ -742,6 +743,8 @@ const IMPLEMENT_PRD_BUNDLE = {
 const IMPLEMENT_PRD_GATE = {
   inputs: {
     ...EVERY_SUBCOMMAND,
+    ...LOOP_IF_MINTED,
+    ...LOOP_ACCOUNTS,
     ISSUE_NUMBER: REQUIRED,
     ISSUE_TITLE: REQUIRED,
     ISSUE_STATE: REQUIRED,
@@ -802,6 +805,7 @@ const IMPLEMENT_PRD_PUBLISH = {
     RESCUE_REF: REQUIRED,
     CHECKOUT: REQUIRED,
     ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
+    APPROVED: EMPTY,
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
     GATE_DIR: readsFromCommand("implement-prd:gate", IMPLEMENT_PRD_GATE, {
@@ -1421,6 +1425,7 @@ export const COMMANDS = {
       SUB: EMPTY,
       BASE_SHA: EMPTY,
       MERGED: EMPTY,
+      APPROVED: EMPTY,
       GATE_RESULT: { required: true, accepts: RESULTS },
       GATE_REASON: EMPTY,
       CATCH_UP_RESULT: { required: true, accepts: RESULTS },
@@ -1610,6 +1615,8 @@ export const COMMANDS = {
   "update-branch:gate": {
     inputs: {
       ...EVERY_SUBCOMMAND,
+      ...LOOP_IF_MINTED,
+      ...LOOP_ACCOUNTS,
       PR_NUMBER: REQUIRED,
       BRANCH: REQUIRED,
       PR_STATE: REQUIRED,
@@ -1643,6 +1650,7 @@ export const COMMANDS = {
       GATE_RESULT: { required: true, accepts: RESULTS },
       GATE_REASON: EMPTY,
       STATUS: { required: false, default: "", accepts: ["uptodate", "clean", "conflicts"] },
+      APPROVED: EMPTY,
       AGENT_RESULT: { required: true, accepts: RESULTS },
       TIMED_OUT: EMPTY,
       TIMEOUT_MINUTES: EMPTY,

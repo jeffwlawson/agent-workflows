@@ -1773,15 +1773,16 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
  *    `update-branch:merge` in it, with the same token. The merge runs none of
  *    the pull request's code and pushes nothing, so it holds no `push` token
  *    and runs outside the sandbox, as it runs in the gate job on Actions.
- * 2. The agent's job, only where the merge conflicted: a `read` token, a
+ * 2. The agent's job, only where the merge conflicted and the gate found no
+ *    approval of a staged resolution (#928): a `read` token, a
  *    checkout of its own, `update-branch:prepare`, which makes the gate's
  *    merge again there; the repository's setup, in the sandbox; a fresh `read`
  *    token, then the runner, with it as `GH_TOKEN`; and, where those
  *    succeeded, `update-branch:bundle`, with no token. A clean merge runs none
  *    of it.
  * 3. The publish job: a `push` token, then, where the gate claimed the run
- *    and, on a conflict, the agent's job succeeded, a checkout of its own and
- *    `update-branch:publish` in it.
+ *    and, on a conflict, the agent's job succeeded or the gate found an
+ *    approval, a checkout of its own and `update-branch:publish` in it.
  * 4. `update-branch:conclude`, however the run ended, with the `push` token,
  *    or a `write` token where `push` was refused.
  *
@@ -1825,9 +1826,12 @@ const runUpdateBranch = async (job: UpdateBranchJob, edges: JobEdges): Promise<r
     note("update-branch:gate", "not run: the dispatcher granted no token to claim the pull request with");
   } else {
     const gateLimit = limit(UPDATE_BRANCH_GATE_MINUTES);
+    // The loop's token, the App's as the claiming one is, for the labeller
+    // an approval of a staged resolution is read for (#928), as the gate
+    // job's mint hands it on Actions.
     const gated = await run(
       "update-branch:gate",
-      { ...common, GH_TOKEN: claiming, PR_STATE: job.state, PR_MERGED: String(job.merged) },
+      { ...common, GH_TOKEN: claiming, LOOP_TOKEN: claiming, LOOP_TOKEN_SOURCE: TOKEN_SOURCE, PR_STATE: job.state, PR_MERGED: String(job.merged) },
       edges.runDir,
       gateLimit.signal,
     );
@@ -1868,14 +1872,17 @@ const runUpdateBranch = async (job: UpdateBranchJob, edges: JobEdges): Promise<r
   const claimed = gateResult === "success" && refused === "false";
   const status = merged["status"] ?? "";
   const base = merged["base"] ?? "";
+  // An approved staged resolution (#928) is pushed by publish with no agent,
+  // whatever the merge found, as the gate job's `approved` skips the agent's job.
+  const approved = gate["approved"] ?? "";
 
   // 2. The agent's job, only where the gate claimed the run and the merge
-  // stopped on its conflicts.
+  // stopped on its conflicts, and found no approval.
   const minutes = fixTimeLimit(job.variables.AGENT_TIMEOUT_MINUTES);
   const agent: { result: JobResult; timedOut: boolean } = { result: "skipped", timedOut: false };
   const runnerDir = outputDir("update-branch");
   const bundleDir = outputDir("update-branch:bundle");
-  if (claimed && status === "conflicts") {
+  if (claimed && status === "conflicts" && approved === "") {
     // The hand-off (#582): the gate's end ran in the light lane, and the
     // agent's job waits its turn in the agent lane, behind the agent jobs that
     // arrived before this one. Its time limit starts once it has the lane; its
@@ -1972,7 +1979,7 @@ const runUpdateBranch = async (job: UpdateBranchJob, edges: JobEdges): Promise<r
   const mintOutcome = push === undefined ? "failure" : "success";
   let publishOutcome = "";
   const publishDir = outputDir("update-branch:publish");
-  if (push !== undefined && claimed && (status !== "conflicts" || agent.result === "success")) {
+  if (push !== undefined && claimed && (status !== "conflicts" || agent.result === "success" || approved !== "")) {
     const publishLimit = limit(UPDATE_BRANCH_POSTING_MINUTES);
     let checkedOut = false;
     try {
@@ -2006,8 +2013,9 @@ const runUpdateBranch = async (job: UpdateBranchJob, edges: JobEdges): Promise<r
           BASE_SHA: base,
           AGENT_RESULT: agent.result,
           CHECKOUT: publishCheckout,
-          // The gate job's `allow-protected` (#891), as its glue copies it.
+          // The gate job's `allow-protected` (#891) and `approved` (#928), as its glue copies them.
           ALLOW_PROTECTED: gate["allowProtected"],
+          APPROVED: approved,
           UPDATE_BRANCH_DIR: runnerDir,
           BUNDLE_DIR: bundleDir,
         },
@@ -2047,6 +2055,7 @@ const runUpdateBranch = async (job: UpdateBranchJob, edges: JobEdges): Promise<r
       GATE_RESULT: gateResult,
       GATE_REASON: gateReason,
       STATUS: status,
+      APPROVED: approved,
       AGENT_RESULT: agent.result,
       TIMED_OUT: String(agent.timedOut),
       TIMEOUT_MINUTES: String(minutes),
@@ -2410,7 +2419,7 @@ export const SUB_ISSUES_CHANGED = (issue: number): string =>
  *    after the gate: no token is asked for after it, and neither the
  *    catch-up, the agent's job, publish nor conclude runs.
  * 2. The catch-up job, only where the gate succeeded, claimed the run and
- *    decided to build: a `push` token, a checkout of the base branch, and
+ *    decided to build, and found no approval of a staged slice (#928): a `push` token, a checkout of the base branch, and
  *    `implement-prd:catch-up` in it, which merges the base into the PRD
  *    branch and pushes, or parks the chain on a conflict.
  * 3. The agent's job, only where the catch-up succeeded and did not park: a
@@ -2427,7 +2436,8 @@ export const SUB_ISSUES_CHANGED = (issue: number): string =>
  *    needs, and of the base branch by name otherwise. Then
  *    `implement-prd:publish`, only where the gate succeeded, the push token
  *    was granted and the checkout made, and the run is the finishing one,
- *    builds nothing, or its agent's job succeeded; and
+ *    builds nothing, its agent's job succeeded, or the gate found an
+ *    approval, which skips the catch-up and the agent's job; and
  *    `implement-prd:conclude`, however the run ended.
  *
  * The runner never holds a token that writes: `push` is asked for by the
@@ -2472,7 +2482,15 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
     note("implement-prd:gate", "not run: the dispatcher granted no token to claim the PRD with");
   } else {
     const gateLimit = limit(IMPLEMENT_PRD_GATE_MINUTES);
-    const gated = await run("implement-prd:gate", { ...common, GH_TOKEN: claiming, ISSUE_STATE: job.state }, edges.runDir, gateLimit.signal);
+    // The loop's token, the App's as the claiming one is, for the labeller an
+    // approval of a staged slice is read for (#928), as the gate job's mint
+    // hands it on Actions.
+    const gated = await run(
+      "implement-prd:gate",
+      { ...common, GH_TOKEN: claiming, LOOP_TOKEN: claiming, LOOP_TOKEN_SOURCE: TOKEN_SOURCE, ISSUE_STATE: job.state },
+      edges.runDir,
+      gateLimit.signal,
+    );
     gateLimit.clear();
     gate = decisions(gated.dir, "gate.json");
     slice = sliceOf(gated.dir);
@@ -2503,6 +2521,9 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
   const prdTip = gate["prdTip"] ?? "";
   const prdPr = gate["prdPr"];
   const sub = slice.number;
+  // An approved staged slice (#928): no catch-up and no agent, as the gate
+  // job's `approved` skips both on Actions, and publish pushes it.
+  const approved = gate["approvedChange"] ?? "";
 
   /**
    * A checkout into `dir`, with `token`: of the base branch by its name, as
@@ -2534,7 +2555,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
   // its token is `push`.
   let catchUpResult: JobResult = "skipped";
   let caughtUp: Readonly<Record<string, string>> = {};
-  if (gateResult === "success" && refused === "false" && build === "true") {
+  if (gateResult === "success" && refused === "false" && build === "true" && approved === "") {
     const pushing = await ask("push");
     if (pushing === undefined) {
       catchUpResult = "failure";
@@ -2589,7 +2610,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
   const agent: { result: JobResult; timedOut: boolean } = { result: "skipped", timedOut: false };
   const runnerDir = outputDir("implement-prd");
   const bundleDir = outputDir("implement-prd:bundle");
-  if (gateResult === "success" && refused === "false" && build === "true" && catchUpResult === "success" && parked !== "true") {
+  if (gateResult === "success" && refused === "false" && build === "true" && approved === "" && catchUpResult === "success" && parked !== "true") {
     agent.result = "success";
     const agentLimit = limit(minutes);
     /** The agent's job ran past its time limit, which ends it as Actions ends a job at its `timeout-minutes`. */
@@ -2693,7 +2714,9 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
   let checkoutFailed: { readonly timedOut: boolean; readonly why: string } | undefined;
   if (refused === "false" && concluding !== undefined) {
     try {
-      await checkOut(publishCheckout, concluding, publishLimit.signal, head);
+      // On an approval, the PRD branch at the tip the gate read, which the
+      // approved slice has to build on, as `fetch-depth: 0` brings it on Actions.
+      await checkOut(publishCheckout, concluding, publishLimit.signal, head === "" && approved !== "" ? prdTip : head);
       note("checkout", "success");
       checkedOut = true;
     } catch (error) {
@@ -2709,7 +2732,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
   // its cancel where it ran out of time, where Actions skips publish; a
   // publish its own `if:` skips is `skipped`, which conclude reads for a
   // parked chain.
-  const publishes = gateResult === "success" && (finishing === "true" || build === "false" || agent.result === "success");
+  const publishes = gateResult === "success" && (finishing === "true" || build === "false" || agent.result === "success" || (build === "true" && approved !== ""));
   let publishOutcome = "skipped";
   const publishDir = outputDir("implement-prd:publish");
   if (publishes && push !== undefined && checkoutFailed !== undefined) {
@@ -2738,8 +2761,9 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
         BASE_SHA: head,
         SUB: sub,
         RESCUE_REF: rescueRef,
-        // The gate job's `allow-protected` (#891), as its glue copies it.
+        // The gate job's `allow-protected` (#891) and `approved` (#928), as its glue copies them.
         ALLOW_PROTECTED: gate["allowProtected"],
+        APPROVED: approved,
       },
       edges.runDir,
       publishLimit.signal,
@@ -2779,6 +2803,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
       SUB: sub,
       BASE_SHA: head,
       MERGED: caughtUp["merged"],
+      APPROVED: approved,
       GATE_RESULT: gateResult,
       GATE_REASON: gateReason,
       CATCH_UP_RESULT: catchUpResult,
@@ -2788,7 +2813,7 @@ const runImplementPrd = async (job: ImplementJob | ImplementPrdJob, edges: JobEd
       MINT_OUTCOME: mintOutcome,
       // The agent's hand-over is fetched on a build alone, and is missing
       // where the agent's job did not run, as an artifact never uploaded is.
-      DOWNLOAD_OUTCOME: build === "true" ? (agentRan ? "success" : "failure") : "skipped",
+      DOWNLOAD_OUTCOME: build === "true" && approved === "" ? (agentRan ? "success" : "failure") : "skipped",
       PUBLISH_OUTCOME: publishOutcome,
       GATE_DIR: gateDir,
       // Holds a reason only where the catch-up failed, as its hand-over is

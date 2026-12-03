@@ -1506,6 +1506,8 @@ describe("PR workflows refuse a closed or merged PR", () => {
     expect(steps.map((s) => [s.name, s.id, s.if])).toEqual([
       ["Set up Node for the gate", undefined, undefined],
       ["Install the package", undefined, undefined],
+      // The loop's token, read with and never written with (#928).
+      ["Resolve the loop's token", "token", undefined],
       ["Refuse or claim the pull request", "gate", undefined],
       ["Hand the gate's decision to the job", "state", "always()"],
       ["Checkout PR head", undefined, "steps.state.outputs.proceed == 'true'"],
@@ -1513,8 +1515,8 @@ describe("PR workflows refuse a closed or merged PR", () => {
       ["Hand the merge to the job", "merged", "always() && steps.state.outputs.proceed == 'true'"],
       ["Start the agent's clock", "clock", "steps.state.outputs.proceed == 'true'"],
     ]);
-    expect(steps[2]?.run ?? "").toMatch(/-- agent-workflows update-branch:gate$/);
-    expect(steps[5]?.run ?? "").toMatch(/-- agent-workflows update-branch:merge$/);
+    expect(steps[3]?.run ?? "").toMatch(/-- agent-workflows update-branch:gate$/);
+    expect(steps[6]?.run ?? "").toMatch(/-- agent-workflows update-branch:merge$/);
     // Only the two command steps run the package, both from the install
     // made before the checkout, which is the one step handed the registry
     // token: `npm exec` finds a package it ran itself in its own cache, not
@@ -1526,16 +1528,26 @@ describe("PR workflows refuse a closed or merged PR", () => {
     expect(steps[1]?.run).toBe(`npm install --prefix "$RUNNER_TEMP" --no-save @jeffwlawson/agent-workflows@${PIN.slice(1)}`);
     expect(steps[1]?.["working-directory"]).toBe("${{ runner.temp }}");
     expect(steps[1]?.env).toEqual({ NODE_AUTH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" });
-    expect(steps[5]?.["working-directory"]).toBe("${{ runner.temp }}");
-    expect(steps[5]?.env).toEqual({ OUTPUT_DIR: "${{ runner.temp }}/merge", CHECKOUT: "${{ github.workspace }}" });
+    expect(steps[6]?.["working-directory"]).toBe("${{ runner.temp }}");
+    expect(steps[6]?.env).toEqual({ OUTPUT_DIR: "${{ runner.temp }}/merge", CHECKOUT: "${{ github.workspace }}" });
     expect(gate.env?.["GH_TOKEN"]).toBe("${{ secrets.GITHUB_TOKEN }}");
-    for (const step of steps.filter((s) => s.id !== "gate" && s.id !== "merge" && s.name !== "Install the package")) {
+    for (const step of steps.filter((s) => s.id !== "gate" && s.id !== "merge" && s.id !== "token" && s.name !== "Install the package")) {
       expect(step.run ?? "", step.name).not.toMatch(/\bgh |\bgit |GH_TOKEN|secrets\./);
       expect(JSON.stringify(step.env ?? {}), step.name).not.toMatch(/secrets\./);
     }
-    expect(JSON.stringify(gate)).not.toMatch(/AGENT_PAT|AGENT_APP|loop-token/);
+    // Nothing the gate writes has to start a run, but it reads who approved a
+    // staged resolution with the loop's token (#928), as `fix:gate` does:
+    // minted in a step of its own, and a mint that fails leaves the input
+    // empty rather than failing the run.
+    for (const step of steps.filter((s) => s.id !== "token")) {
+      expect(JSON.stringify(step), step.name).not.toMatch(/AGENT_PAT|AGENT_APP|loop-token/);
+    }
+    expect(COMMANDS["update-branch:gate"].inputs.LOOP_TOKEN).toEqual({ required: false, default: "" });
+    expect(steps[3]?.env?.["LOOP_TOKEN"]).toBe("${{ steps.token.outputs.token }}");
+    expect(steps[3]?.env?.["LOOP_TOKEN_SOURCE"]).toBe("${{ steps.token.outputs.source }}");
+    expect(steps[2]?.["continue-on-error"]).toBe(true);
     // The wait's bound is the command's default, not a setting of this file's.
-    expect(steps[2]?.env?.["POST_WAIT_SECONDS"]).toBeUndefined();
+    expect(steps[3]?.env?.["POST_WAIT_SECONDS"]).toBeUndefined();
     expect(gate.env?.["PR_STATE"]).toBe("${{ github.event.pull_request.state }}");
     expect(gate.env?.["PR_MERGED"]).toBe("${{ github.event.pull_request.merged }}");
   });
@@ -1578,12 +1590,13 @@ describe("PR workflows refuse a closed or merged PR", () => {
       base: "${{ steps.merged.outputs.base }}",
       conflicts: "${{ steps.merged.outputs.conflicts }}",
       "allow-protected": "${{ steps.state.outputs.allowProtected }}",
+      approved: "${{ steps.state.outputs.approved }}",
       started: "${{ steps.clock.outputs.started }}",
       "failure-reason": "${{ steps.state.outputs.failure-reason || steps.merged.outputs.failure-reason }}",
     });
     expect(COMMANDS["update-branch:gate"].outputs).toContain("gate.json");
     expect(COMMANDS["update-branch:merge"].outputs).toContain("merge.json");
-    expect(steps[2]?.env?.["OUTPUT_DIR"]).toBe("${{ runner.temp }}");
+    expect(steps[3]?.env?.["OUTPUT_DIR"]).toBe("${{ runner.temp }}");
     expect(state).toContain('file="${RUNNER_TEMP}/gate.json"');
     expect(state).toContain(`jq -r 'to_entries[] | "\\(.key)=\\(.value)"' "$file" >> "$GITHUB_OUTPUT"`);
     expect(merged).toContain('file="${RUNNER_TEMP}/merge/merge.json"');
@@ -3125,13 +3138,14 @@ describe("update-branch's publish job publishes the refresh with update-branch:p
 
   /**
    * Only where the gate claimed the run and the merge has something to
-   * publish: up to date or clean, or a resolution the agent's job finished.
+   * publish: up to date or clean, a resolution the agent's job finished, or
+   * an approved resolution (#928), where no agent ran.
    * On a mint that succeeded, so a failed mint publishes nothing and is
    * `update-branch:conclude`'s to say, and never on a run being cancelled.
    */
   it("runs where the gate claimed the run and there is something to publish", () => {
     expect(command()?.if).toBe(
-      "always() && steps.token.outcome == 'success' && needs.gate.result == 'success' && needs.gate.outputs.refused == 'false' && (needs.gate.outputs.status != 'conflicts' || needs.update-branch.result == 'success') && !cancelled()",
+      "always() && steps.token.outcome == 'success' && needs.gate.result == 'success' && needs.gate.outputs.refused == 'false' && (needs.gate.outputs.status != 'conflicts' || needs.update-branch.result == 'success' || needs.gate.outputs.approved != '') && !cancelled()",
     );
   });
 
@@ -3272,7 +3286,7 @@ describe("update-branch's publish job publishes the refresh with update-branch:p
 
     expect(download?.uses?.replace(/@.*$/, "")).toBe("actions/download-artifact");
     expect(download?.with?.["path"]).toBe("${{ runner.temp }}/agent-update-branch");
-    expect(download?.if).toBe("always() && needs.gate.outputs.status == 'conflicts'");
+    expect(download?.if).toBe("always() && needs.gate.outputs.status == 'conflicts' && needs.gate.outputs.approved == ''");
     expect(download?.["continue-on-error"]).toBe(true);
   });
 
@@ -4937,12 +4951,14 @@ describe("agent-implement-prd's gate is `implement-prd:gate`, before any checkou
 
     expect(steps.map((s) => [s.name, s.id, s.if])).toEqual([
       ["Set up Node for the gate", undefined, undefined],
+      // The loop's token, read with and never written with (#928).
+      ["Resolve the loop's token", "token", undefined],
       ["Refuse or claim the PRD", "gate", undefined],
       ["Hand the gate's decision to the job", "state", "always()"],
       ["Hand the PRD's snapshot on", undefined, "always() && steps.state.outputs.proceed != 'false'"],
       ["Start the agent's clock", "clock", "steps.state.outputs.proceed == 'true'"],
     ]);
-    expect(steps[1]?.run).toBe(
+    expect(steps[2]?.run).toBe(
       `npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@${PIN.slice(1)} -- agent-workflows implement-prd:gate`,
     );
     expect(stepsOf(PRD).map((s) => s.name)).not.toContain("Transition labels");
@@ -4953,24 +4969,30 @@ describe("agent-implement-prd's gate is `implement-prd:gate`, before any checkou
 
   /**
    * A token only where something writes: the command, with the workflow
-   * token it reads and writes with and the same token for the install. The
-   * job sets none for every step, and names no PAT and no App.
+   * token it reads and writes with and the same token for the install, and
+   * the loop's token, minted in a step of its own, which it reads who
+   * approved a staged slice with (#928) and writes nothing with. The job sets
+   * none for every step, and names no PAT and no App but in that mint.
    */
-  it("hands a token to the command step alone", () => {
+  it("hands a token to the command step alone, and the loop's to read an approval with", () => {
     const gate = gateJob();
 
     expect(gate.env).toBeUndefined();
     expect(gateStep()?.env?.["GH_TOKEN"]).toBe("${{ secrets.GITHUB_TOKEN }}");
     expect(gateStep()?.env?.["NODE_AUTH_TOKEN"]).toBe("${{ secrets.GITHUB_TOKEN }}");
     for (const step of gate.steps ?? []) {
-      if (step.id === "gate") continue;
+      if (step.id === "gate" || step.id === "token") continue;
       expect(step.run ?? "", step.name).not.toMatch(/\bgh |\bgit |GH_TOKEN|secrets\./);
       expect(JSON.stringify(step.env ?? {}), step.name).not.toMatch(/secrets\./);
       expect(JSON.stringify(step.with ?? {}), step.name).not.toMatch(/secrets\./);
     }
-    expect(JSON.stringify(gate)).not.toMatch(/AGENT_PAT|AGENT_APP|loop-token/);
-    // Nothing the gate writes has to start a run, so it holds no loop token.
-    expect(COMMANDS["implement-prd:gate"].inputs).not.toHaveProperty("LOOP_TOKEN");
+    for (const step of (gate.steps ?? []).filter((s) => s.id !== "token")) {
+      expect(JSON.stringify(step), step.name).not.toMatch(/AGENT_PAT|AGENT_APP|loop-token/);
+    }
+    expect(COMMANDS["implement-prd:gate"].inputs.LOOP_TOKEN).toEqual({ required: false, default: "" });
+    expect(gateStep()?.env?.["LOOP_TOKEN"]).toBe("${{ steps.token.outputs.token }}");
+    expect(gateStep()?.env?.["LOOP_TOKEN_SOURCE"]).toBe("${{ steps.token.outputs.source }}");
+    expect((gate.steps ?? []).find((s) => s.id === "token")?.["continue-on-error"]).toBe(true);
   });
 
   it("hands the command the parent as the label's event saw it, the base and the run's link", () => {
@@ -5040,6 +5062,7 @@ describe("agent-implement-prd's gate is `implement-prd:gate`, before any checkou
       build: state("build"),
       finishing: state("finishing"),
       "allow-protected": state("allow_protected"),
+      approved: state("approved"),
       started: "${{ steps.clock.outputs.started }}",
       "failure-reason": state("failure-reason"),
     });
@@ -5084,6 +5107,13 @@ describe("agent-implement-prd's gate is `implement-prd:gate`, before any checkou
       });
 
       expect(out).toMatch(/^proceed=true\nallow_protected=true\nbuild=true\nfinishing=false\nprd_branch=agent\/prd-171-a\nprd_branch_exists=true\nprd_tip=abc\nprd_pr=201\nlanded=1\nsubs=3\nsub=173\nsub_k=2\nsub_title<<TITLE_\S+\nSlice \$\(two\) `x`\nTITLE_\S+\n$/);
+    });
+
+    /** #928: the staged slice a person approved, under the name the later jobs read. */
+    it("copies the approved staged slice", () => {
+      const out = glue({ "gate.json": JSON.stringify({ proceed: "true", allowProtected: "true", decision: "build", approvedChange: "f".repeat(40) }) });
+
+      expect(out).toBe(`proceed=true\nallow_protected=true\napproved=${"f".repeat(40)}\nbuild=true\nfinishing=false\n`);
     });
 
     it("copies a finishing run's, with no slice and an empty tip kept", () => {
@@ -5676,7 +5706,7 @@ describe("implement-prd's publish job marks and pushes the slice, and asks for i
    */
   it("is exactly these steps: the downloads, the mint, the checkout and Node, the two commands and the write logs", () => {
     expect(steps().map((s) => [s.name, s.id, s.if])).toEqual([
-      ["Fetch what the agent handed over", "fetch", "always() && needs.gate.outputs.build == 'true'"],
+      ["Fetch what the agent handed over", "fetch", "always() && needs.gate.outputs.build == 'true' && needs.gate.outputs.approved == ''"],
       ["Fetch what the catch-up handed over", undefined, "always() && needs.catch_up.result == 'failure'"],
       ["Fetch what the gate handed over", undefined, "always()"],
       ["Resolve the loop's token", "token", "always()"],
@@ -5685,7 +5715,7 @@ describe("implement-prd's publish job marks and pushes the slice, and asks for i
       [
         "Publish the slice",
         "publish",
-        "needs.gate.result == 'success' && (needs.gate.outputs.finishing == 'true' || needs.gate.outputs.build == 'false' || needs.implement-prd.result == 'success') && success()",
+        "needs.gate.result == 'success' && (needs.gate.outputs.finishing == 'true' || needs.gate.outputs.build == 'false' || needs.implement-prd.result == 'success' || (needs.implement-prd.result == 'skipped' && needs.gate.outputs.approved != '')) && success()",
       ],
       ["Conclude the run", undefined, "always()"],
       ["Keep the write logs", undefined, "always()"],
@@ -5732,6 +5762,7 @@ describe("implement-prd's publish job marks and pushes the slice, and asks for i
       BASE_SHA: "${{ needs.catch_up.outputs.head }}",
       SUB: "${{ needs.gate.outputs.sub }}",
       ALLOW_PROTECTED: "${{ needs.gate.outputs.allow-protected }}",
+      APPROVED: "${{ needs.gate.outputs.approved }}",
     });
     // Every required input is set; the optional ones the job leaves unset take
     // their defaults, and Actions sets `GITHUB_SERVER_URL` and
@@ -5796,6 +5827,7 @@ describe("implement-prd's publish job marks and pushes the slice, and asks for i
       MINT_OUTCOME: "${{ steps.token.outcome }}",
       DOWNLOAD_OUTCOME: "${{ steps.fetch.outcome }}",
       PUBLISH_OUTCOME: "${{ steps.publish.outcome }}",
+      APPROVED: "${{ needs.gate.outputs.approved }}",
     });
     for (const [name, input] of Object.entries(COMMANDS["implement-prd:conclude"].inputs)) {
       if (input.required) expect(env, name).toHaveProperty(name);
@@ -5935,11 +5967,11 @@ describe("the two implement workflows partition issue shapes", () => {
   ])("%s: partitions in its gate's command, before anything else is done", (file, command) => {
     const steps = jobNamed(file, "gate").steps ?? [];
     // The first step that runs anything; before it, only actions: the Node,
-    // and in `implement.yml` the loop's token the gate reads with (#903).
+    // and the loop's token the gate reads with (#903, #928).
     const at = steps.findIndex((s) => s.run !== undefined);
 
     expect(steps[0]?.name).toBe("Set up Node for the gate");
-    expect(steps.slice(1, at).map((s) => s.id)).toEqual(file === IMPLEMENT ? ["token"] : []);
+    expect(steps.slice(1, at).map((s) => s.id)).toEqual(["token"]);
     expect(steps[at]?.run ?? "").toMatch(new RegExp(` -- agent-workflows ${command}$`));
     expect(steps[at]?.if).toBeUndefined();
   });
@@ -5998,7 +6030,8 @@ describe("agent-implement-prd works one sub-issue per run", () => {
 
   /**
    * The guard is `implement-prd:gate` (#498), first in its job after the Node
-   * it runs on, and ungated. Its partition, its refusals in their order and
+   * it runs on and the loop's token it reads an approval with (#928), and
+   * ungated. Its partition, its refusals in their order and
    * wording, which are blocked, the slice choice, the approval gate and the
    * link checks are executed in `tests/implement-prd/gate.test.ts`, and the
    * decision table row by row in `tests/implement-prd/chain.test.ts`.
@@ -6007,8 +6040,9 @@ describe("agent-implement-prd works one sub-issue per run", () => {
     const first = firstWorkStep(PRD);
 
     expect(first?.name).toBe("Set up Node for the gate");
-    expect(stepsOf(PRD)[1]?.id).toBe("gate");
-    expect(stepsOf(PRD)[1]?.if).toBeUndefined();
+    expect(stepsOf(PRD)[1]?.id).toBe("token");
+    expect(stepsOf(PRD)[2]?.id).toBe("gate");
+    expect(stepsOf(PRD)[2]?.if).toBeUndefined();
   });
 
   /**
@@ -9890,16 +9924,19 @@ describe("a split run keeps every write off the agent's runner", () => {
       patJobs: ["gate", "publish"],
     },
     "update-branch.yml": {
-      agentIf: "needs.gate.outputs.refused == 'false' && needs.gate.outputs.status == 'conflicts'",
+      // Not on an approval (#928), which pushes the staged resolution with no agent.
+      agentIf: "needs.gate.outputs.refused == 'false' && needs.gate.outputs.status == 'conflicts' && needs.gate.outputs.approved == ''",
       agentPermissions: { contents: "read", packages: "read", "pull-requests": "read" },
       gateWrites: ["pull-requests"],
       group: `agent-pr-\${{ github.event.pull_request.number }}${otherLabel("agent:update-branch")}`,
       bundleIf: "success()",
       branch: "BRANCH",
-      patJobs: ["publish"],
+      // The gate mints the loop's token to read an approval with (#928).
+      patJobs: ["gate", "publish"],
     },
     "implement-prd.yml": {
-      agentIf: "needs.gate.outputs.refused == 'false' && needs.gate.outputs.build == 'true' && needs.catch_up.outputs.parked != 'true'",
+      // Not on an approval (#928), which pushes the staged slice with no agent.
+      agentIf: "needs.gate.outputs.refused == 'false' && needs.gate.outputs.build == 'true' && needs.gate.outputs.approved == '' && needs.catch_up.outputs.parked != 'true'",
       // No `pull-requests: read` since #505: the runner no longer reads the
       // PRD PR's rounds, `implement-prd:conclude` does.
       agentPermissions: { contents: "read", issues: "read", packages: "read" },
@@ -9910,8 +9947,9 @@ describe("a split run keeps every write off the agent's runner", () => {
       branch: "PRD_BRANCH",
       // The push is `implement-prd:publish`'s (#502), whose tests hold its checks.
       // The catch-up pushes the default branch's merge before the agent runs,
-      // on a runner of its own.
-      patJobs: ["catch_up", "publish"],
+      // on a runner of its own; the gate mints the loop's token to read an
+      // approval with (#928).
+      patJobs: ["gate", "catch_up", "publish"],
     },
   };
   const specOf = (name: string): (typeof SPEC)[string] => {
@@ -10123,11 +10161,13 @@ describe("the loop resolves its token in the jobs that write", () => {
   const MINTING: Readonly<Record<string, readonly string[]>> = {
     // The gate reads who approved a staged change with it (#903).
     [IMPLEMENT]: ["gate", "publish"],
-    // The catch-up pushes the default branch's merge before the agent runs.
-    [PRD]: ["catch_up", "publish"],
+    // The catch-up pushes the default branch's merge before the agent runs;
+    // the gate reads who approved a staged slice with it (#928).
+    [PRD]: ["gate", "catch_up", "publish"],
     [REVIEW]: ["post-review", "advance"],
     [path.join(WORKFLOW_DIR, "fix.yml")]: ["gate", "publish"],
-    [path.join(WORKFLOW_DIR, "update-branch.yml")]: ["publish"],
+    // The gate reads who approved a staged resolution with it (#928).
+    [path.join(WORKFLOW_DIR, "update-branch.yml")]: ["gate", "publish"],
     // The one job of a workflow that runs no agent at all (#588), which arms
     // and merges with it.
     [MERGE]: ["merge"],
@@ -10239,10 +10279,13 @@ describe("the loop resolves its token in the jobs that write", () => {
         expect(steps[at]?.if).toBe("needs.review.outputs.proceed == 'true' && needs.review.result == 'success'");
         continue;
       }
-      // `implement`'s and `fix`'s gate resolve it after the gate's Node, ahead
-      // of the gate's command, which reads with it (#903).
+      // Every gate resolves it after the gate's Node, and `update-branch`'s
+      // after the install beside it, ahead of the gate's command, which reads
+      // with it (#903, #928).
       if (id === "advance" || id === "gate") {
-        expect(steps.slice(0, at).map((s) => s.uses), id).toEqual(["actions/setup-node@v7"]);
+        expect(steps.slice(0, at).map((s) => s.uses ?? s.name), id).toEqual(
+          file.endsWith("update-branch.yml") ? ["actions/setup-node@v7", "Install the package"] : ["actions/setup-node@v7"],
+        );
         expect(steps[at]?.if).toBeUndefined();
         continue;
       }
@@ -10978,7 +11021,7 @@ describe("rescue and resume for fix, implement-prd and implement", () => {
 
     expect(COMMANDS["implement-prd:publish"].inputs).toHaveProperty("RESCUE_REF");
     expect(jobNamed(PRD, "publish").env?.["RESCUE_REF"]).toBe("refs/agent-rescue/prd-${{ github.event.issue.number }}");
-    expect(publish?.if).toContain("(needs.gate.outputs.finishing == 'true' || needs.gate.outputs.build == 'false' || needs.implement-prd.result == 'success') && success()");
+    expect(publish?.if).toContain("(needs.gate.outputs.finishing == 'true' || needs.gate.outputs.build == 'false' || needs.implement-prd.result == 'success' || (needs.implement-prd.result == 'skipped' && needs.gate.outputs.approved != '')) && success()");
     expect(steps.find((s) => s.name === "Delete the rescue ref")).toBeUndefined();
   });
 
@@ -11503,6 +11546,7 @@ describe("update-branch.yml decides nothing in inline shell", () => {
     gate: [
       ["Set up Node for the gate", undefined],
       ["Install the package", INSTALL],
+      ["Resolve the loop's token", undefined],
       ["Refuse or claim the pull request", COMMAND("update-branch:gate")],
       ["Hand the gate's decision to the job", "glue"],
       ["Checkout PR head", undefined],

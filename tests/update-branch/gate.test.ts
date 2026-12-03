@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitHubError } from "../../engine/github.js";
 import type { GitHubReader } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
-import type { CommandIo, Token } from "../../shared/command-io.js";
+import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
 import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, REVIEW_LABEL, UPDATE_BRANCH_LABEL } from "../../shared/record.js";
 import { gate } from "../../update-branch/gate.js";
@@ -29,6 +29,7 @@ let made: ReturnType<typeof fakeWriters<Token>> | undefined;
 let asked: Limits | undefined;
 let reader: GitHubReader;
 let reads: ReturnType<typeof fakeReader>["reads"];
+let loopReads: ReturnType<typeof fakeReader>;
 let decided: unknown;
 let logged: string[];
 
@@ -37,6 +38,7 @@ beforeEach(() => {
   made = undefined;
   asked = undefined;
   ({ reader, reads } = fakeReader(github));
+  loopReads = fakeReader(github);
   decided = undefined;
   logged = [];
   vi.spyOn(console, "log").mockImplementation((line: unknown) => {
@@ -54,6 +56,9 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   OUTPUT_DIR: "/out",
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",
+  LOOP_TOKEN: "loop-token",
+  LOOP_TOKEN_SOURCE: "app",
+  AGENT_LOOP_LOGINS: "",
   PR_NUMBER: String(PR),
   BRANCH,
   PR_STATE: "open",
@@ -65,13 +70,14 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
 
 /** The CLI's half: the io, the call, and the log's last line however it ended. */
 const run = async (inputs: Inputs = INPUTS(), github_: GitHubReader = reader): Promise<void> => {
-  const io: CommandIo<(typeof COMMANDS)["update-branch:gate"]["outputs"]> = {
+  const io: LoopReadingIo<(typeof COMMANDS)["update-branch:gate"]["outputs"]> = {
     writers: (limits) => {
       asked = limits;
       made = fakeWriters(github, ["loop", "workflow"] as const, limits);
       return made.writers;
     },
     github: github_,
+    loopGithub: loopReads.reader,
     outputs: {
       writeJson: (name, value) => {
         expect(name).toBe("gate.json");
@@ -317,5 +323,58 @@ describe("update-branch:gate's decision", () => {
 
     expect(looked).toBe(3);
     expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+});
+
+/**
+ * #928: the grant on a pull request with a conflict resolution staged is an
+ * approval of it, read as `fix:gate` reads one: the run then pushes that
+ * resolution with no agent, and anything short of an approval stops the run,
+ * saying why, rather than run the agent it was meant to skip.
+ */
+describe("update-branch:gate on a staged conflict resolution", () => {
+  const STAGED = `refs/agent-staged/update-branch-${PR}`;
+  const SHOWN = "d".repeat(40);
+  const stopComment = { body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "github-actions[bot]", association: "NONE", createdAt: "2026-12-02T09:00:00Z" };
+
+  beforeEach(() => {
+    github.pullRequests.get(PR)?.labels.push(ALLOW_PROTECTED_LABEL);
+    github.branches.set(STAGED, SHOWN);
+    github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "maintainer" }]);
+    github.permissions.set("maintainer", "write");
+    github.discussion.set(PR, [stopComment]);
+  });
+
+  it("hands on the approved commit", async () => {
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true", approved: SHOWN });
+  });
+
+  it("reads who added the grant, when, and their permission, with the loop's token alone", async () => {
+    await run();
+
+    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "labelledAt", "permission"]));
+    expect(reads.map((r) => r.method)).not.toContain("permission");
+  });
+
+  it("stops where the grant was last added before the stop comment that showed the resolution", async () => {
+    github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T08:00:00Z", by: "maintainer" }]);
+
+    await expect(run()).rejects.toThrow(`was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`);
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+
+  it("stops where the gate was handed no loop token to read the labeller with", async () => {
+    await expect(run(INPUTS({ LOOP_TOKEN: "", LOOP_TOKEN_SOURCE: "" }))).rejects.toThrow("the loop's token was not minted for this run");
+  });
+
+  it("approves only the resolution's own staged ref, not a fix staged on the same pull request", async () => {
+    github.branches.delete(STAGED);
+    github.branches.set(`refs/agent-staged/fix-${PR}`, SHOWN);
+
+    await run();
+
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true" });
   });
 });

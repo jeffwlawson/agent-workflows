@@ -8,7 +8,7 @@ import type { CommitStatus, GitHubReader } from "../../engine/read.js";
 import type { Limits } from "../../engine/writer.js";
 import type { MergingCheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
-import { armDescription, LOOP_COMMITTER, MERGE_CONTEXT, readArmDescription, REVIEW_LABEL, UPDATE_BRANCH_LABEL, VERDICT_CONTEXT } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, armDescription, LOOP_COMMITTER, MERGE_CONTEXT, readArmDescription, REVIEW_LABEL, UPDATE_BRANCH_LABEL, VERDICT_CONTEXT } from "../../shared/record.js";
 import { publish } from "../../update-branch/publish.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
@@ -605,14 +605,28 @@ describe("update-branch:publish refuses a resolution it cannot trust, before its
     );
   });
 
-  it("pushes that resolution where the PR carries agent:allow-protected", async () => {
+  /** #903: the grant is used up by the push it allowed, so the next round's protected change on this PR is staged and shown. */
+  it("pushes that resolution where the PR carries agent:allow-protected, and takes the grant off once it lands", async () => {
     bundle();
     comment("Resolved.");
+    github.pullRequests.get(PR)?.labels.push(ALLOW_PROTECTED_LABEL);
     git = resolving({ [`${HEAD} ${MERGE}`]: [".claude/settings.json"], [`${BASE} ${MERGE}`]: [".claude/settings.json"] });
 
     await run(CONFLICTS({ ALLOW_PROTECTED: "true" }));
 
     expect(github.branches.get(BRANCH)).toBe(MERGE);
+    expect(writes().slice(0, 2)).toEqual(["loop pushRef", "workflow removeLabel"]);
+    expect(github.pullRequests.get(PR)?.labels).not.toContain(ALLOW_PROTECTED_LABEL);
+  });
+
+  /** A clean merge reads no grant, so it uses none up. */
+  it("leaves agent:allow-protected on after a clean merge", async () => {
+    github.pullRequests.get(PR)?.labels.push(ALLOW_PROTECTED_LABEL);
+
+    await run(INPUTS({ ALLOW_PROTECTED: "true" }));
+
+    expect(github.branches.get(BRANCH)).toBe(MERGE);
+    expect(github.pullRequests.get(PR)?.labels).toContain(ALLOW_PROTECTED_LABEL);
   });
 
   /** The base branch's own commits are not the agent's: only what the resolution brings is read for a skip. */
@@ -706,6 +720,6 @@ describe("update-branch:publish pushes under a lease", () => {
   it("asks for the writes it can make and no more", async () => {
     await run();
 
-    expect(asked).toEqual({ pushRef: 1, setCommitStatus: 2, comment: 2, removeLabel: 2, addLabel: 1 });
+    expect(asked).toEqual({ pushRef: 1, setCommitStatus: 2, comment: 2, removeLabel: 3, addLabel: 1 });
   });
 });

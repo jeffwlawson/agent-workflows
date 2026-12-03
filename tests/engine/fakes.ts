@@ -8,7 +8,7 @@
  * GitHub. A write past its limit is recorded as received, and refused before
  * it reaches the fake.
  */
-import { GitError, type BundleHead, type GitReader, type NewCommit } from "../../engine/git.js";
+import { GitError, type BundleHead, type GitReader, type LineCount, type NewCommit } from "../../engine/git.js";
 import { GitHubError, isServerError } from "../../engine/github.js";
 import {
   LABELLED_ISSUES_LIMIT,
@@ -134,7 +134,7 @@ export interface FakeGitHub {
   /** Every review posted, in order, with the pull request's node id and the commit it was posted on. */
   readonly reviews: FakeReview[];
   /** Per issue or pull request, each label added to it and when, oldest first. */
-  readonly labelled: Map<number, { readonly label: string; readonly at: string }[]>;
+  readonly labelled: Map<number, { readonly label: string; readonly at: string; readonly by?: string }[]>;
   /** Issues by number with a title, a body and a state: what a listing by label reads, and what `createIssue` adds to. */
   readonly filed: Map<number, FakeFiledIssue>;
   /** Per pull request, its review history, oldest first. A pull request not here has none. */
@@ -386,6 +386,10 @@ export const fakeReader = (github: FakeGitHub): { readonly reader: GitHubReader;
     labelledAt: async (number, label) => {
       reads.push({ method: "labelledAt", args: [number, label] });
       return (github.labelled.get(number) ?? []).filter((event) => event.label === label).map((event) => event.at);
+    },
+    labellers: async (number, label) => {
+      reads.push({ method: "labellers", args: [number, label] });
+      return (github.labelled.get(number) ?? []).filter((event) => event.label === label).map((event) => event.by ?? "");
     },
     conversationComments: async (number) => {
       reads.push({ method: "conversationComments", args: [number] });
@@ -771,6 +775,10 @@ export const fakeGit = (holds: {
   readonly commits?: Readonly<Record<string, readonly NewCommit[]>>;
   readonly changed?: Readonly<Record<string, readonly string[]>>;
   readonly files?: Readonly<Record<string, string>>;
+  /** The lines each path changes, by `<from> <to>`, every changed path counted 1 added and 0 removed where a test gives none. */
+  readonly counts?: Readonly<Record<string, readonly LineCount[]>>;
+  /** The patch, by `<from> <to>`, empty where a test gives none. */
+  readonly patches?: Readonly<Record<string, string>>;
 }): { readonly git: GitReader; readonly calls: readonly string[] } => {
   const calls: string[] = [];
   return {
@@ -791,6 +799,15 @@ export const fakeGit = (holds: {
       changedPaths: async (from, to, under) => {
         calls.push(`changedPaths ${from} ${to} ${under}`);
         return holds.changed?.[`${from} ${to}`] ?? [];
+      },
+      lineCounts: async (from, to, paths) => {
+        calls.push(`lineCounts ${from} ${to} ${paths.join(" ")}`);
+        const counted = holds.counts?.[`${from} ${to}`];
+        return counted === undefined ? paths.map((path) => ({ path, added: 1, removed: 0 })) : counted.filter((count) => paths.includes(count.path));
+      },
+      patch: async (from, to, paths) => {
+        calls.push(`patch ${from} ${to} ${paths.join(" ")}`);
+        return holds.patches?.[`${from} ${to}`] ?? "";
       },
       fileAt: async (commit, path) => {
         calls.push(`fileAt ${commit} ${path}`);

@@ -1,6 +1,7 @@
 import { fail, ghOutcome, git, isTrustedAuthor, type GhOutcome } from "./common.js";
 import { isWorkflowBot, type LoopAccounts } from "./loop-accounts.js";
 import { parseNameStatus } from "./diff-lines.js";
+import { withoutStagedSection } from "./record.js";
 import { isOutOfScopeNote, readOutOfScopeNote, type PostedNote } from "./fix-notes.js";
 import {
   isAgentConversationOutcome,
@@ -1411,11 +1412,16 @@ export const fetchPullRequestFeedback = (
   // prompt (#104). A comment no outcome is owed on carries none — there is
   // nothing for it to name — and the loop's own notes say why rather than
   // leaving the omission to be read as an oversight.
+  //
+  // A stop comment's staged section names protected paths and the label that
+  // lets them through, which no agent hears of (#903): cut out of every
+  // comment, the rest kept.
+  const bodyOf = (n: GqlComment): string => withoutStagedSection((n.body ?? "").trim());
   const renderedConversation = render(conversationNodes, (n, login) =>
     owedAnOutcome(n)
-      ? `**@${login}** · comment \`${n.id}\`\n${(n.body ?? "").trim()}`
+      ? `**@${login}** · comment \`${n.id}\`\n${bodyOf(n)}`
       : [
-          `**@${login}:**\n${(n.body ?? "").trim()}`,
+          `**@${login}:**\n${bodyOf(n)}`,
           ...(isWorkflowBot(login, accounts) ? [LOOP_NOTE] : []),
         ].join("\n\n"),
     accounts,

@@ -36,9 +36,9 @@ and `update-branch:merge` in the gate job and one ahead of `update-branch:prepar
 `implement-prd:bundle` in `implement-prd.yml`, which all three run by its path), the `uses:` ref of
 each caller in the two caller files
 of each of the two caller sets, and the `uses:` ref a reusable's step names a composite action in
-`.github/actions/` with (nine of those: `loop-token` once in each of `implement.yml`, `fix.yml`,
-`update-branch.yml` and `merge.yml`, twice in `implement-prd.yml` and three times in `review.yml`,
-so sixty-three pins in the eleven files). Fix's runner, update-branch's, implement's and implement-prd's carry no pin of their own: each
+`.github/actions/` with (eleven of those: `loop-token` once in each of `update-branch.yml` and
+`merge.yml`, twice in each of `implement.yml`, `fix.yml` and `implement-prd.yml`, and three times
+in `review.yml`, so sixty-five pins in the eleven files). Fix's runner, update-branch's, implement's and implement-prd's carry no pin of their own: each
 runs its job's early install's binary by its path, from the checkout, because `npm exec` finds an install under its `--prefix`
 only from that directory (#486's fix round). It
 runs from the `version` lifecycle script, which npm fires *after* the manifest is bumped and

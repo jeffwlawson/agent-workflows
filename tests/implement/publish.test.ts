@@ -2,13 +2,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BundleHead } from "../../engine/git.js";
+import { GitError, type BundleHead, type GitFetcher } from "../../engine/git.js";
 import type { Limits } from "../../engine/writer.js";
 import { publish } from "../../implement/publish.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { renderPullRequestFrame } from "../../shared/pr-frame.js";
 import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL } from "../../shared/record.js";
+import { INLINE_DIFF_LINES } from "../../shared/staging.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
 /**
@@ -48,6 +49,8 @@ let made: ReturnType<typeof fakeWriters<Token>> | undefined;
 let asked: Limits | undefined;
 let git: ReturnType<typeof fakeGit>;
 let log: ReturnType<typeof vi.spyOn>;
+/** Each fetch the fetcher made, as `<ref> <into>`. */
+let fetched: string[];
 
 const bundlePath = (): string => path.join(bundleDir, "branch.bundle");
 
@@ -68,6 +71,7 @@ beforeEach(() => {
   made = undefined;
   asked = undefined;
   git = holding();
+  fetched = [];
   log = vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
@@ -80,6 +84,7 @@ type Inputs = Parameters<typeof publish>[0];
 
 const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   ALLOW_PROTECTED: "false",
+  APPROVED: "",
   OUTPUT_DIR: path.join(root, "out"),
   GH_REPO: "o/r",
   GH_TOKEN: "workflow-token",
@@ -102,7 +107,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
 
 /** The CLI's half: the io, the call, and the log's last line however it ended. */
 const run = async (inputs: Inputs = INPUTS()): Promise<void> => {
-  const io: CheckoutIo<(typeof COMMANDS)["implement:publish"]["outputs"]> = {
+  const io: CheckoutIo<(typeof COMMANDS)["implement:publish"]["outputs"]> & { readonly fetcher: GitFetcher } = {
     writers: (limits) => {
       asked = limits;
       made = fakeWriters(github, ["loop", "workflow"] as const, limits);
@@ -110,6 +115,14 @@ const run = async (inputs: Inputs = INPUTS()): Promise<void> => {
     },
     github: fakeReader(github).reader,
     git: git.git,
+    fetcher: {
+      fetchRef: async (ref, into) => {
+        fetched.push(`${ref} ${into}`);
+        const tip = github.branches.get(ref);
+        if (tip === undefined) throw new GitError(`fatal: couldn't find remote ref ${ref}, by the fake`);
+        return tip;
+      },
+    },
     outputs: {
       writeJson: (name, value) => files.set(name, structuredClone(value)),
       writeText: (name, value) => files.set(name, value),
@@ -199,7 +212,7 @@ describe("implement:publish on a bundle that checks out", () => {
   it("asks for nothing beyond its limits", async () => {
     await run();
 
-    expect(asked).toEqual({ pushRef: 1, deleteRef: 1, openPullRequest: 1, addLabel: 1, comment: 1, removeLabel: 2 });
+    expect(asked).toEqual({ pushRef: 1, deleteRef: 2, openPullRequest: 1, addLabel: 1, comment: 1, removeLabel: 3 });
   });
 
   it("warns where the loop's token is the workflow's, since the label it adds then starts nothing", async () => {
@@ -228,37 +241,214 @@ describe("implement:publish on a bundle that checks out", () => {
 });
 
 /**
- * #891: the issue's permission for protected paths, carried onto the pull
- * request this run opened, so the review and fix rounds there may change what
- * the issue allowed, and onto no other.
+ * #903: `agent:allow-protected` is a grant for the one push it allowed. It is
+ * taken off the issue once that push lands, and never carried onto the pull
+ * request, whose fix rounds' protected changes are then staged like any other.
  */
-describe("implement:publish carries agent:allow-protected onto the PR it opened", () => {
-  it("pushes the protected change, and adds the label to the new PR before the review is asked for", async () => {
+describe("implement:publish uses up agent:allow-protected", () => {
+  it("pushes the protected change, takes the label off the issue, and puts none on the new PR", async () => {
     git = fakeGit({ bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] }, history: { [TIP]: [BASE, TIP] }, changed: { [`${BASE} ${TIP}`]: [".claude/settings.json"] } });
+    github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
 
     await run(INPUTS({ ALLOW_PROTECTED: "true" }));
 
     expect(github.branches.get(BRANCH)).toBe(TIP);
-    expect(writes()).toEqual(["loop pushRef", "loop openPullRequest", "workflow addLabel", "workflow comment", "loop removeLabel", "loop removeLabel", "loop addLabel"]);
-    expect(made?.writes[2]?.args).toEqual([1, ALLOW_PROTECTED_LABEL]);
-    expect(opened()?.labels).toEqual([ALLOW_PROTECTED_LABEL, REVIEW_LABEL]);
-    expect(asked).toEqual({ pushRef: 1, deleteRef: 1, openPullRequest: 1, addLabel: 2, comment: 1, removeLabel: 2 });
-  });
-
-  it("adds no label where the issue carried none", async () => {
-    await run();
-
+    expect(writes()).toEqual(["loop pushRef", "loop openPullRequest", "workflow removeLabel", "workflow comment", "loop removeLabel", "loop removeLabel", "loop addLabel"]);
+    expect(made?.writes[2]?.args).toEqual([ISSUE, ALLOW_PROTECTED_LABEL]);
+    expect(github.issueLabels.get(ISSUE)).toEqual([]);
     expect(opened()?.labels).toEqual([REVIEW_LABEL]);
   });
 
-  it("warns, and still asks for the review, where the label cannot be added", async () => {
-    github.fails = (write) => write.type === "addLabel" && write.token === "workflow";
+  it("takes nothing off where the issue carried no grant", async () => {
+    await run();
+
+    expect(writes()).not.toContain("workflow removeLabel");
+  });
+
+  it("warns, and still asks for the review, where the label cannot be taken off", async () => {
+    github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
+    github.fails = (write) => write.type === "removeLabel" && write.token === "workflow";
 
     await run(INPUTS({ ALLOW_PROTECTED: "true" }));
 
-    expect(opened()?.labels).toEqual([REVIEW_LABEL]);
-    expect(warnings()[0]).toMatch(/^::warning::Could not add `agent:allow-protected` to PR #1; add it by hand/);
+    expect(warnings()[0]).toMatch(/^::warning::Could not take `agent:allow-protected` off #12, which its push used; take it off by hand/);
     expect(files.get("published.json")).toMatchObject({ requested: true });
+  });
+});
+
+/**
+ * #903: without the grant, a bundle every other check passes but which
+ * changes a protected path is staged on `refs/agent-staged/issue-<n>`, and
+ * recorded for the stop comment, never pushed to the branch.
+ */
+describe("implement:publish stages a refused protected change", () => {
+  const STAGED = `refs/agent-staged/issue-${ISSUE}`;
+  const protectedBundle = (over: Partial<Parameters<typeof fakeGit>[0]> = {}) =>
+    fakeGit({
+      bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] },
+      history: { [TIP]: [BASE, TIP] },
+      changed: { [`${BASE} ${TIP}`]: ["src/a.ts", ".github/workflows/agent-issue.yml"] },
+      counts: { [`${BASE} ${TIP}`]: [{ path: ".github/workflows/agent-issue.yml", added: 1, removed: 1 }] },
+      patches: { [`${BASE} ${TIP}`]: "-uses: x@1\n+uses: x@2\n" },
+      ...over,
+    });
+
+  it("pushes the tip to the staged ref alone, records it with its line counts and diff, and stops saying so", async () => {
+    git = protectedBundle();
+
+    await expect(run()).rejects.toThrow(
+      "The agent's commits change protected paths, `.github/workflows/agent-issue.yml`, so nothing was pushed. The change is staged for approval, as said below.",
+    );
+
+    expect(writes()).toEqual(["loop pushRef"]);
+    expect(made?.writes[0]?.args).toEqual([{ ref: STAGED, commit: TIP, lease: { absent: true } }]);
+    expect(github.branches.get(STAGED)).toBe(TIP);
+    expect(github.branches.has(BRANCH)).toBe(false);
+    expect(asked).toEqual({ pushRef: 1 });
+    expect(files.get("published.json")).toEqual({
+      pushed: false,
+      requested: false,
+      staged: { sha: TIP, ref: STAGED, files: [{ path: ".github/workflows/agent-issue.yml", added: 1, removed: 1 }], diff: "-uses: x@1\n+uses: x@2\n" },
+    });
+  });
+
+  it("replaces an earlier staged change, leased on it, and records which", async () => {
+    git = protectedBundle();
+    github.branches.set(STAGED, LEFT);
+
+    await expect(run()).rejects.toThrow("The change is staged for approval");
+
+    expect(made?.writes[0]?.args).toEqual([{ ref: STAGED, commit: TIP, lease: { tip: LEFT } }]);
+    expect(files.get("published.json")).toMatchObject({ staged: { sha: TIP, replaced: LEFT } });
+  });
+
+  it(`leaves the diff out above ${INLINE_DIFF_LINES} changed lines, for the compare link to show`, async () => {
+    git = protectedBundle({ counts: { [`${BASE} ${TIP}`]: [{ path: ".github/workflows/agent-issue.yml", added: INLINE_DIFF_LINES, removed: 1 }] } });
+
+    await expect(run()).rejects.toThrow("The change is staged for approval");
+
+    const staged = (files.get("published.json") as { staged: Record<string, unknown> }).staged;
+    expect(staged["diff"]).toBeUndefined();
+    expect(git.calls.some((call) => call.startsWith("patch "))).toBe(false);
+  });
+
+  it("says the change could not be staged either where the push is refused", async () => {
+    git = protectedBundle();
+    github.fails = (write) => write.type === "pushRef";
+
+    await expect(run()).rejects.toThrow(
+      "The agent's commits change protected paths, `.github/workflows/agent-issue.yml`, so nothing was pushed. It could not be staged for approval either: GitHub refused the push to `refs/agent-staged/issue-12`.",
+    );
+    expect(files.get("published.json")).toEqual({ pushed: false, requested: false });
+  });
+
+  it("stages nothing that another check refuses", async () => {
+    git = protectedBundle({
+      commits: { [TIP]: [{ sha: TIP, message: "test\n", added: [{ path: "tests/test_widget.py", lines: [{ line: 4, text: "@pytest.mark.skip" }] }] }] },
+    });
+
+    await expect(run()).rejects.toThrow("The agent's commits skip tests unconditionally");
+    expect(made).toBeUndefined();
+  });
+});
+
+/**
+ * #903: an approval. The gate found the commit the stop comment showed on the
+ * staged ref, so no agent ran and nothing was handed over: publish fetches that
+ * commit, checks it but for the protected paths, pushes exactly it, and carries
+ * on as the run that staged it would have.
+ */
+/** #903: a later run on the item that finishes leaves a staged change and its commit untouched. */
+describe("implement:publish leaves a staged change alone", () => {
+  it("pushes, opens the PR and deletes the rescue on a run with an agent, never touching the staged ref", async () => {
+    const staged = `refs/agent-staged/issue-${ISSUE}`;
+    github.branches.set(staged, LEFT);
+    github.branches.set(RESCUE, RESCUED);
+
+    await run();
+
+    expect(github.branches.get(staged)).toBe(LEFT);
+    expect(github.branches.has(RESCUE)).toBe(false);
+    expect((made?.writes ?? []).flatMap((w) => w.args).some((arg) => JSON.stringify(arg).includes(staged))).toBe(false);
+  });
+});
+
+describe("implement:publish on an approval", () => {
+  const STAGED = `refs/agent-staged/issue-${ISSUE}`;
+  const approving = (over: Partial<Inputs> = {}) => INPUTS({ APPROVED: TIP, ALLOW_PROTECTED: "true", ...over });
+
+  beforeEach(() => {
+    fs.rmSync(bundlePath());
+    github.branches.set(STAGED, TIP);
+    github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, ALLOW_PROTECTED_LABEL]);
+    git = fakeGit({ history: { [TIP]: [BASE, TIP] } });
+  });
+
+  it("pushes the staged commit, opens the PR, uses up the grant, deletes the staged ref and asks for the review, reading no bundle", async () => {
+    await run(approving());
+
+    expect(fetched).toEqual([`${STAGED} refs/staged/issue-${ISSUE}`]);
+    expect(git.calls).toEqual([`newCommits ${TIP} ${BASE}`]);
+    expect(github.branches.get(BRANCH)).toBe(TIP);
+    expect(github.branches.has(STAGED)).toBe(false);
+    expect(writes()).toEqual([
+      "loop pushRef",
+      "loop openPullRequest",
+      "workflow removeLabel",
+      "loop deleteRef",
+      "workflow comment",
+      "loop removeLabel",
+      "loop removeLabel",
+      "loop addLabel",
+    ]);
+    expect(github.issueLabels.get(ISSUE)).toEqual([]);
+    expect(opened()?.labels).toEqual([REVIEW_LABEL]);
+    expect(files.get("published.json")).toEqual({ pushed: true, head: TIP, pr: 1, requested: true });
+  });
+
+  it("refuses, pushing nothing, where the staged ref no longer holds the approved commit, even where a later rescue does", async () => {
+    github.branches.set(STAGED, LEFT);
+    github.branches.set(RESCUE, TIP);
+
+    await expect(run(approving())).rejects.toThrow(
+      `\`${STAGED}\` holds commit \`${LEFT.slice(0, 7)}\`, not \`${TIP.slice(0, 7)}\`, the one approved, so nothing was pushed.`,
+    );
+    expect(made).toBeUndefined();
+    expect(github.branches.has(BRANCH)).toBe(false);
+  });
+
+  it("refuses, pushing nothing, where the branch was pushed to since staging", async () => {
+    github.branches.set(BRANCH, LEFT);
+
+    await expect(run(approving({ BRANCH_TIP: LEFT }))).rejects.toThrow(`\`${BRANCH}\` was pushed to since the protected change was staged`);
+    expect(made).toBeUndefined();
+    expect(github.branches.get(BRANCH)).toBe(LEFT);
+  });
+
+  it("still refuses a staged commit another check refuses", async () => {
+    git = fakeGit({
+      history: { [TIP]: [BASE, TIP] },
+      commits: { [TIP]: [{ sha: TIP, message: "Fixes #99\n", added: [] }] },
+    });
+
+    await expect(run(approving())).rejects.toThrow("The agent's commit messages close issues this pull request does not");
+    expect(made).toBeUndefined();
+  });
+
+  it("leaves a rescue that holds anything but the approved commit", async () => {
+    github.branches.set(RESCUE, RESCUED);
+
+    await run(approving());
+
+    expect(github.branches.get(RESCUE)).toBe(RESCUED);
+  });
+
+  it("deletes a rescue that holds the approved commit", async () => {
+    github.branches.set(RESCUE, TIP);
+
+    await run(approving());
+
+    expect(github.branches.has(RESCUE)).toBe(false);
   });
 });
 
@@ -415,15 +605,6 @@ describe("implement:publish's bundle check", () => {
     git = holding({ [TIP]: [TIP] });
 
     await refuses("The agent's commits don't build on `main` as this run found it, so nothing was pushed.");
-  });
-
-  /** #891: without the issue's permission, a change to a protected path is pushed nowhere, and the refusal names where to add it. */
-  it("refuses a bundle changing a protected path where the issue carries no agent:allow-protected", async () => {
-    git = fakeGit({ bundles: { [bundlePath()]: [{ ref: `refs/heads/${BRANCH}`, commit: TIP }] }, history: { [TIP]: [BASE, TIP] }, changed: { [`${BASE} ${TIP}`]: [".github/workflows/release.yml"] } });
-
-    await refuses(
-      `The agent's commits change protected paths, \`.github/workflows/release.yml\`, so nothing was pushed. A change under \`.github/workflows/\`, \`.github/actions/\` or \`.claude/\` runs outside the agent's sandbox, so it is pushed only where a maintainer added \`${ALLOW_PROTECTED_LABEL}\` to #${ISSUE}.`,
-    );
   });
 
   it("refuses a bundle adding an unconditional skip, whatever the issue allows", async () => {

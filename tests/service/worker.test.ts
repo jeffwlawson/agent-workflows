@@ -1012,6 +1012,19 @@ const FIX_ORDINARY: Readonly<Partial<Record<Subcommand, Canned>>> = {
 const tokensIn = (env: Readonly<Record<string, string>>): readonly string[] =>
   Object.values(env).filter((value) => /^(read|write|push)-token-/.test(value));
 
+/** #903: an approval on a pull request runs no agent, and publish pushes the approved commit. */
+describe("the worker's fix job, on an approval", () => {
+  it("runs no agent: the gate, then publish in a checkout of its own and conclude, each told the approved commit", async () => {
+    const shown = "d".repeat(40);
+    const s = setup({ ...FIX_ORDINARY, "fix:gate": { files: { "gate.json": { proceed: "true", allowProtected: "true", approved: shown } } } });
+    await runJob(FIX_JOB, s.edges);
+
+    expect(s.events).toEqual(["write token", "fix:gate", "push token", "checkout", "fix:publish", "fix:conclude"]);
+    expect(s.env("fix:publish")).toMatchObject({ APPROVED: shown, AGENT_RESULT: "skipped" });
+    expect(s.env("fix:conclude")).toMatchObject({ APPROVED: shown, AGENT_RESULT: "skipped", PUBLISH_OUTCOME: "success" });
+  });
+});
+
 /**
  * A fix job, run as `fix.yml` runs one (spec §9): the gate, the agent's job,
  * the publish job, and conclude, each command told what the reusable tells it.
@@ -1043,7 +1056,9 @@ describe("the worker's fix job, on a round that goes ahead", () => {
     await runJob(FIX_JOB, s.edges);
 
     expect(s.asked).toEqual(["write", "read", "read", "push"]);
-    expect(tokensIn(s.env("fix:gate"))).toEqual(["write-token-1"]);
+    // The App's write token, read with as the loop's too (#903): who approved a staged change.
+    expect(tokensIn(s.env("fix:gate"))).toEqual(["write-token-1", "write-token-1"]);
+    expect(s.env("fix:gate")).toMatchObject({ GH_TOKEN: "write-token-1", LOOP_TOKEN: "write-token-1", LOOP_TOKEN_SOURCE: "app" });
     expect(tokensIn(s.env("fix:prepare"))).toEqual(["read-token-2"]);
     expect(tokensIn(s.env("fix"))).toEqual(["read-token-3"]);
     expect(tokensIn(s.env("fix:bundle"))).toEqual([]);
@@ -1899,6 +1914,35 @@ const IMPLEMENT_ORDINARY: Readonly<Partial<Record<Subcommand, Canned>>> = {
 };
 
 /**
+ * #903: an approval. The gate hands on the staged commit a person approved,
+ * so the agent's job is skipped, as `implement.yml` skips it, and publish
+ * pushes that commit, told it as `APPROVED`, with conclude told so too.
+ */
+describe("the worker's implement job, on an approval", () => {
+  const SHOWN = "d".repeat(40);
+  const APPROVING: Readonly<Partial<Record<Subcommand, Canned>>> = {
+    ...IMPLEMENT_ORDINARY,
+    "implement:gate": { files: { "gate.json": { proceed: "true", allowProtected: "true", approved: SHOWN, branch: BRANCH, base: BASE, tip: "" } } },
+  };
+
+  it("runs no agent: the gate, then publish in a checkout of its own and conclude", async () => {
+    const s = setup(APPROVING);
+    await runJob(IMPLEMENT_JOB, s.edges);
+
+    expect(s.events).toEqual(["write token", "implement:gate", "push token", "checkout", "implement:publish", "implement:conclude"]);
+    expect(s.env("implement:publish")).toMatchObject({ APPROVED: SHOWN, ALLOW_PROTECTED: "true" });
+    expect(s.env("implement:conclude")).toMatchObject({ APPROVED: SHOWN, AGENT_RESULT: "skipped", PUBLISH_OUTCOME: "success" });
+  });
+
+  it("tells publish no approval on a run with an agent", async () => {
+    const s = setup(IMPLEMENT_ORDINARY);
+    await runJob(IMPLEMENT_JOB, s.edges);
+
+    expect(s.env("implement:publish")["APPROVED"] ?? "").toBe("");
+  });
+});
+
+/**
  * An implement job, run as `implement.yml` runs one (spec §6): the gate job;
  * the agent's job where the gate claimed the run; and the publish job, with
  * publish only where the agent's job succeeded and conclude always, each
@@ -1931,7 +1975,9 @@ describe("the worker's implement job, on a run that goes ahead", () => {
     await runJob(IMPLEMENT_JOB, s.edges);
 
     expect(s.asked).toEqual(["write", "read", "read", "push"]);
-    expect(tokensIn(s.env("implement:gate"))).toEqual(["write-token-1"]);
+    // The App's write token, read with as the loop's too (#903): who approved a staged change.
+    expect(tokensIn(s.env("implement:gate"))).toEqual(["write-token-1", "write-token-1"]);
+    expect(s.env("implement:gate")).toMatchObject({ GH_TOKEN: "write-token-1", LOOP_TOKEN: "write-token-1", LOOP_TOKEN_SOURCE: "app" });
     // The agent's job's read token, which it fetches the rescue with (#270).
     expect(tokensIn(s.env("implement:prepare"))).toEqual(["read-token-2"]);
     expect(tokensIn(s.env("implement"))).toEqual(["read-token-3"]);

@@ -587,6 +587,7 @@ const FIX_PUBLISH = {
     AGENT_RESULT: { required: true, accepts: RESULTS },
     CHECKOUT: REQUIRED,
     ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
+    APPROVED: EMPTY,
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
     ...SERVER,
@@ -832,6 +833,7 @@ const IMPLEMENT_PUBLISH = {
     RUN_URL: REQUIRED,
     CHECKOUT: REQUIRED,
     ALLOW_PROTECTED: { required: true, accepts: ["true", "false"] },
+    APPROVED: EMPTY,
     HEAD_WAIT_SECONDS: { required: false, default: "60" },
     HEAD_POLL_SECONDS: { required: false, default: "5" },
     BUNDLE_DIR: readsFromCommand("implement:bundle", IMPLEMENT_BUNDLE, {
@@ -1265,6 +1267,8 @@ export const COMMANDS = {
   "fix:gate": {
     inputs: {
       ...EVERY_SUBCOMMAND,
+      ...LOOP_IF_MINTED,
+      ...LOOP_ACCOUNTS,
       PR_NUMBER: REQUIRED,
       BRANCH: REQUIRED,
       HEAD_SHA: REQUIRED,
@@ -1289,6 +1293,7 @@ export const COMMANDS = {
       HEAD_SHA: REQUIRED,
       RESCUE_REF: REQUIRED,
       CHECKOUT: REQUIRED,
+      APPROVED: EMPTY,
       REFUSED: { required: false, default: "", accepts: ["true", "false"] },
       GATE_RESULT: { required: true, accepts: RESULTS },
       GATE_REASON: EMPTY,
@@ -1336,6 +1341,8 @@ export const COMMANDS = {
   "implement:gate": {
     inputs: {
       ...EVERY_SUBCOMMAND,
+      ...LOOP_IF_MINTED,
+      ...LOOP_ACCOUNTS,
       ISSUE_NUMBER: REQUIRED,
       ISSUE_TITLE: REQUIRED,
       ISSUE_STATE: REQUIRED,
@@ -1360,6 +1367,7 @@ export const COMMANDS = {
       CHECKOUT: REQUIRED,
       BRANCH: EMPTY,
       BASE_SHA: EMPTY,
+      APPROVED: EMPTY,
       REFUSED: { required: false, default: "", accepts: ["true", "false"] },
       GATE_RESULT: { required: true, accepts: RESULTS },
       GATE_REASON: EMPTY,

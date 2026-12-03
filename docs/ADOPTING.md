@@ -657,7 +657,7 @@ has is a **column**:
 | `agent:implement` on a PRD parent | **cursor** | each run, as it ends, and put back by review's advance when a slice round on the PRD PR ends on an approval, which never happens after the final review |
 | `agent:follow-ups` on a pull request | **marker, removed on success** | the filing run, on any run that reached a verdict — or you, to opt out |
 | `agent:merge` on a pull request | **armed until merged or disarmed** | the merge; a disarm, where the head gained anything but a clean merge of its base; a refusal or a stopped run; or you, to take the decision back |
-| `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission, which no run takes off** | you; the loop only copies it from an issue onto the pull request `implement` opens for it (*Letting the agent change workflows*, below) |
+| `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission for one push** | you, and it starts nothing alone; `implement`, `fix` and `update-branch` (for a resolution) take it off once the push it allowed lands, and with it then the trigger label approves a staged change (*Letting the agent change workflows*, below) |
 
 **Fill the column in when you add a label.** Written as prose this said "consumed on entry, except
 on a PRD parent, and also except for the marker" — which is read as "consumed on entry", and the
@@ -840,10 +840,34 @@ gh label create "needs-triage"     --color D93F0B --description "Maintainer need
 ### Letting the agent change workflows: `agent:allow-protected`
 
 An agent's push that changes `.github/workflows/`, `.github/actions/` or `.claude/` is refused
-before anything is written, unless this label is on where the run reads it. Those paths run outside
-the agent's sandbox: a workflow with your secrets on its next event, an action inside one, and the
-hooks in `.claude/settings.json` that Claude Code runs in the next `review` or `fix`. The refusal
-names each path and the label, and `agent:blocked` goes on as for any failed run.
+before anything is written to the branch, unless this label is on where the run reads it. Those
+paths run outside the agent's sandbox: a workflow with your secrets on its next event, an action
+inside one, and the hooks in `.claude/settings.json` that Claude Code runs in the next `review` or
+`fix`. The agent itself is never told about any of this: it makes the change the task needs, and the
+rule applies only when its commits are published.
+
+**The refused change is staged for your approval** (#903), for `implement` and `fix`. Its commit
+goes on a ref of its own, `refs/agent-staged/issue-<n>` or `refs/agent-staged/fix-<pr>`, where no
+workflow fires, and the stop comment shows it: every protected file with its lines added and
+removed, the diff itself when it is at most 100 changed lines, and a link to GitHub's compare view
+for a change of any size. `agent:blocked` goes on as for any stopped run.
+
+- **To approve it, add `agent:allow-protected`, then the trigger label** (`agent:implement` on the
+  issue, `agent:fix` on the pull request). The label alone starts nothing; the trigger does. The
+  run then **runs no agent**: it pushes exactly the commit the stop comment showed, under the usual
+  checks but the protected one, and carries on as the stopped run would have: `implement` opens the
+  draft pull request and asks for its review, `fix` asks for the re-review. It refuses, pushing
+  nothing, if the branch moved since the change was staged, or if the staged ref no longer holds
+  the commit shown. Only a person with write access can approve: a label the loop's App or an
+  account without write access added is refused, saying so. Only the loop's own stop comment
+  counts as showing the change: the same marker in another bot's comment is not one.
+- **To decline it, do nothing.** Adding the trigger label without `agent:allow-protected` runs the
+  agent again, and a protected change it makes is staged in place of the old one; the new stop
+  comment says which it replaced, and an approval is always of the latest change shown. A staged
+  ref is yours to delete otherwise (`git push origin :refs/agent-staged/<name>`), as a rescue is.
+
+`update-branch` and `implement-prd` stage nothing yet: their refusal names each path and the label,
+and adding the label then the trigger runs the agent again with the permission.
 
 ```bash
 gh label create "agent:allow-protected" --color B60205 --description "A maintainer lets the agent change .github/workflows, .github/actions or .claude here."
@@ -851,17 +875,22 @@ gh label create "agent:allow-protected" --color B60205 --description "A maintain
 
 - **Where it is read.** By the gate, as the run is claimed, out of the agent's reach: on the
   **issue** for `implement`; on the **sub-issue** being built, or on the **PRD** for every slice, for
-  `implement-prd`; on the **pull request** for `fix` and `update-branch`. Add it where you want the
-  permission, before the run's label.
-- **What carries it on.** Where the issue carried it, `implement` adds it to the pull request it
-  opens, so that pull request's automatic `review` → `fix` rounds may change the same paths. It is
-  never copied onto a pull request the run did not open, and `implement-prd` never copies a
-  sub-issue's onto the PRD PR: a slice's permission is that slice's.
+  `implement-prd`; on the **pull request** for `fix` and `update-branch`. Added before the run's
+  label with nothing staged, it is a **pre-grant**: that run's protected change is pushed at
+  publish, for a change you know up front needs it, such as a pin bump.
+- **It is used up.** `implement`, `fix` and `update-branch` (for a resolution of conflicts) take it
+  off the issue or pull request once the push it allowed lands, an approval's or a pre-granted
+  run's, so the next protected change there is staged and shown again. `implement-prd` takes it off
+  nothing: on the PRD it is a standing grant for every slice, by design, and a sub-issue's covers
+  its one slice, which lands once. Nothing copies it: `implement` does not put it on the pull
+  request it opens, whose `fix` rounds stage their protected changes like any other, and
+  `implement-prd` never copies a sub-issue's onto the PRD PR. Add it to a pull request by hand to
+  pre-grant its next run.
 - **A merge of the base is not the agent's change.** `update-branch` counts a protected path only
   where its resolution differs from both the pull request's head and the base it merged, so a
   workflow your base branch changed comes in without the label.
-- **No run adds it otherwise or takes it off**, and `doctor` demands none of it: without it the
-  loop refuses the push, which is the safe default. `init` creates and recolours it, and the
+- **No run adds it**, and `doctor` demands none of it: without it the loop refuses the push, which
+  is the safe default. `init` creates and recolours it, and the
   service's dispatcher converges it on every repository it serves.
 - **A rescue is not a push.** A stopped run's commits are saved whatever they change, on a ref
   under `refs/agent-rescue/` (`refs/agent-rescue/fix-<pr>`, `issue-<n>` or `prd-<parent>`), and

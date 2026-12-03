@@ -1,4 +1,4 @@
-import { fitted, type Cleaned } from "../shared/clean.js";
+import { BODY_LIMIT, fitted, type Cleaned } from "../shared/clean.js";
 import * as path from "node:path";
 import type { GitFetcher } from "../engine/git.js";
 import { GitHubError } from "../engine/github.js";
@@ -11,8 +11,9 @@ import { COMMANDS, type DirectoryFiles, type DirectoryInput } from "../shared/co
 import type { InputValues } from "../shared/env.js";
 import { choice, count, json, matching, object, optional, readDirectory, text, type FileParsers, type HandOver, type Parser, type ReadOptions, NO_TEXT } from "../shared/hand-over.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
-import { BLOCKED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
+import { BLOCKED_LABEL, IMPLEMENT_LABEL, issueStagedRef, REVIEW_LABEL, USAGE_LIMIT } from "../shared/record.js";
 import { checkRescueRef, keepSetAside, rescueCompareUrl, rescueHowTo, savedOn, unpushedButKept, unsavedForSecret } from "../shared/rescue.js";
+import { STAGED_STOP, stagedParser, stagedSection } from "../shared/staging.js";
 import { limitEnding } from "../shared/usage-limit.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
 
@@ -85,6 +86,7 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
         head: optional(matching(/[0-9a-f]{40}/, "a full commit id")),
         pr: optional(count({ min: 1, max: 9_999_999_999 })),
         requested: FLAG,
+        staged: stagedParser(issueStagedRef(issue)),
       }),
     ),
     "failure_reason.txt": text,
@@ -141,9 +143,24 @@ export const conclude = async (inputs: Inputs, io: Io): Promise<void> => {
     );
     return;
   }
+  // A protected change publish staged for approval (#903), shown in a section
+  // under the opening, with publish's reason, how to approve it and the marker
+  // the gate reads it from. The opening says only that it waits: the section
+  // is cut out of every comment an agent is handed, and the rest is not.
+  const staged = state?.staged;
+  const shown =
+    staged === undefined
+      ? ""
+      : `\n${stagedSection({
+          reason,
+          staged,
+          trigger: IMPLEMENT_LABEL,
+          then: "opens the draft pull request and asks for its review",
+          ...withCompare(rescueCompareUrl(inputs.GITHUB_SERVER_URL, inputs.GITHUB_REPOSITORY, inputs.BASE_SHA, staged.sha)),
+        })}\n`;
   const comment =
     limited === undefined
-      ? fitted((part) => failureComment(inputs, part(reason as Cleaned), retryOf(ending.kind === "undecided", state?.pr, saved, inputs.RESCUE_REF)))
+      ? fitted((part) => failureComment(inputs, part((staged === undefined ? reason : STAGED_STOP) as Cleaned), retryOf(ending.kind === "undecided", state?.pr, saved, inputs.RESCUE_REF)), BODY_LIMIT - shown.length) + shown
       : USAGE_LIMIT.waits(IMPLEMENT_LABEL, limited.until, inputs.RUN_URL);
   await tolerated(`Could not post the failure comment on #${issue}.`, () => workflow.comment(issue, comment));
   if (ending.kind === "stopped") await removeTrigger(issue, workflow);
@@ -174,8 +191,12 @@ const endingOf = (inputs: Inputs): Ending => {
   // `REFUSED` is empty where the gate died, or was cancelled, before it
   // decided: whether this run was ever the issue's is not known.
   const kind = inputs.REFUSED === "false" ? "stopped" : "undecided";
-  const steps = [inputs.MINT_OUTCOME, inputs.DOWNLOAD_OUTCOME, inputs.PUBLISH_OUTCOME];
-  if (kind === "stopped" && inputs.GATE_RESULT === "success" && inputs.AGENT_RESULT === "success" && steps.every((s) => s === "success")) {
+  // An approval (#903) runs no agent and fetches no hand-over: its agent's
+  // job and its download are skipped, which is how it goes well.
+  const approving = inputs.APPROVED !== "";
+  const agent = approving ? "skipped" : "success";
+  const steps = [inputs.MINT_OUTCOME, ...(approving ? [] : [inputs.DOWNLOAD_OUTCOME]), inputs.PUBLISH_OUTCOME];
+  if (kind === "stopped" && inputs.GATE_RESULT === "success" && inputs.AGENT_RESULT === agent && steps.every((s) => s === "success")) {
     return { kind: "finished" };
   }
 
@@ -240,6 +261,9 @@ const readEach = <F extends DirectoryFiles, const P extends FileParsers<F>>(
     return {};
   }
 };
+
+/** `{ compare }` where there is a link, and nothing otherwise. */
+const withCompare = (compare: string | undefined): { compare?: string } => (compare === undefined ? {} : { compare });
 
 /** A file of a directory read on its own, by another call. */
 const SKIPPED: Parser<undefined> = () => undefined;

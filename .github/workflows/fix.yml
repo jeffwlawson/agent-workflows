@@ -167,6 +167,10 @@ jobs:
       # `false`: the permission publish holds a push that changes a
       # protected path to, read by the gate, where the agent cannot reach.
       allow-protected: ${{ steps.state.outputs.allowProtected }}
+      # The staged protected change a person approved (#903), empty where
+      # there is none: where set, no agent runs, and publish pushes exactly
+      # that commit.
+      approved: ${{ steps.state.outputs.approved }}
       started: ${{ steps.clock.outputs.started }}
       # The sentence `fix:gate` failed with, where it failed after claiming
       # the run (the probe), for `fix:conclude`'s failure comment: its reason
@@ -198,6 +202,23 @@ jobs:
           scope: "@jeffwlawson"
           package-manager-cache: false
 
+      # The loop's token (#903), minted here for one read: who added
+      # `agent:allow-protected` where a protected change is staged, and their
+      # permission, which the gate reads with it as `merge:gate` reads its
+      # labeller's, since whether the workflow token may ask is #77's open
+      # question. The gate writes nothing with it, and this job runs no agent.
+      # `continue-on-error`, so a mint that fails stops only an approval,
+      # which the gate then refuses, saying why, never the run itself.
+      - name: Resolve the loop's token
+        id: token
+        continue-on-error: true
+        uses: jeffwlawson/agent-workflows/.github/actions/loop-token@v0.9.21
+        with:
+          app-id: ${{ secrets.AGENT_APP_ID }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          agent-pat: ${{ secrets.AGENT_PAT }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       # Everything this job settles before the agent's job, as one command
       # (#470): the pre-flight, which refuses a closed or merged pull request,
       # a branch that is gone, and a live head it cannot read or that is not
@@ -222,6 +243,9 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OUTPUT_DIR: ${{ runner.temp }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Read with, never written with: empty where the mint failed.
+          LOOP_TOKEN: ${{ steps.token.outputs.token }}
+          LOOP_TOKEN_SOURCE: ${{ steps.token.outputs.source }}
         # `npm exec --prefix` rather than a bare `npx`: see the long note on
         # the runner step below.
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.21 -- agent-workflows fix:gate
@@ -264,7 +288,9 @@ jobs:
 
   fix:
     needs: gate
-    if: vars.AGENT_ORCHESTRATOR != 'service' && needs.gate.outputs.refused == 'false'
+    # Not on an approval (#903): the change is already made and shown, and
+    # publish pushes it with no agent.
+    if: vars.AGENT_ORCHESTRATOR != 'service' && needs.gate.outputs.refused == 'false' && needs.gate.outputs.approved == ''
     runs-on: ubuntu-latest
     # The repository variable `AGENT_TIMEOUT_MINUTES` where it is set (#220),
     # shared by the four jobs that run an agent to write code, and 30 where it
@@ -845,7 +871,7 @@ jobs:
       # finished.
       - name: Fetch what the agent handed over
         id: fetch
-        if: always() && needs.gate.outputs.refused == 'false'
+        if: always() && needs.gate.outputs.refused == 'false' && needs.gate.outputs.approved == ''
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -876,8 +902,11 @@ jobs:
       # the checkout.
       - name: Publish the fix
         id: publish
+        # On an approval (#903) the agent's job is skipped, and publish pushes
+        # the approved commit.
         if: >-
-          always() && steps.token.outcome == 'success' && needs.fix.result != 'skipped' &&
+          always() && steps.token.outcome == 'success' &&
+          (needs.fix.result != 'skipped' || needs.gate.outputs.approved != '') &&
           (needs.fix.result != 'success' || !cancelled())
         working-directory: ${{ runner.temp }}
         env:
@@ -892,6 +921,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AGENT_RESULT: ${{ needs.fix.result }}
           ALLOW_PROTECTED: ${{ needs.gate.outputs.allow-protected }}
+          APPROVED: ${{ needs.gate.outputs.approved }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.21 -- agent-workflows fix:publish
 
       # Every other ending, and the label however the run ended (#469): a
@@ -937,6 +967,7 @@ jobs:
           MINT_OUTCOME: ${{ steps.token.outcome }}
           DOWNLOAD_OUTCOME: ${{ steps.fetch.outcome }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          APPROVED: ${{ needs.gate.outputs.approved }}
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.21 -- agent-workflows fix:conclude
 
       # Every write the two commands made, one line each as it landed, and a

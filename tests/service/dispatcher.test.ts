@@ -715,6 +715,19 @@ describe("the labels the dispatcher routes", () => {
     expect(set.deadline).toBe(new Date(START.getTime() + (45 + MARGIN) * MINUTE_MS).toISOString());
   });
 
+  /**
+   * #903: `agent:allow-protected` is a flag and starts nothing, so adding it
+   * and then a trigger label, as an approval does, starts the one job the
+   * trigger asks for.
+   */
+  it("starts no job for agent:allow-protected, so the flag and a trigger together start one", async () => {
+    const s = setup();
+    const result = await deliver(s, labelled({ label: "agent:allow-protected" }));
+
+    expect(result.outcome).toMatch(/`agent:allow-protected` is not a label this release's service answers/);
+    expect(s.posted).toEqual([]);
+  });
+
   it("ignores a label that names an inherited property, not a kind", async () => {
     const s = setup();
     const result = await deliver(s, labelled({ label: "constructor" }));

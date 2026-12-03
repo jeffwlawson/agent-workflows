@@ -13,6 +13,7 @@ import { waitForHead } from "../shared/head-wait.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
 import { armOn } from "../shared/merge-arm.js";
 import { armDescription, LOOP_COMMITTER, MERGE_CONTEXT, REVIEW_LABEL, UPDATE_BRANCH_LABEL, VERDICT_CONTEXT } from "../shared/record.js";
+import { useUpGrant } from "../shared/staging.js";
 import { newestVerdict } from "../shared/verdict-status.js";
 
 type Declared = (typeof COMMANDS)["update-branch:publish"];
@@ -87,6 +88,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     state.head = tip;
     record();
     console.log(`Pushed ${tip} to ${inputs.BRANCH}.`);
+    // The grant, used up by the push it allowed (#903): only a resolution is
+    // held to it, so a clean merge, which reads none, leaves it on.
+    if (status === "conflicts" && inputs.ALLOW_PROTECTED === "true") await useUpGrant(workflow, pr, `PR #${pr}`);
   }
 
   // Step 2: the verdict standing on the old head, carried on to a clean
@@ -433,10 +437,10 @@ const requestReview = async (inputs: Inputs, io: Io, pr: number, loop: Writer, w
  * What `update-branch:publish` may write, and how many of each (ADR 0005):
  * one push; the carried verdict and the carried arm, two statuses; the comment saying what the
  * run did and the note that no review will start; this run's label and
- * `agent:review` off, and `agent:review` on. Anything else is refused and
- * stops it.
+ * `agent:review` off, a resolution's `agent:allow-protected` off once used,
+ * and `agent:review` on. Anything else is refused and stops it.
  */
-const LIMITS: Limits = { pushRef: 1, setCommitStatus: 2, comment: 2, removeLabel: 2, addLabel: 1 };
+const LIMITS: Limits = { pushRef: 1, setCommitStatus: 2, comment: 2, removeLabel: 3, addLabel: 1 };
 
 const commit = (value: string, name: string): string => {
   if (!/^[0-9a-f]{40}$/.test(value)) throw new Error(`${name} is ${JSON.stringify(value)}, which is not a full commit id.`);

@@ -392,6 +392,38 @@ describe("changedPaths", () => {
   });
 });
 
+/** #903: the staged change's summary, each protected file's lines, and its diff, read as git counts them. */
+describe("lineCounts and patch", () => {
+  it("counts each named path's added and removed lines, a binary file as undefined, and gives the patch of those paths alone", async () => {
+    git(work, "checkout", "--quiet", "--detach", base);
+    fs.mkdirSync(path.join(work, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(work, ".github", "workflows", "ci.yml"), "a\nb\n");
+    fs.writeFileSync(path.join(work, ".github", "workflows", "logo.bin"), Buffer.from([0, 1, 2, 0]));
+    fs.writeFileSync(path.join(work, "notes.md"), "notes\n");
+    git(work, "add", ".");
+    git(work, "commit", "--quiet", "-m", "first");
+    const first = git(work, "rev-parse", "HEAD");
+    fs.writeFileSync(path.join(work, ".github", "workflows", "ci.yml"), "a\nc\nd\n");
+    fs.writeFileSync(path.join(work, ".github", "workflows", "logo.bin"), Buffer.from([0, 3, 2, 0]));
+    fs.writeFileSync(path.join(work, "notes.md"), "other\n");
+    git(work, "add", ".");
+    git(work, "commit", "--quiet", "-m", "second");
+    const second = git(work, "rev-parse", "HEAD");
+    const reader = gitReader({ dir: work, env });
+    const named = [".github/workflows/ci.yml", ".github/workflows/logo.bin"];
+
+    expect(await reader.lineCounts(first, second, named)).toEqual([
+      { path: ".github/workflows/ci.yml", added: 2, removed: 1 },
+      { path: ".github/workflows/logo.bin", added: undefined, removed: undefined },
+    ]);
+    const patch = await reader.patch(first, second, [".github/workflows/ci.yml"]);
+    expect(patch).toContain("--- a/.github/workflows/ci.yml");
+    expect(patch).toContain("-b\n+c\n+d");
+    expect(patch).not.toContain("notes.md");
+    expect(await reader.lineCounts(first, second, [])).toEqual([]);
+  });
+});
+
 describe("fileAt", () => {
   it("reads a file as a commit holds it, with no text conversion, and throws for one it does not hold", async () => {
     git(work, "checkout", "--quiet", "--detach", base);

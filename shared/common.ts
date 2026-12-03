@@ -2,6 +2,7 @@ import { execFileSync, execSync, spawnSync } from "node:child_process";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { fail } from "./env.js";
 import { isWorkflowBot, loopAccounts, type LoopAccounts } from "./loop-accounts.js";
+import { withoutStagedSection } from "./record.js";
 
 export {
   commonWriters,
@@ -335,7 +336,9 @@ export const fetchTrustedCommentList = (ghRepo: string, number: string, accounts
   }
   return comments
     .filter((c) => isTrustedAuthor(c.author_association, c.user?.login, accounts))
-    .map((c) => ({ login: c.user?.login ?? "unknown", body: (c.body ?? "").trim() }));
+    // A stop comment's staged section names protected paths and the label that
+    // lets them through, which no agent hears of (#903): cut out, the rest kept.
+    .map((c) => ({ login: c.user?.login ?? "unknown", body: withoutStagedSection((c.body ?? "").trim()) }));
 };
 
 /** Trusted comments as the one text a prompt is handed, or "" for none. */

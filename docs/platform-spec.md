@@ -449,28 +449,52 @@ answers it, and none adds it. An orchestrator ***must*** read it at the gate, ou
 reach, and hand it to publish as `ALLOW_PROTECTED`: on the issue for `implement`, on the sub-issue a
 build builds or on the PRD for `implement-prd`, and on the pull request for `fix` and
 `update-branch`. Without it, `publish` refuses a push that changes a protected path. No publish
-copies it anywhere (#903). `implement:publish`, `fix:publish` and, for a resolution,
-`update-branch:publish` take it off the item once a push it allowed lands: it is used up by one
-push. `implement-prd:publish` takes off neither: the PRD's covers every slice by design, and a
-sub-issue's covers the one slice that lands once.
+copies it anywhere (#903). `implement:publish`, `fix:publish`, `update-branch:publish` (for a
+resolution) and `implement-prd:publish` take it off the item once a push it allowed lands: it is
+used up by one push, with no exception (#928). `implement-prd:publish` takes it off both the PRD
+and the slice's sub-issue, so a PRD's covers the next slice to land and a sub-issue's its own.
 
-**A staged protected change** (#903): where `implement:publish` or `fix:publish` refuses a push for
-its protected paths alone, it pushes the commit to `refs/agent-staged/issue-<n>` or
-`refs/agent-staged/fix-<pr>` instead, replacing what an earlier run staged there, and the stop
-comment shows the change and ends in `<!-- agent:staged <sha> -->`. A ref under
+**A staged protected change** (#903, #928): where `implement:publish`, `fix:publish`,
+`update-branch:publish` (a resolution) or `implement-prd:publish` (a slice, marked with its
+`Agent-Slice` trailer first) refuses a push for its protected paths alone, it pushes the commit to
+`refs/agent-staged/issue-<n>`, `refs/agent-staged/fix-<pr>`, `refs/agent-staged/update-branch-<pr>`
+or `refs/agent-staged/prd-<parent>` instead, replacing what an earlier run staged there, and the
+stop comment shows the change and ends in `<!-- agent:staged <sha> -->`. A ref under
 `refs/agent-staged/` fires no workflow, as a rescue's does not. **The approval** is the flag, then
-the trigger: where `implement:gate` or `fix:gate` finds `agent:allow-protected` on the item, last
-added by a person with write access (never an account ending `[bot]`), who added it and their
+the trigger: where `implement:gate`, `fix:gate`, `update-branch:gate` or, on a build,
+`implement-prd:gate` (the PRD's flag alone) finds `agent:allow-protected` on the item, last added
+by a person with write access (never an account ending `[bot]`), who added it, when, and their
 permission read with the loop's token, as `merge:gate` reads its labeller's, and the newest such
 marker in a comment one of the loop's accounts (§4.1) posted, and no other bot, names the commit
-the staged ref holds, it hands that
-commit on as `approved`; an orchestrator ***must*** then skip the agent and run publish with it as
-`APPROVED`, which pushes exactly that commit, deletes the staged ref and carries on as the run that
-staged it would have. Where a change is staged but the flag is not such an approval, the gate
-refuses; with nothing staged, the flag is the pre-grant it always was. **No agent is handed the
-stop comment's staged section**: it opens with `<!-- agent:staged-section -->` and runs to the
-marker, and every path that hands an agent an item's comments cuts it out and keeps the rest,
-since the agent never hears of protected paths. The comment's opening sentence names none.
+the staged ref holds, and the flag's last `labeled` event is later than that comment's
+`created_at` (#928), it hands that commit on as `approved` (`approvedChange` for
+`implement-prd:gate`); an orchestrator ***must*** then skip the agent (and `implement-prd`'s
+catch-up) and run publish with it as `APPROVED`, which pushes exactly that commit, deletes the
+staged ref and carries on as the run that staged it would have. Where a change is staged but the
+flag is not such an approval, the gate refuses; with nothing staged, the flag is the pre-grant it
+always was. **No agent is handed the stop comment's staged section**: it opens with
+`<!-- agent:staged-section -->` and runs to the marker, or to the end of the comment where none
+follows, and every path that hands an agent an item's comments cuts it out and keeps the rest,
+since the agent never hears of protected paths. The comment's opening sentence names none, and
+where the change could not be staged either (#931), the paths and the reason go after the section
+start, with no marker.
+
+**The staged ref's lifetime** (#928). A staged ref ***must*** end, so it never blocks its item:
+
+- **Pushed**: the approval that pushes it deletes it, leased on the approved commit.
+- **Declined**: a later run on the item that publishes without staging deletes the item's staged
+  refs, each leased on its tip as read: `implement:publish` once its pull request is open,
+  `fix:publish` once its round ends well, `update-branch:publish` once it pushes (both of the pull
+  request's staged refs, `fix-<pr>` and `update-branch-<pr>`, since each builds on its one head,
+  which `fix:publish` also deletes), and `implement-prd:publish` once it pushes a slice.
+- **Replaced**: a newer staging on the item pushes over it, leased on what was there.
+- **Expired**: an approval whose commit no longer builds on the branch (the branch was pushed to
+  since staging), or, on a PRD, is not the next sub-issue's slice, refuses, pushing nothing,
+  deletes the staged ref leased on the approved commit, takes `agent:allow-protected` off, and says
+  to add the trigger label again, which then runs the agent. Where the deletion fails, the refusal
+  says how to delete the ref by hand.
+
+Nothing expires a staged ref on a timer.
 
 A repository ***must*** be served by one orchestrator, for every label. Two listening for the same
 label on the same repository would run the same step twice, on the same branch, and post twice.
@@ -917,8 +941,8 @@ reads either as undecided, an empty `refused`.
 - The open pull requests' bodies, for one that closes the issue.
 - The tip of `agent/issue-<n>-<slug>` (§4.3), or that there is none.
 - Where the issue carries `agent:allow-protected`: the tip of `refs/agent-staged/issue-<n>`; who
-  last added the label and their permission, with `LOOP_TOKEN`; and the issue's comments, for the
-  staged-change marker in one the loop's accounts posted.
+  last added the label, when, and their permission, with `LOOP_TOKEN`; and the issue's comments,
+  for the staged-change marker in one the loop's accounts posted and when it was posted (#928).
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -1057,7 +1081,9 @@ with no diff driver or text conversion.
   what is there as read, `published.json` records it as `staged`, and the command fails with
   ``The agent's commits change protected paths, <each path>, so nothing was pushed. The change is
   staged for approval, as said below.``, having written nothing else. Where it cannot be staged,
-  the sentence says so instead, and why.
+  the reason opens with ``Nothing was pushed: the agent's commits make a change only a maintainer
+  can allow, and it could not be staged for approval, as said below.``, which names no path, and
+  then gives the paths and why (#931).
 - **An unconditional test skip**: a line added to a test file that opens with `describe.skip(`,
   `xit(`, `xtest(` or `xdescribe(`; that opens with `it.skip(`, `test.skip(` or `test.fixme(`
   where the call declares a test (a string first, or a function second) or has no condition (no
@@ -1072,9 +1098,13 @@ A check that fails fails the command, and nothing is written.
 **An approval** (`APPROVED` is set, #903): no bundle is read. `refs/agent-staged/issue-<n>` is
 fetched into `CHECKOUT` and has to hold `APPROVED`; `BRANCH_TIP` has to be empty or `APPROVED`;
 and the commits it has and `BASE_SHA` lacks are checked for a secret, a test skip and a closing
-keyword, not for protected paths. Each failure fails the command, pushing nothing. Then it goes on
-as below with that commit, deleting the staged ref, leased on it, once the pull request is open,
-and `RESCUE_REF` only where it holds that commit.
+keyword, not for protected paths. Each failure fails the command, pushing nothing. A `BRANCH_TIP`
+that is neither ends the staged change (§4.2, #928): the staged ref deleted, leased on `APPROVED`,
+with the loop's token, and `agent:allow-protected` off the issue, with `GH_TOKEN`, each tolerated,
+and the command fails saying to add `agent:implement` again. Then it goes on as below with that
+commit, deleting the staged ref, leased on it, once the pull request is open, and `RESCUE_REF` only
+where it holds that commit. On a run with an agent, the staged ref is deleted there instead,
+leased on its tip as read, where there is one: the run declined it (§4.2).
 
 The order: the push of the bundle's tip to `refs/heads/<BRANCH>` with the loop's token, leased on
 `BRANCH_TIP`, or on the branch not existing where it is empty, so a retry replaces a branch an
@@ -1181,6 +1211,10 @@ orchestrator ran before it, and it works out the ending from them. Each is one o
   `<!-- agent:staged-section -->` and publish's reason, and the comment's opening sentence is
   then ``Nothing was pushed: the change waits for a maintainer's approval, as said below.``,
   naming no protected path, since the section is cut out of what any agent is handed (#903).
+  Where publish's reason opens with the could-not-be-staged sentence (#931), nothing is staged:
+  the opening is that sentence alone, which names no path, and the rest of the reason, the paths
+  and why, goes at the end of the comment after `<!-- agent:staged-section -->`, with no marker,
+  so the cut runs to the end of the comment.
 
 **The rescue** (#270): where `BUNDLE_DIR` holds `branch.bundle`, its tip is pushed to
 `<RESCUE_REF>`, a ref under `refs/agent-rescue/` and never a branch (#924), with `LOOP_TOKEN`, leased on the rescue's tip as read, or on there
@@ -1545,7 +1579,11 @@ out and before the agent's job. It runs no model and needs no checkout. In order
   `agent:blocked` where it is blocked. Each is tolerated.
 - **The protected-path permission** on a run it claims (§4.2): whether the parent carries
   `agent:allow-protected`, off the labels the partition read, or, on a build, the sub-issue it
-  builds, whose labels are read; a read that fails fails the command, before it decides.
+  builds, whose labels are read; a read that fails fails the command, before it decides. On a
+  build where the parent carries it and a slice is staged on `refs/agent-staged/prd-<parent>`,
+  whether that is an approval of it (§4.2, #928), read as `implement:gate` reads one: the approved
+  commit, as `approvedChange`, or a refusal saying why it is not one, blocked, never an agent run.
+  The sub-issue's label approves nothing: it is a pre-grant for its own slice.
 - **The permission probe** on a run it claims: `agent:implement` added to the parent, which already
   carries it, not tolerated. Then `agent:blocked` off, tolerated.
 - **The start comments**, on a build, each tolerated: on the chain's first run, the parent's
@@ -1606,11 +1644,18 @@ them has to start a run. A refusal or a deferral is a decision, and the command 
 - Past an approval, the approved sub-issue's comments, for `<!-- agent:slice-approved <sha> -->`,
   and the PRD PR's reviews, for the approving one's criteria group.
 - On a build with a PRD PR, its live body, for the `agent:progress` and `agent:status` blocks.
+- On a build where the parent carries `agent:allow-protected`: the tip of
+  `refs/agent-staged/prd-<parent>`; who last added the label to the parent, when, and their
+  permission, with `LOOP_TOKEN`; and the parent's comments, for the staged-change marker in one the
+  loop's accounts posted and when it was posted.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
 > **Actions orchestrator:** the gate job's first work, after a Node set up for it, since nothing is
-> checked out yet; no adopter step runs in that job. `ISSUE_STATE` and `ISSUE_TITLE` are the
+> checked out yet, and the loop's token minted, `continue-on-error`, whose token and source are
+> `LOOP_TOKEN` and `LOOP_TOKEN_SOURCE` (#928); no adopter step runs in that job. Where the gate
+> hands on `approvedChange`, as the job's `approved`, the catch-up, the agent's job and the
+> hand-over's download are skipped, and publish and conclude are told it as `APPROVED`. `ISSUE_STATE` and `ISSUE_TITLE` are the
 > label's event's, and `GH_TOKEN` is the job's own, with `issues: write`, `pull-requests: write`
 > and `statuses: read`. `OUTPUT_DIR` is `runner.temp`. A glue step copies `gate.json` into step
 > outputs, `always()`, under the names the later jobs read: the job's `refused` is `false` where
@@ -1808,9 +1853,13 @@ and on a build it checks `branch.bundle`:
 with no diff driver or text conversion.
 
 - **A protected path**, under `.github/workflows/`, `.github/actions/` or `.claude/`, or the
-  `.github` above two of them, changed, unless `ALLOW_PROTECTED` is `true`: ``The agent's
-  commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
-  `agent:allow-protected` and the sub-issue and the PRD.
+  `.github` above two of them, changed, unless `ALLOW_PROTECTED` is `true`. Checked last, so a
+  slice refused for it passed every other check, and it is **staged** (#928): marked as below,
+  then its marked tip pushed with the loop's token to `refs/agent-staged/prd-<parent>`, leased on
+  what is there as read, recorded as `staged` in `published.json`, and the command fails with
+  ``The agent's commits change protected paths, <each path>, so nothing was pushed. Sub-issue
+  #<SUB>'s slice is staged for approval, as said below.``, having written nothing else. Where it
+  cannot be staged, the reason opens as `implement:publish`'s does (#931).
 - **An unconditional test skip**: a line added to a test file that opens with `describe.skip(`,
   `xit(`, `xtest(` or `xdescribe(`; that opens with `it.skip(`, `test.skip(` or `test.fixme(`
   where the call declares a test (a string first, or a function second) or has no condition (no
@@ -1821,6 +1870,18 @@ with no diff driver or text conversion.
   Playwright's `test.skip(cond, "why")` or `test.fixme(cond)`, is the review's to judge.
 
 No label is put on the PRD PR: a sub-issue's permission is that slice's.
+
+**An approval** (`APPROVED` is set on a build, #928): no bundle is read and nothing is marked, since
+no agent ran and the staged slice was marked before it was staged. `BASE_REF` is fetched, and
+`refs/agent-staged/prd-<parent>` fetched into `CHECKOUT`, which has to hold `APPROVED`. That commit
+has to build on `PRD_TIP`, or on `BASE_REF` as fetched where `PRD_TIP` is empty, and every commit
+it has and neither has has to carry `Agent-Slice: #<SUB>`, the slice the gate chose: otherwise the
+PRD branch moved since staging, or the chain moved on to another slice, which ends the staged
+slice (§4.2): the staged ref deleted, leased on `APPROVED`, and `agent:allow-protected` off the
+PRD, each tolerated, and the command fails saying to add `agent:implement` again. Those commits
+are checked for a secret, a test skip and a closing keyword, not for protected paths. Then it goes
+on as below with that commit, the push leased on `PRD_TIP`, deleting the staged ref, leased on it,
+rather than the rescue, which is a later stopped run's own work.
 
 Then **the mark** (#410): `BASE_REF` is fetched with `GH_TOKEN`, and every commit in the bundle's
 tip's history and in neither `BASE_SHA`'s nor `BASE_REF`'s as fetched is made again with its
@@ -1839,9 +1900,12 @@ The order: the push of the marked tip to `refs/heads/<PRD_BRANCH>` with the loop
 PRD branch it made. A push someone made to the PRD branch during the run is refused, with
 `` `<PRD_BRANCH>` changed while this run worked, so sub-issue #<SUB>'s commits were not pushed over
 what is there now. Trying again builds it on top of that. ``; any other refusal fails it, naming
-GitHub's reason. Then `RESCUE_REF`'s tip is read, and the ref deleted with the loop's token,
-leased on that tip. A 404 is nothing to delete; a read or a delete that fails is a warning, since
-the next run sets the ref aside.
+GitHub's reason. Then, where `ALLOW_PROTECTED` is `true` or `APPROVED` is set,
+`agent:allow-protected` off the parent and off `SUB`, with the loop's token, tolerated, since the
+push used it up (§4.2, #928). Then `RESCUE_REF`'s tip is read, and the ref deleted with the loop's
+token, leased on that tip. A 404 is nothing to delete; a read or a delete that fails is a warning,
+since the next run sets the ref aside. Then `refs/agent-staged/prd-<parent>`, where there is one,
+deleted the same way, leased on its tip as read: the slice pushed without staging declines it.
 
 Then **the PRD PR** (#503), with the loop's token throughout. `BASE_REF` is fetched, and on a run
 that built nothing `PRD_BRANCH` too, and the open pull requests from `PRD_BRANCH` are read: more
@@ -1969,7 +2033,8 @@ Then the ending, one of:
 
 - **A refusal or a deferral** (`REFUSED` is `true`): nothing, not the note either.
 - **A run that finished**: every step it needed says `success`, the gate, the mint and publish,
-  and on a build the catch-up and the agent's job too; anything else, a publish skipped behind a
+  and on a build the catch-up and the agent's job too, both of which an approval (`APPROVED` set,
+  #928) skips, which is then how they go well; anything else, a publish skipped behind a
   failed checkout among it, is a run that stopped. `agent:implement` off, even where publish took it off before it asked for the review,
   since that removal is tolerated and may have failed (#494).
 - **A chain the catch-up parked**: a build whose agent's job, and so publish, was skipped behind a
@@ -2000,6 +2065,14 @@ add it. ``; where `MERGED` is set, nothing was pushed and there is a PRD PR, tha
 branch's merge has no review yet and to add `agent:review` to it; and where the slice was pushed,
 that it won't be built again, and to add `agent:review` to the PRD PR, or `agent:implement` where
 there is none. A rescue is named beside any of those, and is the retry where the plain one was.
+
+Where `published.json` says publish staged a slice (#928), the comment's opening is ``Nothing was
+pushed: the change waits for a maintainer's approval, as said below.``, and the staged section
+follows it as `implement:conclude`'s does, with `agent:implement` as the trigger, the compare link
+from `BASE_SHA`, where it is set, and ``pushes it to the PRD branch as sub-issue #<SUB>'s slice and
+asks for its review`` as what an approval goes on to do. A reason opening with the
+could-not-be-staged sentence (#931) keeps that sentence alone in the opening and the rest after
+the section start.
 
 **A rescue the runner set aside** (#758, #770), at the tip `rescue_ignored.json` names as `movedPast`,
 is one this run's commits do not hold, so before the push it is kept on a ref of its own,
@@ -3081,8 +3154,8 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 - The labels on the pull request `PR_NUMBER` names, for `agent:review`, while it waits, and then
   for `agent:allow-protected`.
 - Where it carries `agent:allow-protected`: the tip of `refs/agent-staged/fix-<pr>`; who last added
-  the label and their permission, with `LOOP_TOKEN`; and the pull request's comments, for the
-  staged-change marker in one the loop's accounts posted.
+  the label, when, and their permission, with `LOOP_TOKEN`; and the pull request's comments, for
+  the staged-change marker in one the loop's accounts posted and when it was posted (#928).
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -3226,17 +3299,22 @@ A check that fails fails the command, naming it, and nothing is written.
 
 **An approval** (`APPROVED` is set, #903): no hand-over is read, since no agent ran.
 `refs/agent-staged/fix-<pr>` is fetched into `CHECKOUT` and has to hold `APPROVED`, which has to
-build on `HEAD_SHA`, or the head moved since staging; and the commits it has and `HEAD_SHA` lacks
-are checked for a secret, a test skip and a closing keyword, not for protected paths. Each failure
+build on `HEAD_SHA`, or the head moved since staging, which ends the staged change (§4.2, #928):
+the staged ref deleted, leased on `APPROVED`, and `agent:allow-protected` off, each tolerated, and
+the command fails saying to add `agent:fix` again. The commits it has and `HEAD_SHA` lacks are
+checked for a secret, a test skip and a closing keyword, not for protected paths. Each failure
 fails the command, pushing nothing. Then the push, leased on `HEAD_SHA`; `agent:allow-protected`
-off; the staged ref's deletion, leased on `APPROVED`; `RESCUE_REF`'s, only where it holds
-`APPROVED`; and the re-review, as below.
+off; the staged ref's deletion, leased on `APPROVED`, and `refs/agent-staged/update-branch-<pr>`'s,
+leased on its tip as read; `RESCUE_REF`'s, only where it holds `APPROVED`; and the re-review, as
+below.
 
 The order: the rescue-set-aside note, where the runner set one aside; then, on any ending of the
 agent's job but `success`, nothing more. Then the nothing-to-do note, where there was nothing to do,
 and nothing more. Then the push of the bundle's tip to `refs/heads/<BRANCH>`, leased on `HEAD_SHA`,
 with the loop's token; where `ALLOW_PROTECTED` is `true`, `agent:allow-protected` off, with `GH_TOKEN`,
-tolerated, since the push used it up; the rescue ref's deletion, leased on its tip as read; a reply in every
+tolerated, since the push used it up; the rescue ref's deletion, leased on its tip as read, and the
+pull request's staged refs', `refs/agent-staged/fix-<pr>` and `refs/agent-staged/update-branch-<pr>`,
+each leased on its tip as read, where there is one, since the round declined them (§4.2, #928); a reply in every
 thread it reported on, resolving none; the conversation record, where it has an outcome; the
 top-level comments; and the out-of-scope notes. Last, where it pushed, posted a note, or is on a PRD
 branch, the re-review: a bounded wait for the pull request to show the pushed head, where it pushed,
@@ -3311,7 +3389,8 @@ before it, and it works out the ending from them. Each is one of:
 - **A run that stopped**: the rescue, below; then the failure comment, `` **`agent:fix` stopped:** ``
   and the reason as a sentence, the run's link where there is a run, and the retry, and where
   `published.json` says publish staged a protected change (#903), the staged section
-  `implement:conclude` writes, its compare link from `HEAD_SHA` and its approval naming `agent:fix`;
+  `implement:conclude` writes, its compare link from `HEAD_SHA` and its approval naming `agent:fix`,
+  and a could-not-be-staged reason (#931) split as `implement:conclude` splits it;
   then `agent:fix` off, then `agent:blocked`. The reason is, where the agent's job finished, the first of the mint, the
   download and `fix:publish` that did not succeed: a fixed sentence for the mint and the download,
   `fix:publish`'s `failure_reason.txt`, or a cancel where that step was cancelled or skipped.
@@ -3590,7 +3669,11 @@ checkout. In order:
   warning. This run carries the review's verdict on to the merge commit, so it waits rather than
   read it half posted.
 - **The protected-path permission**, as `fix:gate`'s: whether the pull request carries
-  `agent:allow-protected` (§4.2), read once the wait is over, into `gate.json`.
+  `agent:allow-protected` (§4.2), read once the wait is over, into `gate.json`; and where it does
+  and a conflict resolution is staged on `refs/agent-staged/update-branch-<pr>`, whether that is an
+  approval of it (§4.2, #928), read as `fix:gate` reads one: the approved commit, as `approved`, or
+  a failure saying why it is not one, with `allowProtected` handed on as `false`, never an agent
+  run.
 
 Every write is made with `GH_TOKEN`: none of them has to start a run. A refusal is a decision, and
 the command succeeds. `gate.json` is written as `fix:gate`'s is: the moment the run is refused or
@@ -3614,7 +3697,7 @@ claimed, and again however the command ends, and not at all where it died before
 
 | Output | When it is written |
 |---|---|
-| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused, as a string; then, on a run it claims, `allowProtected`, `true` or `false`, once it is read. |
+| `gate.json` | Where it decided: `proceed`, `true` where the run goes ahead and `false` where it refused, as a string; then, on a run it claims, `allowProtected`, `true` or `false`, once it is read, and `approved`, the staged resolution a person approved (#928), where there is one. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended, as `review:conclude`'s. Not written where it wrote nothing. |
 
 **`doctor` cannot check this.** These tables are the command's, for the reason §6 gives.
@@ -3623,12 +3706,19 @@ claimed, and again however the command ends, and not at all where it died before
 
 - The labels on the pull request `PR_NUMBER` names, for `agent:review`, while it waits, and then
   for `agent:allow-protected`.
+- Where it carries `agent:allow-protected`: the tip of `refs/agent-staged/update-branch-<pr>`; who
+  last added the label, when, and their permission, with `LOOP_TOKEN`; and the pull request's
+  comments, for the staged-change marker in one the loop's accounts posted and when it was posted.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
 > **Actions orchestrator:** the gate job's first work, after a Node set up for it, since nothing is
-> checked out yet, and the package installed under `RUNNER_TEMP` with the registry token, which
-> this command and `update-branch:merge` both run from; no adopter step runs in that job.
+> checked out yet, the package installed under `RUNNER_TEMP` with the registry token, which
+> this command and `update-branch:merge` both run from, and the loop's token minted,
+> `continue-on-error`, whose token and source are `LOOP_TOKEN` and `LOOP_TOKEN_SOURCE` (#928); no
+> adopter step runs in that job. Where the gate hands on `approved`, the agent's job and the
+> hand-over's download are skipped, whatever the merge found, and publish and conclude are told it
+> as `APPROVED`.
 > `PR_STATE` and `PR_MERGED` are the label's
 > event's, and `GH_TOKEN` is the job's own, with `pull-requests: write`. `OUTPUT_DIR` is
 > `runner.temp`. A glue step copies `gate.json` into the step output `proceed`, `always()`, which
@@ -3809,9 +3899,14 @@ write:
 with no diff driver or text conversion.
 
 - **A protected path**, under `.github/workflows/`, `.github/actions/` or `.claude/`, or the
-  `.github` above two of them, changed from `HEAD_SHA` and from `BASE_SHA` both, so a path the base branch changed is the base's and comes in with the merge, unless `ALLOW_PROTECTED` is `true`: ``The agent's
-  commits change protected paths, <each path>, so nothing was pushed.`` and a sentence naming
-  `agent:allow-protected` and the pull request.
+  `.github` above two of them, changed from `HEAD_SHA` and from `BASE_SHA` both, so a path the base branch changed is the base's and comes in with the merge, unless `ALLOW_PROTECTED` is `true`.
+  Checked last, so a resolution refused for it passed every other check, and it is **staged**
+  (#928), as `fix:publish` stages a fix: pushed with the loop's token to
+  `refs/agent-staged/update-branch-<pr>`, leased on what is there as read, recorded as `staged` in
+  `published.json`, and the command fails with ``The agent's commits change protected paths, <each
+  path>, so nothing was pushed. The resolution is staged for approval, as said below.``, having
+  written nothing else. Where it cannot be staged, the reason opens as `implement:publish`'s does
+  (#931).
 - **An unconditional test skip**: a line added to a test file that opens with `describe.skip(`,
   `xit(`, `xtest(` or `xdescribe(`; that opens with `it.skip(`, `test.skip(` or `test.fixme(`
   where the call declares a test (a string first, or a function second) or has no condition (no
@@ -3824,9 +3919,24 @@ with no diff driver or text conversion.
 A check that fails fails the command, naming it, and nothing is written. A fetch that fails fails it
 too, with git's reason.
 
+**An approval** (`APPROVED` is set, #928), whatever `STATUS` is: no hand-over is read, since no
+agent ran. `refs/agent-staged/update-branch-<pr>` is fetched into `CHECKOUT` and has to hold
+`APPROVED`, which has to build on `HEAD_SHA`, or the head moved since staging, which ends the
+staged resolution (§4.2): the staged ref deleted, leased on `APPROVED`, and `agent:allow-protected`
+off, each tolerated, and the command fails saying to add `agent:update-branch` again. `BASE_REF` is
+fetched, and the commits `APPROVED` has and neither `HEAD_SHA` nor the base has are checked for a
+secret, a test skip and a closing keyword, not for protected paths. Then the push, leased on
+`HEAD_SHA`; `agent:allow-protected` off; the staged ref's deletion, leased on `APPROVED`, and
+`refs/agent-staged/fix-<pr>`'s, leased on its tip as read; the comment `` `agent:update-branch`:
+pushed the approved resolution of the conflicts merging `<BASE_REF>`, commit `<short sha>`. ``;
+and the resolution's review, as below.
+
 The order: the push to `refs/heads/<BRANCH>`, leased on `HEAD_SHA`, with the loop's token. Then, on
 a resolution where `ALLOW_PROTECTED` is `true`, `agent:allow-protected` off, with the workflow token,
-tolerated, since the push used it up (#903); a clean merge reads no grant, and leaves it on. Then, on
+tolerated, since the push used it up (#903); a clean merge reads no grant, and leaves it on. Then
+the pull request's staged refs deleted, `refs/agent-staged/fix-<pr>` and
+`refs/agent-staged/update-branch-<pr>`, each leased on its tip as read, where there is one: the
+push moved the head both build on, which declines them (§4.2, #928). Then, on
 a clean merge, the verdict carried over and then the arm (below). Then the comment, with the workflow token:
 `` `agent:update-branch`: already up to date with `<BASE_REF>`, so no merge was needed. ``, `` `agent:update-branch`: merged `<BASE_REF>` (`<BASE_SHA>`'s first seven) cleanly, with no conflicts. ``,
 or, on a resolution, the runner's `update_comment.md`, cleaned (§4.3: no HTML comment the agent
@@ -3924,8 +4034,9 @@ one of:
 - **A refusal** (`REFUSED` is `true`): nothing, since the gate said it and took the label off.
 - **A pre-flight that did not decide** (`REFUSED` is empty): `agent:update-branch` off, and nothing
   else, since nothing is known to say.
-- **A run that finished**: the gate, the agent's job where `STATUS` is `conflicts` (skipped
-  otherwise, which is not a failure), and every step before this one. `agent:update-branch` off,
+- **A run that finished**: the gate, the agent's job where `STATUS` is `conflicts` and `APPROVED`
+  is empty (skipped otherwise, an approval included, #928, which is not a failure), and every step
+  before this one. `agent:update-branch` off,
   then the re-request and the hand-back, below. Every other word of it is
   `update-branch:publish`'s.
 - **A run that stopped**: the failure comment, `` **`agent:update-branch` stopped:** `` and the
@@ -3939,7 +4050,13 @@ one of:
   `update-branch:bundle`'s, or the runner's, or, where none was written, that it gave no reason, or
   the time limit where the agent's job failed and `TIMED_OUT` is `true`. The retry is ``The merge
   was pushed before it stopped, so running it again would do nothing. Fix the problem above.``
-  where `published.json` says it pushed, and to add `agent:update-branch` otherwise.
+  where `published.json` says it pushed, and to add `agent:update-branch` otherwise. Where
+  `published.json` says publish staged a resolution (#928), the comment's opening is
+  ``Nothing was pushed: the change waits for a maintainer's approval, as said below.``, and the
+  staged section follows it as `implement:conclude`'s does, with `agent:update-branch` as the
+  trigger, the compare link from `HEAD_SHA`, and ``asks for a review of the resolution`` as what an
+  approval goes on to do. A reason opening with the could-not-be-staged sentence (#931) keeps that
+  sentence alone in the opening and the rest after the section start.
 
 **The re-request.** Only on a run that finished, and not where `published.json` says
 `update-branch:publish` asked for the resolution's review: the two are one hand-off or the other,

@@ -657,7 +657,7 @@ has is a **column**:
 | `agent:implement` on a PRD parent | **cursor** | each run, as it ends, and put back by review's advance when a slice round on the PRD PR ends on an approval, which never happens after the final review |
 | `agent:follow-ups` on a pull request | **marker, removed on success** | the filing run, on any run that reached a verdict — or you, to opt out |
 | `agent:merge` on a pull request | **armed until merged or disarmed** | the merge; a disarm, where the head gained anything but a clean merge of its base; a refusal or a stopped run; or you, to take the decision back |
-| `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission for one push** | you, and it starts nothing alone; `implement`, `fix` and `update-branch` (for a resolution) take it off once the push it allowed lands, and with it then the trigger label approves a staged change (*Letting the agent change workflows*, below) |
+| `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission for one push** | you, and it starts nothing alone; `implement`, `fix`, `update-branch` (for a resolution) and `implement-prd` (off the PRD and the slice's sub-issue) take it off once the push it allowed lands, and added after the stop comment that showed a staged change, then the trigger label approves that change (*Letting the agent change workflows*, below) |
 
 **Fill the column in when you add a label.** Written as prose this said "consumed on entry, except
 on a PRD parent, and also except for the marker" — which is read as "consumed on entry", and the
@@ -846,43 +846,67 @@ inside one, and the hooks in `.claude/settings.json` that Claude Code runs in th
 `fix`. The agent itself is never told about any of this: it makes the change the task needs, and the
 rule applies only when its commits are published.
 
-**The refused change is staged for your approval** (#903), for `implement` and `fix`. Its commit
-goes on a ref of its own, `refs/agent-staged/issue-<n>` or `refs/agent-staged/fix-<pr>`, where no
-workflow fires, and the stop comment shows it: every protected file with its lines added and
-removed, the diff itself when it is at most 100 changed lines, and a link to GitHub's compare view
-for a change of any size. `agent:blocked` goes on as for any stopped run.
+**The refused change is staged for your approval** (#903, #928), for `implement`, `fix`,
+`update-branch` (a resolution of conflicts) and `implement-prd` (a slice). Its commit goes on a ref
+of its own, where no workflow fires: `refs/agent-staged/issue-<n>`, `refs/agent-staged/fix-<pr>`,
+`refs/agent-staged/update-branch-<pr>` or `refs/agent-staged/prd-<parent>`. A slice is staged
+already marked as its sub-issue's. The stop comment shows it: every protected file with its lines
+added and removed, the diff itself when it is at most 100 changed lines, and a link to GitHub's
+compare view for a change of any size. `agent:blocked` goes on as for any stopped run.
 
 - **To approve it, add `agent:allow-protected`, then the trigger label** (`agent:implement` on the
-  issue, `agent:fix` on the pull request). The label alone starts nothing; the trigger does. The
-  run then **runs no agent**: it pushes exactly the commit the stop comment showed, under the usual
-  checks but the protected one, and carries on as the stopped run would have: `implement` opens the
-  draft pull request and asks for its review, `fix` asks for the re-review. It refuses, pushing
-  nothing, if the branch moved since the change was staged, or if the staged ref no longer holds
-  the commit shown. Only a person with write access can approve: a label the loop's App or an
-  account without write access added is refused, saying so. Only the loop's own stop comment
-  counts as showing the change: the same marker in another bot's comment is not one.
+  issue or the PRD, `agent:fix` or `agent:update-branch` on the pull request). The label alone
+  starts nothing; the trigger does. Add the label **after** the stop comment that showed the
+  change: one already on when the comment was posted, a pre-grant left on or one added while the
+  run that staged the change was still working, is not taken as approving a change nobody had seen
+  when it went on, and the run refuses, saying to take the label off and add it again. The run then
+  **runs no agent** (on a PRD, no catch-up either): it pushes exactly the commit the stop comment
+  showed, under the usual checks but the protected one, and carries on as the stopped run would
+  have: `implement` opens the draft pull request and asks for its review, `fix` asks for the
+  re-review, `update-branch` says it pushed the approved resolution and asks for its review, and
+  `implement-prd` pushes the slice to the PRD branch, opens or updates the PRD PR and asks for the
+  slice's review. It refuses, pushing nothing, if the staged ref no longer holds the commit shown.
+  Only a person with write access can approve: a label the loop's App or an account without write
+  access added is refused, saying so. Only the loop's own stop comment counts as showing the
+  change: the same marker in another bot's comment is not one. On a PRD, only the PRD's label
+  approves a staged slice; a sub-issue's is a pre-grant for its own slice.
 - **To decline it, do nothing.** Adding the trigger label without `agent:allow-protected` runs the
   agent again, and a protected change it makes is staged in place of the old one; the new stop
-  comment says which it replaced, and an approval is always of the latest change shown. A staged
-  ref is yours to delete otherwise (`git push origin :refs/agent-staged/<name>`), as a rescue is.
-
-`update-branch` and `implement-prd` stage nothing yet: their refusal names each path and the label,
-and adding the label then the trigger runs the agent again with the permission.
+  comment says which it replaced, and an approval is always of the latest change shown.
+- **A staged change cannot block the item.** It ends in one of four ways: an approval pushes it;
+  a later run on the item that publishes without staging anything deletes it, declining it
+  (`implement` once its pull request is open, `fix` once its round ends well, `update-branch` once it
+  pushes a merge or a resolution, which deletes the pull request's staged fix too, and
+  `implement-prd` once it pushes a slice); a newer staging on the item replaces it; and **an
+  approval that finds the branch moved since the change was staged deletes it**. That last one
+  refuses, pushing nothing, takes `agent:allow-protected` off, and says to add the trigger label
+  again, which then runs the agent from the branch as it is now. The same goes for a staged slice
+  that is no longer the next sub-issue's. Where the deletion itself fails, the refusal says how to
+  delete the ref by hand (`git push origin :refs/agent-staged/<name>`), and the item goes on once you
+  have. `git ls-remote origin 'refs/agent-staged/*'` lists every staged change.
+- **A change that could not be staged** either (the push to its staged ref was refused, say) is
+  said in the stop comment too: its opening says only that a change was refused, and the paths and
+  what went wrong are below it, in the part no agent is handed. Nothing is staged then, so there is
+  nothing to approve: add `agent:allow-protected` before the trigger to let the next run push its
+  protected change, or the trigger alone to have it staged again.
 
 ```bash
 gh label create "agent:allow-protected" --color B60205 --description "A maintainer lets the agent change .github/workflows, .github/actions or .claude here."
 ```
 
 - **Where it is read.** By the gate, as the run is claimed, out of the agent's reach: on the
-  **issue** for `implement`; on the **sub-issue** being built, or on the **PRD** for every slice, for
-  `implement-prd`; on the **pull request** for `fix` and `update-branch`. Added before the run's
+  **issue** for `implement`; on the **sub-issue** being built, or on the **PRD**, for the next slice
+  of `implement-prd`; on the **pull request** for `fix` and `update-branch`. Added before the run's
   label with nothing staged, it is a **pre-grant**: that run's protected change is pushed at
   publish, for a change you know up front needs it, such as a pin bump.
 - **It is used up.** `implement`, `fix` and `update-branch` (for a resolution of conflicts) take it
   off the issue or pull request once the push it allowed lands, an approval's or a pre-granted
-  run's, so the next protected change there is staged and shown again. `implement-prd` takes it off
-  nothing: on the PRD it is a standing grant for every slice, by design, and a sub-issue's covers
-  its one slice, which lands once. Nothing copies it: `implement` does not put it on the pull
+  run's, so the next protected change there is staged and shown again. `implement-prd` does the
+  same with no exception (#928): once a slice push it allowed lands, it comes off the PRD and off
+  the slice's sub-issue, so the next slice's protected change is staged and shown, not pushed on
+  a grant meant for the slice before. A sub-issue's covers its own slice only. To let several
+  slices change protected paths, add it again for each, or approve each staged slice. Nothing
+  copies it: `implement` does not put it on the pull
   request it opens, whose `fix` rounds stage their protected changes like any other, and
   `implement-prd` never copies a sub-issue's onto the PRD PR. Add it to a pull request by hand to
   pre-grant its next run.

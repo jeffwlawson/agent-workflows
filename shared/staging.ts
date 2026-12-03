@@ -1,16 +1,19 @@
 /**
- * A refused protected change, staged for a maintainer's approval (#903).
+ * A refused protected change, staged for a maintainer's approval (#903, #928).
  *
  * Without `agent:allow-protected`, publish refuses commits that change a
- * protected path (`shared/protected-paths.ts`). `implement` and `fix` then
- * stage them: the commit is pushed to a ref of its own under
+ * protected path (`shared/protected-paths.ts`). `implement`, `fix`,
+ * `update-branch` (a resolution) and `implement-prd` (a slice) then stage
+ * them: the commit is pushed to a ref of its own under
  * `refs/agent-staged/`, which fires no workflow, and the stop comment shows the
  * protected change and records the commit in a marker. A person with write
  * access approves it by adding `agent:allow-protected` and then the trigger
  * label: the gate finds the staged commit the comment recorded, the agent's
  * job is skipped, and publish pushes exactly that commit, under the usual
  * lease and every check but the protected one, and carries on as the run that
- * staged it would have.
+ * staged it would have. The flag has to be added after that comment, and a
+ * staged change ends rather than block its item (`expireStaged`,
+ * `clearStaged`).
  *
  * The agent never hears of any of it: no prompt names a protected path.
  */

@@ -3678,6 +3678,52 @@ describe("the status door's telemetry", () => {
       expect((await s.dispatcher.status()).recent[0]).toMatchObject({ id: "job-1", error });
     });
 
+    // An `agent:merge` job is started by every scan and by pushes, check
+    // suites and statuses, none of them counted towards SCAN_DISPATCH_LIMIT,
+    // so a box that throws on every job would otherwise comment without end.
+    it("posts once per item, of any kind, until a job on it ends without throwing", async () => {
+      const s = setup();
+
+      end(s, notice("job-1", { workflow: "merge", outcome: "failed", error }));
+      await tick();
+      end(s, notice("job-2", { workflow: "merge", outcome: "failed", error }));
+      end(s, notice("job-3", { workflow: "review", outcome: "failed", error }));
+      await tick();
+      expect(s.comments).toHaveLength(1);
+      expect(s.lines).toContain("job job-2: it threw on the box; owner/repo#7 was already told, so no comment is posted again");
+
+      // Another item is told on its own.
+      end(s, notice("job-4", { number: 8, outcome: "failed", error }));
+      await tick();
+      expect(s.comments.map((c) => c.number)).toEqual([7, 8]);
+
+      // A job on it that ends without throwing, failed or not, lets the next throw be said.
+      end(s, notice("job-5", { workflow: "merge", outcome: "failed" }));
+      end(s, notice("job-6", { workflow: "merge", outcome: "failed", error }));
+      await tick();
+      expect(s.comments.map((c) => c.number)).toEqual([7, 8, 7]);
+    });
+
+    it("posts again where the earlier comment could not be posted", async () => {
+      const s = setup();
+      s.commenting.fails = true;
+      end(s, notice("job-1", { outcome: "failed", error }));
+      await tick();
+      s.commenting.fails = false;
+      end(s, notice("job-2", { outcome: "failed", error }));
+      await tick();
+      expect(s.comments).toHaveLength(1);
+    });
+
+    it("does not promise a limit on a merge job, which the scan does not count", async () => {
+      const s = setup();
+      end(s, notice("job-1", { workflow: "merge", outcome: "failed", error }));
+      end(s, notice("job-2", { number: 8, outcome: "failed", error }));
+      await tick();
+      expect(s.comments[0]?.body).not.toContain("limit");
+      expect(s.comments[1]?.body).toContain("up to its limit");
+    });
+
     it("refuses a notice whose error is not a string", () => {
       expect(end(setup(), notice("job-1", { outcome: "failed", error: 5 })).status).toBe(400);
     });

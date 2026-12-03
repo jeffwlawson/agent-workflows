@@ -10,6 +10,7 @@ import type { BundleHead, GitFetcher } from "../../engine/git.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { BLOCKED_LABEL, IMPLEMENT_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { UNSTAGED_STOP } from "../../shared/staging.js";
 import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
@@ -1103,6 +1104,35 @@ describe("implement:conclude after an approval", () => {
 
     expect(comment()).toMatch(/^\*\*`agent:implement` stopped:\*\* `refs\/agent-staged\/issue-12` holds commit `eeeeeee`/);
     expect(writes().some((write) => write.includes("pushRef"))).toBe(false);
+  });
+});
+
+/**
+ * #931: a protected change that could not be staged either. The opening, the
+ * part a later agent is handed, says only that a change was refused; the
+ * paths, the staged ref and the label go below it, in the section
+ * `withoutStagedSection` cuts out.
+ */
+describe("implement:conclude on a protected change that could not be staged", () => {
+  const PATHS = [".github/workflows/agent-issue.yml", ".github/actions/setup/action.yml", ".claude/settings.json"];
+
+  it("names no protected path, the staged ref or the label in what an agent is handed, and every path below it", async () => {
+    bundled();
+    put("publish", "published.json", { pushed: false, requested: false });
+    put(
+      "publish",
+      "failure_reason.txt",
+      `${UNSTAGED_STOP} The agent's commits change protected paths, ${PATHS.map((p) => `\`${p}\``).join(", ")}, so nothing was pushed. It could not be staged for approval either: GitHub refused the push to \`refs/agent-staged/issue-${ISSUE}\`.`,
+    );
+
+    await run(INPUTS({ PUBLISH_OUTCOME: "failure" }));
+
+    const body = comment();
+    expect(body).toMatch(/^\*\*`agent:implement` stopped:\*\* Nothing was pushed: the agent's commits make a change only a maintainer can allow/);
+    for (const path of PATHS) expect(body, path).toContain(path);
+    const handed = withoutStagedSection(body);
+    expect(handed).toContain("[Workflow run]");
+    for (const named of [...PATHS, ".github/", ".claude", "protected", "allow-protected", "agent-staged"]) expect(handed, named).not.toContain(named);
   });
 });
 

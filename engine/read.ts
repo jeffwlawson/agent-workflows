@@ -124,6 +124,8 @@ export interface AuthoredText {
   /** The login that wrote it, as REST spells it; `""` for a deleted account. */
   readonly author: string;
   readonly association: string;
+  /** When it was posted, as GitHub spells it, where the answer gave a time: an issue's body or a comment. */
+  readonly createdAt?: string;
 }
 
 /**
@@ -578,6 +580,7 @@ interface RawAuthored {
   readonly body?: string | null;
   readonly user?: { readonly login?: string } | null;
   readonly author_association?: string;
+  readonly created_at?: string;
 }
 
 /** An issue as REST gives it, as far as `IssueText` reads it. */
@@ -590,6 +593,7 @@ const authored = (raw: RawAuthored): AuthoredText => ({
   body: raw.body ?? "",
   author: raw.user?.login ?? "",
   association: raw.author_association ?? "NONE",
+  ...(typeof raw.created_at === "string" ? { createdAt: raw.created_at } : {}),
 });
 
 /** The reader over `transport`, for `repo` (`owner/name`). */

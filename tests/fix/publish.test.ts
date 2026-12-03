@@ -269,7 +269,7 @@ describe("fix:publish writes in today's order", () => {
 
     await run();
 
-    expect(asked).toEqual({ pushRef: 1, deleteRef: 2, reply: 2, comment: 8, removeLabel: 3, addLabel: 1, markReadyForReview: 1 });
+    expect(asked).toEqual({ pushRef: 1, deleteRef: 3, reply: 2, comment: 8, removeLabel: 3, addLabel: 1, markReadyForReview: 1 });
   });
 
   it("puts the round header on the record, the comments and the notes, and their markers after", async () => {
@@ -942,12 +942,33 @@ describe("fix:publish on an approval", () => {
     expect(github.comments).toEqual([]);
   });
 
-  it("refuses, pushing nothing, where the PR's head moved since staging", async () => {
+  /** #928: a change that can never be pushed now ends, so it cannot refuse every later flag and trigger the same way. */
+  it("refuses, pushing nothing, where the PR's head moved since staging, and deletes the staged change and the grant", async () => {
     git = fakeGit({ history: { [TIP]: [TIP] } });
 
-    await expect(run(approving())).rejects.toThrow(`PR #${PR}'s head moved since the protected change was staged`);
-    expect(made).toBeUndefined();
+    await expect(run(approving())).rejects.toThrow(
+      `PR #${PR}'s head moved since the protected change was staged, so the approved commit \`${TIP.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`agent:fix\` again to have the agent build it from the branch as it is now.`,
+    );
     expect(github.branches.get(BRANCH)).toBe(HEAD);
+    expect(github.branches.has(STAGED)).toBe(false);
+    expect(github.pullRequests.get(PR)?.labels).not.toContain(ALLOW_PROTECTED_LABEL);
+    expect(writes().map((w) => `${w.token} ${w.type}`)).toEqual(["loop deleteRef", "workflow removeLabel"]);
+  });
+
+  it("says how to delete the staged change by hand where its deletion fails", async () => {
+    git = fakeGit({ history: { [TIP]: [TIP] } });
+    github.fails = (write) => write.type === "deleteRef";
+
+    await expect(run(approving())).rejects.toThrow(`The staged change could not be deleted, so delete it by hand with \`git push origin :${STAGED}\`, then add \`agent:fix\` again`);
+  });
+
+  it("deletes a resolution staged on the same branch, which builds on the head it replaced", async () => {
+    const resolution = `refs/agent-staged/update-branch-${PR}`;
+    github.branches.set(resolution, RESCUED);
+
+    await run(approving());
+
+    expect(github.branches.has(resolution)).toBe(false);
   });
 
   it("refuses, pushing nothing, where the staged ref holds another commit, even where a later rescue holds the approved one", async () => {
@@ -968,17 +989,42 @@ describe("fix:publish on an approval", () => {
   });
 });
 
-/** #903: a later round on the pull request that finishes leaves a staged change and its commit untouched. */
-describe("fix:publish leaves a staged change alone", () => {
-  it("pushes and deletes the rescue on a round with an agent, never touching the staged ref", async () => {
-    const staged = `refs/agent-staged/fix-${PR}`;
+/**
+ * #928: a later round on the pull request that ends well without staging is
+ * the agent's newer work, done without the protected change, so it declines
+ * whatever an earlier round or a conflict resolution staged there.
+ */
+describe("fix:publish declines a staged change", () => {
+  const staged = `refs/agent-staged/fix-${PR}`;
+  const resolution = `refs/agent-staged/update-branch-${PR}`;
+
+  it("deletes the pull request's staged refs on a round with an agent that pushed", async () => {
     github.branches.set(staged, RESCUED);
+    github.branches.set(resolution, HEAD);
     bundle();
     handOver();
 
     await run();
 
     expect(github.branches.get(BRANCH)).toBe(TIP);
+    expect(github.branches.has(staged)).toBe(false);
+    expect(github.branches.has(resolution)).toBe(false);
+  });
+
+  it("deletes nothing where nothing is staged", async () => {
+    bundle();
+    handOver();
+
+    await run();
+
+    expect(writes().filter((w) => w.type === "deleteRef")).toEqual([]);
+  });
+
+  it("leaves the staged change where the round stopped", async () => {
+    github.branches.set(staged, RESCUED);
+
+    await run(INPUTS({ AGENT_RESULT: "failure" }));
+
     expect(github.branches.get(staged)).toBe(RESCUED);
   });
 });

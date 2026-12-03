@@ -428,7 +428,7 @@ describe("fix:gate on a staged protected change", () => {
     github.branches.set(STAGED, SHOWN);
     github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "maintainer" }]);
     github.permissions.set("maintainer", "write");
-    github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "github-actions[bot]", association: "NONE" }]);
+    github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "github-actions[bot]", association: "NONE", createdAt: "2026-12-02T09:00:00Z" }]);
   });
 
   it("hands on the approved commit", async () => {
@@ -448,7 +448,7 @@ describe("fix:gate on a staged protected change", () => {
   it("reads who added the grant, and their permission, with the loop's token alone", async () => {
     await run();
 
-    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "permission"]));
+    expect(loopReads.reads.map((r) => r.method)).toEqual(expect.arrayContaining(["labellers", "labelledAt", "permission"]));
     expect(reads.map((r) => r.method)).not.toContain("permission");
     expect(reads.map((r) => r.method)).not.toContain("labellers");
   });
@@ -463,6 +463,14 @@ describe("fix:gate on a staged protected change", () => {
     github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "dependabot[bot]", association: "NONE" }]);
 
     await expect(run()).rejects.toThrow("no stop comment here shows it");
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+
+  /** #928: the flag was on before the stop comment showed the change. */
+  it("stops where the grant was last added before the stop comment that showed the change", async () => {
+    github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T08:00:00Z", by: "maintainer" }]);
+
+    await expect(run()).rejects.toThrow(`was last added before the stop comment that showed commit \`${SHOWN.slice(0, 7)}\`, so it was not taken as an approval`);
     expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
   });
 

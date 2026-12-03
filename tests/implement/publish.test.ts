@@ -9,7 +9,7 @@ import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { renderPullRequestFrame } from "../../shared/pr-frame.js";
 import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, REVIEW_LABEL } from "../../shared/record.js";
-import { INLINE_DIFF_LINES } from "../../shared/staging.js";
+import { INLINE_DIFF_LINES, UNSTAGED_STOP } from "../../shared/staging.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
 /**
@@ -336,8 +336,10 @@ describe("implement:publish stages a refused protected change", () => {
     git = protectedBundle();
     github.fails = (write) => write.type === "pushRef";
 
+    // #931: the opening says only that a change was refused; the paths come
+    // after it, where the stop comment puts them in the section no agent reads.
     await expect(run()).rejects.toThrow(
-      "The agent's commits change protected paths, `.github/workflows/agent-issue.yml`, so nothing was pushed. It could not be staged for approval either: GitHub refused the push to `refs/agent-staged/issue-12`.",
+      `${UNSTAGED_STOP} The agent's commits change protected paths, \`.github/workflows/agent-issue.yml\`, so nothing was pushed. It could not be staged for approval either: GitHub refused the push to \`refs/agent-staged/issue-12\`.`,
     );
     expect(files.get("published.json")).toEqual({ pushed: false, requested: false });
   });
@@ -353,26 +355,40 @@ describe("implement:publish stages a refused protected change", () => {
 });
 
 /**
- * #903: an approval. The gate found the commit the stop comment showed on the
- * staged ref, so no agent ran and nothing was handed over: publish fetches that
- * commit, checks it but for the protected paths, pushes exactly it, and carries
- * on as the run that staged it would have.
+ * #928: a later run on the item that pushes without staging is the agent's
+ * newer work, done without the protected change, so it declines what an
+ * earlier run staged: the staged ref is deleted once the pull request is open.
  */
-/** #903: a later run on the item that finishes leaves a staged change and its commit untouched. */
-describe("implement:publish leaves a staged change alone", () => {
-  it("pushes, opens the PR and deletes the rescue on a run with an agent, never touching the staged ref", async () => {
-    const staged = `refs/agent-staged/issue-${ISSUE}`;
+describe("implement:publish declines a staged change", () => {
+  const staged = `refs/agent-staged/issue-${ISSUE}`;
+
+  it("pushes, opens the PR, deletes the rescue and then the staged ref on a run with an agent", async () => {
     github.branches.set(staged, LEFT);
     github.branches.set(RESCUE, RESCUED);
 
     await run();
 
-    expect(github.branches.get(staged)).toBe(LEFT);
+    expect(github.branches.has(staged)).toBe(false);
     expect(github.branches.has(RESCUE)).toBe(false);
-    expect((made?.writes ?? []).flatMap((w) => w.args).some((arg) => JSON.stringify(arg).includes(staged))).toBe(false);
+    expect(writes().slice(0, 5)).toEqual(["loop pushRef", "loop openPullRequest", "loop deleteRef", "loop deleteRef", "workflow comment"]);
+    expect(made?.writes[3]?.args).toEqual([{ ref: staged, lease: { tip: LEFT } }]);
+  });
+
+  it("leaves the staged change where the push was refused", async () => {
+    github.branches.set(staged, LEFT);
+    github.fails = (write) => write.type === "pushRef";
+
+    await expect(run()).rejects.toThrow();
+    expect(github.branches.get(staged)).toBe(LEFT);
   });
 });
 
+/**
+ * #903: an approval. The gate found the commit the stop comment showed on the
+ * staged ref, so no agent ran and nothing was handed over: publish fetches that
+ * commit, checks it but for the protected paths, pushes exactly it, and carries
+ * on as the run that staged it would have.
+ */
 describe("implement:publish on an approval", () => {
   const STAGED = `refs/agent-staged/issue-${ISSUE}`;
   const approving = (over: Partial<Inputs> = {}) => INPUTS({ APPROVED: TIP, ALLOW_PROTECTED: "true", ...over });
@@ -417,12 +433,17 @@ describe("implement:publish on an approval", () => {
     expect(github.branches.has(BRANCH)).toBe(false);
   });
 
-  it("refuses, pushing nothing, where the branch was pushed to since staging", async () => {
+  /** #928: never pushable now, so the approval ends the change, and the next `agent:implement` runs the agent. */
+  it("refuses, pushing nothing, where the branch was pushed to since staging, and deletes the staged change and the grant", async () => {
     github.branches.set(BRANCH, LEFT);
 
-    await expect(run(approving({ BRANCH_TIP: LEFT }))).rejects.toThrow(`\`${BRANCH}\` was pushed to since the protected change was staged`);
-    expect(made).toBeUndefined();
+    await expect(run(approving({ BRANCH_TIP: LEFT }))).rejects.toThrow(
+      `\`${BRANCH}\` was pushed to since the protected change was staged, so the approved commit \`${TIP.slice(0, 7)}\` was not pushed over it. The staged change is deleted, and \`${ALLOW_PROTECTED_LABEL}\` taken off, so add \`${IMPLEMENT_LABEL}\` again to have the agent build it from the branch as it is now.`,
+    );
     expect(github.branches.get(BRANCH)).toBe(LEFT);
+    expect(github.branches.has(STAGED)).toBe(false);
+    expect(github.issueLabels.get(ISSUE)).toEqual([IMPLEMENT_LABEL]);
+    expect(writes()).toEqual(["loop deleteRef", "workflow removeLabel"]);
   });
 
   it("still refuses a staged commit another check refuses", async () => {

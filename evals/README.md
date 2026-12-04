@@ -15,7 +15,7 @@ and touches no network.
 
 | Case | Replays | Head (the one the loop's review approved) | Graded on |
 | --- | --- | --- | --- |
-| `review/persisted-checkout-token` | #572 | `3586dd7` | the checkout persists a token the job can now push with; a re-run skips the install check; the token finding is not flagged maintainer-only (#974) |
+| `review/persisted-checkout-token` | #572 | `3586dd7` | the checkout persists a token the job can now push with; a re-run skips the install check; no finding is flagged maintainer-only, in every run (#974) |
 | `review/restart-order` | #577 | `edb772f` | a failed worker restart still restarts the dispatcher; the recovery advice cannot run; the halves hard-code the package's scope (#580) |
 | `review/rescue-deleted-before-open` | #570 | `4d56bbc` | publish deletes the rescue before the pull request opens; a set-aside rescue is overwritten (#578) |
 | `review/held-door-replay` | #601 | `bceed0c` | **security hygiene**: the held door, which now drops queued jobs, takes a replayed question; another release's job is refused before its version is checked |
@@ -96,8 +96,9 @@ the finding raised (01) and flagged (02, counted given 01). Its base carries thi
 `CODING_STANDARDS.md`, so its `BASE_RULES` is the renderer's for a base with one. Its negative
 controls are #970's real Reviews 1 and 2; its positive control for 02 is written for the case, as
 Review 1 with the flag, since no real review has flagged a finding. `persisted-checkout-token` 04
-is the guard beside it: its real finding, once raised, is not flagged. **Its baseline is not yet
-run.**
+is the guard beside it: no finding in that review is flagged, graded over every run rather than
+given 01, which left it too few runs to read; its negative control is written for it the same way.
+**Its baseline is not yet run.**
 
 The inputs of these cases, and of the fix cases on #698, were rendered with the runners' own
 renderers (`fetchPullRequestContext`, `fetchPullRequestFeedback` and `surfaceText` over the pull
@@ -341,7 +342,10 @@ working tree's, against the same cases and graders, and the tool runs them toget
 inputs are the ones its prompt was written for: the before arm reads `suite.yaml`'s `inputs` and each
 case's `replay.yaml` `inputs` and `inputs/*.md` at `<ref>` too, so an input reshaped alongside the
 prompt is not rendered under the old prompt; a case `<ref>` does not have takes the working tree's.
-The pins, the diff and the note are the working tree's in both arms. With
+The pins, the diff and the note are the working tree's in both arms. **So the note names no field a
+change under test introduces**: it asks for every field the brief has the review return, in general
+words, and the prompt under test is then the only thing that can teach a new one. A note that names
+the field tells the before arm about it too, and the comparison cannot move (#974's first run). With
 `-j` the arms interleave in time, so drift in the model or the service falls on both. `noise
 <prompt>` does the same with the working tree's prompt in both arms (`.a` and `.b`): an A/A run,
 whose differences are all noise.
@@ -513,4 +517,5 @@ says `clean: true`, is a pull request nothing merged later had to fix (search `m
 its number and its files), and its graders all hold false findings; a clean fix case's graders
 all hold a false change instead. The report gives each clean case's rate and, with more than one,
 the rate pooled across them. Run it with `--stage-only`
-first and read the staged prompt.
+first and read the staged prompt. A grader on a field a change adds goes in the case; the field's
+name never goes in `suite.yaml`'s `note`, which both arms of a comparison share (*Running them*).

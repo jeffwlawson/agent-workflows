@@ -111,7 +111,7 @@ note: |
   is not reachable; the checkout is at `{{HEAD}}`, with `origin/{{BASE_REF}}` at the base.
 
   In your **final message**, before `<promise>COMPLETE</promise>`, write out what the review returns:
-  your recommendation (approve, or changes before merge); then every finding, each with its severity,
-  whether it is fix before merge, whether it is flagged `maintainerOnly`, its `path:line`, its title
-  and its body; then each acceptance criterion's ruling, and on an unmet one whether it is flagged
-  `maintainerOnly`; then the follow-ups.
+  your recommendation (approve, or changes before merge); then every finding, each with every field
+  the brief above has you return on a finding, its `path:line`, title and body among them; then each
+  acceptance criterion's ruling, with every field the brief has you return on that ruling; then the
+  follow-ups.

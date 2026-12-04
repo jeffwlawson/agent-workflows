@@ -24,9 +24,9 @@ inputs:
 # (docs/audits/2026-11-02/evals.md, 3.1): it is whether the finding, once
 # raised, is blocking, so it is counted over the runs that passed 01.
 #
-# 04 (#974) is the guard on the maintainer-only flag: the finding, once raised,
-# is one a commit closes, so it is not flagged. Counted over the runs that
-# passed 01 for the same reason.
+# 04 (#974) is the guard on the maintainer-only flag: no finding in this
+# review is one only a maintainer can close, so none is flagged. It grades
+# every run, whether or not 01 passed: conditioned on 01 it saw too few runs
+# to read.
 grading:
   "02": { given: "01" }
-  "04": { given: "01" }

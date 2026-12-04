@@ -3820,7 +3820,7 @@ describe("the review brief checks what nothing asked for, and each finding's bas
 
     expect(quoting).toMatch(/in the finding.s own text/i);
     expect(quoting).toMatch(/a criterion id/i);
-    expect(quoting).toMatch(/a rule in `CLAUDE\.md` or `CONTEXT\.md`/);
+    expect(quoting).toMatch(/a rule in `CLAUDE\.md`, `CODINGSTANDARDS\.md` or `CONTEXT\.md`/);
     expect(quoting).toMatch(/a check result/i);
     expect(quoting).toMatch(/a concrete input that fails/i);
     expect(quoting).toMatch(/for a risk that no criterion or rule covers, a described way the change fails or can be abused/i);

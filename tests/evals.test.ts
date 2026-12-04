@@ -385,7 +385,10 @@ describe("the inputs the suites fix", () => {
   const renderers: Record<"review" | "fix", Record<string, () => void>> = {
     review: {
       PULL_REQUEST_KIND: inSource(`\`${(review["PULL_REQUEST_KIND"] ?? "").replace("`main`", "\\`${BASE_REF}\\`")}\``),
-      BASE_RULES: () => expect(review["BASE_RULES"]).toBe(renderBaseRulesForReview({ kind: "read", reviewMd: undefined, claudeMd: [] }, "main")),
+      BASE_RULES: () =>
+        expect(review["BASE_RULES"]).toBe(
+          renderBaseRulesForReview({ kind: "read", reviewMd: undefined, claudeMd: [], codingStandards: undefined, codingStandardsChanged: false }, "main"),
+        ),
       CI_STATUS: inSource(`return ${JSON.stringify(review["CI_STATUS"])};`),
       RED_CHECK: () => expect(review["RED_CHECK"]).toBe(renderRedCheck({ kind: "not-configured" }, "a".repeat(40))),
       HISTORY: () => expect(review["HISTORY"]).toBe(describeHistory({ afterFixRound: false, unreviewedCommits: true })),

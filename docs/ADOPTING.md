@@ -2128,6 +2128,20 @@ inside your architecture and one that invents a new one per issue.
   everything** (`npm run verify` here). CI runs exactly it; the agent is told to run exactly it.
 - **`REVIEW.md`** (optional): review rules of your own, at the root. The review reads it from the
   base branch, never from the pull request, so a pull request cannot write its own rules (#889).
+  It says how the review behaves: what counts as a finding, how severe, what to skip.
+- **`CODING_STANDARDS.md`** (optional): what good code is here, at the root. It holds the judgement
+  calls no check enforces; a mechanical rule belongs in a lint rule, hook or CI check instead. The
+  review reads it from the base branch, as it reads `REVIEW.md`, and may rest a finding on one of
+  its rules (#941). It is read as plain text: a link or `@` import inside it is not followed. The
+  loop does not create it and implement and fix do not read it; a writer reads it only where your
+  `CLAUDE.md` says to, so add a line such as "read `CODING_STANDARDS.md` while writing code" if
+  you want that, knowing the file then costs context on every run. Matt Pocock's `retro` skill
+  proposes and grows it, and is its one writer; no skill of the loop's edits it, and none edits
+  `REVIEW.md`.
+
+These files are instructions to an agent, so edit them as such. A line in your `CLAUDE.md` does
+that: "Editing `CLAUDE.md`, `CODING_STANDARDS.md`, `REVIEW.md` or the glossary: load
+`writing-for-agents` first." The skill does not trigger on those files by itself.
 
 ---
 

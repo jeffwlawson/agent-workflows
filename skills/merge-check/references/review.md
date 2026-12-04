@@ -17,7 +17,7 @@ Every acceptance criterion in the brief gets a verdict: met, unmet, or met wrong
 
 ## Axis 2: standards
 
-Does the change follow `CLAUDE.md` and the standards files it points to (`CODING_STANDARDS.md`, where the repo has one)? Look hardest for **stale text**: comments, `CONTEXT.md`, docs and prompts the change made false elsewhere. Every real standards finding across past runs was one.
+Does the change follow `CLAUDE.md`, and the base branch's `CODING_STANDARDS.md` and `REVIEW.md` where the repo has them (SKILL.md step 1)? Grade by the base's copies, as the loop's review does; where the PR edits one, the edit is part of the change you review, not a rule you grade it by. Look hardest for **stale text**: comments, `CONTEXT.md`, docs and prompts the change made false elsewhere. Every real standards finding across past runs was one.
 
 The sweep is yours, on the head's whole tree. For each behaviour the PR changes, write down the phrases that described the old behaviour ("shares the host's network", "its scheme carries through"), grep the whole checkout for each, and read every hit. A list of places someone else handed you, the loop's review included, is where the sweep starts. Done when every hit is either still true or in a finding.
 

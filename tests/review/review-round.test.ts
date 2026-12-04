@@ -17,7 +17,7 @@ import {
   unreadableHistoryNote,
   type ReviewHistory,
 } from "../../review/review-round.js";
-import { VERDICTS } from "../../shared/review-output.js";
+import { deriveVerdict, VERDICTS } from "../../shared/review-output.js";
 
 /** 0.7.6's *fix round started* verdict line, from before `FIX_ROUND_STATUS` (#297). */
 const OLD_FIX_ROUND_STARTED =
@@ -467,6 +467,37 @@ describe("fixRoundProgress", () => {
 
     expect(fixRoundProgress(AFTER, given, [given[0]!, given[2]!])).toEqual({ given: 3, closed: 2 });
     expect(fixRoundProgress(AFTER, given, [])).toEqual({ given: 3, closed: 0 });
+  });
+
+  /**
+   * #974: a finding the review before the round flagged maintainer-only was
+   * not handed to the fix agent, so the early stop does not judge the round
+   * by it: closing the ordinary one is progress, and closing only the flagged
+   * one is none, whatever happened to it.
+   */
+  it("judges a round by the ordinary findings it was given, never a maintainer-only one", () => {
+    const ordinary = finding("f-1");
+    const flagged = finding("f-eval", { maintainerOnly: true });
+    const output = { findings: [], followUps: [], verified: [] };
+    const verdict = (closed: readonly CarriedFinding[], stillOpen: number) =>
+      deriveVerdict(output, {
+        ci: "green",
+        fixRoundProgress: fixRoundProgress(AFTER, [ordinary, flagged], closed),
+        stillOpen,
+        movedToFollowUps: 0,
+        autoFix: true,
+      });
+
+    expect(fixRoundProgress(AFTER, [ordinary, flagged], [ordinary])).toEqual({ given: 1, closed: 1 });
+    // The ordinary one closed, the flagged one still open and now ruled unflagged: no early stop.
+    expect(verdict([ordinary], 1).stop).toBeUndefined();
+    expect(verdict([ordinary], 1).startsFixRound).toBe(true);
+
+    // Nothing of the ordinary one closed, whatever happened to the flagged one: the round stops.
+    for (const closed of [[], [flagged]]) {
+      expect(fixRoundProgress(AFTER, [ordinary, flagged], closed)).toEqual({ given: 1, closed: 0 });
+      expect(verdict(closed, 1).stop).toBe("no progress");
+    }
   });
 
   /**

@@ -579,6 +579,7 @@ string the agent wrote, so the agent cannot forge one of those through a review.
 | `<!-- agent-fix:conversation-outcomes -->` | The comment saying what the fix did with the conversation. | `fix:publish`, from `fix`'s `conversation_outcomes.json` | `review`, `fix`, the same |
 | `<!-- agent-follow-ups {…} -->` | A review body that recorded out-of-scope findings and minor findings: `version` (`1`), `dropped`, `moved`, `cap`, `cut` where not zero, `followUps`, and `resolved`, the ids of every carried follow-up a round on a PRD PR, or carried minor finding a review on any pull request, ruled resolved (#495, #616), written where not empty, so a later round carries none of them from an older review. Each entry of `followUps` is `title`, `location`, `body`, `severity`, `id`, and `kind`: `minor` for a minor finding (#616), a finding in this pull request's own code below `AGENT_FIX_MIN_SEVERITY`, and absent for one out of scope, which is every entry written before kinds. Minor findings lead the list, inside the exempt prefix `moved` counts, so no cap reaches them. The workflow writes `kind` and `id`, never the model. A reader that does not know a field ignores it, and an entry with a `kind` it does not know is out of scope. An edited review's is refused. | `review:publish`, from `review`'s `review_body.json` | `review`, to not record one twice; `follow-ups:file`, to file them |
 | `<!-- agent-red-tests {…} -->` | A slice round's review body: the red check's tests. | `review:publish`, from `review`'s `review_body.json` | `review`, on the PRD PR's final review |
+| `<!-- agent-maintainer-only <id> … -->` | A review body: the ids of the open findings it flagged maintainer-only, which no fix round can close (#974). Written only where there is one. | `review:publish`, from `review`'s `review_body.json` | `review`, as the flag the last review ruled; `fix`, to leave those threads out of what the agent is handed; `fix:publish`, to mark them in the hand-back comment |
 | `<summary><b>Acceptance criteria</b>` | A review body's criteria group, its `- **Changed:**` and `- **Unmet:**` lines. | `review:publish`, from `review`'s `review_body.json` | `review`, on later rounds of the same slice |
 | `<!--{"version",…,"location","pr","seq"}-->` | The end of a filed follow-up issue's body. | `follow-ups:file`, which files it through `createIssue`, as `stubMarker` in `shared/record.ts` spells it | `follow-ups:file`, to not file one twice, and to read back a stub GitHub filed while answering with a server error |
 | `<!--{"version","kind":"minor","pr"}-->` | The end of a pull request's minor-findings issue's body (#625), the one issue its minor findings are filed as. Additive: the stub key's `version`, with a shape of its own, so a stub filed under the key above is read as it was. The last readable key in a body is its key, whichever shape it is. | `follow-ups:file`, which files it through `createIssue`, as `minorFindingsMarker` in `shared/record.ts` spells it | `follow-ups:file`, to not file a second for the pull request, and to read it back where GitHub answered the create with a server error |
@@ -602,7 +603,7 @@ it reuses, it splices the progress list and status line in, and appends the `Clo
 the body has no `Closes` marker. `review:publish` writes
 the summary block, its marks and a regular pull request's status line from `review`'s hand-over,
 `fix:publish` that status line again, to parked, where a round hands the pull request back (#919),
-tolerated, from its count of the findings still open,
+tolerated, from its count of the findings still open and the link to its hand-back comment (#973),
 `review:advance` a PRD PR's progress list and status line from `review`'s park hand-over,
 `implement-prd:gate` the building row and status line of the slice a build run starts, as
 `showBuilding` in `shared/progress-list.ts` builds them, `implement-prd:conclude` the stopped
@@ -3332,10 +3333,14 @@ top-level comments; and the out-of-scope notes. Last, where it pushed, posted a 
 branch, the re-review: a bounded wait for the pull request to show the pushed head, where it pushed,
 then `agent:fix` off, `agent:review` off and on again with the loop's token, and, where
 `LOOP_TOKEN_SOURCE` is neither `app` nor `pat`, a comment saying no review will start. Otherwise,
-off a PRD branch, the status line rewritten to parked with `GH_TOKEN`, tolerated, counting the
-unresolved threads whose first comment carries a finding's marker, and left as it is where those
-threads cannot be read or the body has no status line (#919); then the ready mark with the loop's
-token. A failed push or `agent:review` add stops
+off a PRD branch, the hand-back (#919, #973): one comment with `GH_TOKEN`, tolerated, listing the
+unresolved threads whose first comment carries a finding's marker by title, each linked to this
+run's reply on it where it made one, the ones the newest review body by an account in
+`AGENT_LOOP_LOGINS` records as maintainer-only (#974) marked as needing the maintainer, and the three
+ways on; then the status line rewritten to parked with `GH_TOKEN`, tolerated, counting those
+threads and linking that comment, written without the link where the comment did not post, and
+left as it is where those threads cannot be read or the body has no status line; then the ready
+mark with the loop's token. A failed push or `agent:review` add stops
 the command; every other write is tolerated, a warning where GitHub refuses it.
 
 #### Inputs
@@ -3354,6 +3359,7 @@ the command; every other write is tolerated, a warning where GitHub refuses it.
 | `APPROVED` | optional | `""` | `fix:gate`'s `approved`: the staged commit a person approved (#903), which is pushed with no hand-over read. Empty is a run with an agent. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the re-review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
+| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts (§4.1): whose newest review body the hand-back comment reads the maintainer-only findings off (#974). |
 | `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 | `FIX_DIR` | directory | | The `fix` runner's `OUTPUT_DIR`. Reads `nothing_to_do.txt` (where written), `rescue_ignored.json` (where written), `round_header.txt` (where written), `thread_outcomes.json` (where written), `conversation_outcomes.json` (where written), `top_level_comments.json` (where written) and `out_of_scope_notes.json` (where written). |
 | `BUNDLE_DIR` | directory | | `fix:bundle`'s `OUTPUT_DIR`. Reads `branch.bundle` (where written). |

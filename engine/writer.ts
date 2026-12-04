@@ -80,6 +80,12 @@ export interface ThreadClose {
   readonly reason: ResolutionReason;
 }
 
+/** A reply posted, with its permalink where GitHub answered with one. */
+export interface Replied {
+  readonly outcome: "applied";
+  readonly url?: string;
+}
+
 /** A reply to a review thread, which leaves the thread as it was: open, if it was open. */
 export interface ThreadReply {
   readonly threadId: string;
@@ -200,8 +206,8 @@ export interface Writer {
    * where the reply landed and the resolve did not.
    */
   replyAndResolve(thread: ThreadClose): Promise<Done>;
-  /** A reply alone: the thread is never resolved by it. */
-  reply(reply: ThreadReply): Promise<Done>;
+  /** A reply alone: the thread is never resolved by it. Its permalink where GitHub answered with one. */
+  reply(reply: ThreadReply): Promise<Replied>;
   /** Nothing to change, by title or by what `body` returns for the live body, is `unchanged`. */
   editPullRequest(pr: number, edit: PullRequestEdit): Promise<Done>;
   /**

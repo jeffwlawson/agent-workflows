@@ -1,6 +1,6 @@
 import { fitted, type Cleaned } from "./clean.js";
 import { asRecord, asString } from "./common.js";
-import { withSeverityBadgesAsText, type Severity } from "./review-findings.js";
+import { maintainerOnlyIn, withSeverityBadgesAsText, type Severity } from "./review-findings.js";
 import { RESOLUTION_MARKER } from "./record.js";
 
 /**
@@ -89,6 +89,22 @@ export interface CarriedFinding {
    * per round is how #130 collected nine identical ones.
    */
   readonly closedAs?: ResolutionReason;
+  /**
+   * Whether the review that left it open last flagged it **maintainer-only**
+   * (#974): read off that review's body, where the newest one this loop posted
+   * records the ids. What the fix round after that review was not handed, and
+   * so what the early stop does not judge it by. Once this review rules on it,
+   * `verifyCarried` sets it from this review's ruling instead: the latest
+   * review's ruling decides.
+   */
+  readonly maintainerOnly?: true;
+  /**
+   * This review's one line on what changed about it, where it ruled the
+   * finding `open` and said what closes it is now different (#974): posted as
+   * a reply on its thread, and marked *updated* in the *Open* list. Set only
+   * by `verifyCarried`.
+   */
+  readonly updated?: string;
 }
 
 /**
@@ -138,6 +154,8 @@ export interface AgentThread {
   readonly maintainerReply?: MaintainerReply;
   /** The closing reply already on it, unanswered by a human. See `CarriedFinding`. */
   readonly closedAs?: ResolutionReason;
+  /** Whether the newest review this loop posted flagged it maintainer-only (#974). See `CarriedFinding`. */
+  readonly maintainerOnly?: true;
 }
 
 /**
@@ -187,6 +205,7 @@ export const carriedFindings = (threads: readonly AgentThread[]): CarriedFinding
       ...(thread.body === undefined ? {} : { body: thread.body }),
       ...(thread.maintainerReply === undefined ? {} : { maintainerReply: thread.maintainerReply }),
       ...(thread.closedAs === undefined ? {} : { closedAs: thread.closedAs }),
+      ...(thread.maintainerOnly === true ? { maintainerOnly: true as const } : {}),
     });
   }
 
@@ -204,6 +223,12 @@ const NOTHING_CARRIED =
  */
 const CLOSE_DID_NOT_LAND =
   " _(an earlier review already verified this and replied, but the close did not go through; rule on the code as it is now)_";
+
+/**
+ * Said beside a finding the last review flagged maintainer-only (#974), so
+ * this one rules on the flag again knowing what it was.
+ */
+const FLAGGED_BEFORE = " _(the last review flagged this maintainer-only: rule on the flag again)_";
 
 /**
  * What the open findings are, said above them, and how to rule on them, said
@@ -237,6 +262,15 @@ const CARRIED_RULES = [
   "(\"won't fix\", \"this is intended\", \"leave it\"). The workflow closes the thread as *won't fix*,",
   "quoting that reply. Every other reply (an explanation, a question, \"I'll get to it\", or a refusal",
   "the maintainer has since revisited) leaves the finding `open`.",
+  "",
+  "**On every `open` ruling, rule on two more things.** `maintainerOnly: true` where closing the",
+  "finding needs a step only a maintainer can take (*A FINDING NO FIX ROUND CAN CLOSE*, below), and",
+  "left off otherwise: your ruling replaces the last review's, so one flagged before and ruled `open`",
+  "without the flag is an ordinary finding again. And `changed: true` where what closes the finding is",
+  "now different from what its thread says (a round edited the prompt again, so the eval must cover the",
+  "new wording): the `note` is then posted on its thread as what changed. The finding keeps its",
+  "identifier and its thread while the code moves under it; never rule it `landed` as outdated and",
+  "raise it again as a new finding.",
 ].join("\n");
 
 /**
@@ -264,6 +298,7 @@ export const renderCarriedFindings = (carried: readonly CarriedFinding[]): strin
           .map(
             (finding) =>
               `- \`${finding.id}\`: ${withSeverityBadgesAsText(finding.text)}` +
+              (finding.maintainerOnly === true ? FLAGGED_BEFORE : "") +
               (finding.closedAs === undefined ? "" : CLOSE_DID_NOT_LAND),
           )
           .join("\n"),
@@ -355,6 +390,18 @@ export interface VerificationEntry {
    * review, including the verification it is part of.
    */
   readonly note?: string;
+  /**
+   * On an `open` ruling, whether closing the finding needs a step only a
+   * maintainer can take (#974). Ruled again by every review: one flagged
+   * before and ruled `open` without it here is an ordinary finding again.
+   */
+  readonly maintainerOnly?: true;
+  /**
+   * On an `open` ruling, whether the finding changed: what closes it is now
+   * different (#974), which `note` says. The finding keeps its id and its
+   * thread; it is never closed as outdated and raised again.
+   */
+  readonly changed?: true;
 }
 
 export const parseVerification = (value: unknown): VerificationEntry => {
@@ -365,10 +412,15 @@ export const parseVerification = (value: unknown): VerificationEntry => {
   }
 
   const note = record["note"] ?? record["why"];
+  // Both flags are about a finding still open: on a closing ruling there is
+  // nothing for either to change, so they are dropped there.
+  const open = status === "open";
   return {
     id: asString(record["id"] ?? record["findingId"] ?? record["finding_id"], "verification id"),
     status,
     ...(typeof note === "string" && note.trim() !== "" ? { note: note.trim() } : {}),
+    ...(open && maintainerOnlyIn(record) ? { maintainerOnly: true as const } : {}),
+    ...(open && record["changed"] === true ? { changed: true as const } : {}),
   };
 };
 
@@ -591,6 +643,24 @@ export const closingReply = (resolution: ThreadResolution): string =>
         : resolutionReply(resolution.note === undefined ? undefined : part(resolution.note as Cleaned)),
   );
 
+/** Said on a finding's thread where a review marked it changed and wrote no line on what changed. */
+const NO_CHANGE_NOTE = "What closes this finding has changed since it was raised.";
+
+/**
+ * A carried finding as this review ruled it `open` (#974): flagged
+ * maintainer-only where this ruling flags it, and not otherwise, since the
+ * latest ruling decides; and carrying this review's line on what changed,
+ * where it says the finding changed.
+ */
+const ruledOpen = (finding: CarriedFinding, entry: VerificationEntry): CarriedFinding => {
+  const { maintainerOnly: _earlier, updated: _before, ...rest } = finding;
+  return {
+    ...rest,
+    ...(entry.maintainerOnly === true ? { maintainerOnly: true as const } : {}),
+    ...(entry.changed === true ? { updated: entry.note ?? NO_CHANGE_NOTE } : {}),
+  };
+};
+
 /**
  * What the review's verification means for each carried finding: the threads to
  * close, and the findings still owed.
@@ -654,7 +724,7 @@ export const verifyCarried = (
       continue;
     }
     if (entry.status === "open") {
-      stillOpen.push(finding);
+      stillOpen.push(ruledOpen(finding, entry));
       continue;
     }
     if (entry.status === "declined") {

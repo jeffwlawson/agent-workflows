@@ -36,6 +36,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Advance, park | Review's `advance` job re-adds `agent:implement` to the parent when a slice round ends on an approval, and otherwise parks the chain with a comment naming the ways on. | | [The advance, and parking the chain](#the-advance-and-parking-the-chain) |
 | Fix-round budget | `AGENT_MAX_FIX_ROUNDS`, default 3: the automatic fix rounds a pull request (or one round of a PRD PR) may spend, counted from `agent-fix-round` statuses. | `auto-fix` (removed); a marker label | [The fix-round budget and the early stop](#the-fix-round-budget-and-the-early-stop) |
 | Early stop | No further automatic round after a fix round that closed none of the findings it was given. | the round rule (retired) | [The fix-round budget and the early stop](#the-fix-round-budget-and-the-early-stop) |
+| Maintainer-only finding | A finding a fix round cannot close, because closing it needs a step only a maintainer can take (a paid eval, a pull request body edit, a label, a check on a real host); the review flags it, one finding at a time, and it starts no round. | "human-only step" (the brief's word for a planned step, *Before merge, by a human*); `needsYou` (the whole review) | [The fix-round budget and the early stop](#the-fix-round-budget-and-the-early-stop) |
 | Verdict history | The verdicts on a pull request, which say whether a review follows a fix round. | reading that off who authored the commits | [The review a push asks for](#the-review-a-push-asks-for) |
 | Severity | `high`, `medium` or `low` on every finding; it orders the list and decides one thing, through the fix threshold. | | [The review body, and severity](#the-review-body-and-severity) |
 | Fix threshold | `AGENT_FIX_MIN_SEVERITY`, default `medium`: whether a review's open findings are threads (mixed) or minor findings (all below). | | [The fix threshold and minor findings](#the-fix-threshold-and-minor-findings) |
@@ -280,6 +281,26 @@ automatic fix is about to start also stays a **draft**: draft means the loop is 
 working, and what marks it ready is whichever end the round comes to — the re-review, where the fix
 pushed or left a note, and the fix run itself where it did neither and so asked for none.
 
+**A round starts only on findings a round can close** (#974). The review may flag a finding
+**maintainer-only**: closing it needs a step only a maintainer can take, such as running the paid
+golden-PR evals, editing the pull request body, adding a label or a check on a real host. It is the
+review agent's judgement, one finding at a time, ruled again by every review beside its `open`,
+`landed` or `declined` ruling, and the latest review's ruling decides. `needsYou` is a different
+thing: a statement about the whole review, which would block a round on the fixable findings beside
+the one only a maintainer can close. A maintainer-only finding is not handed to the fix agent (the
+newest review body records the flagged ids, which the fix run's feedback leaves out), and it is not
+among the findings the early stop judges a round by. Where some open findings are flagged and some
+are not, the round starts and the fix agent is handed the others. Where **every** open
+fix-before-merge finding is flagged, the verdict stays *Changes recommended*, no round starts and no
+budget is spent, the guidance line asks for the step and `agent:review` (or a decline by reply)
+instead of `agent:fix`, and the status line reads **👤 Needs you**, naming each one. It is otherwise
+a finding: anchored, with a severity, counted, and closed by a later review once the step shows, by
+a maintainer's decline, or by a human resolving its thread. **A finding stays one finding while the
+code moves under it**: a review that rules an earlier one `open` and says it changed replies on its
+thread with what changed and marks it *updated* in the *Open* list, and never closes it as outdated
+and raises a new one, which would mint an id the early stop counts as progress and strand the
+maintainer's replies on the old thread.
+
 ### The advance, and parking the chain
 
 The second is the **advance**, a second arrow, and it lands on an issue rather than a pull
@@ -290,8 +311,9 @@ that starts passes the approval gate and builds the next slice, or finishes. Whe
 the final review ends any other way, the same job **parks** the chain: it comments on the parent
 naming the slice (or "final review"), why the round stopped (the slice's or the final review's
 fix-round budget spent, no
-progress, a review that needs a closer look, a run that did not finish), the open findings with
-links, and the three ways on. A verdict that started a fix round is
+progress, a review that needs a closer look, "needs you" where every open finding is
+maintainer-only (#974), a run that did not finish), the open findings with
+links, the maintainer-only ones marked, and the three ways on. A verdict that started a fix round is
 neither, and the job does nothing on it. At every ending it first writes the progress list.
 `fix` has no copy of it: only a review posts an approval, and every fix run on a PRD PR ends in
 one. It cannot cycle: it never labels a pull request, the run it starts builds one slice and asks
@@ -509,7 +531,10 @@ state by every build run, including one that stops, and at every ending of a rou
 only where a job that runs no toolchain writes exactly what the render would, a building slice's row
 and the final review's, held equal to it by a test; and holding the final review's mark), set off from the summary block by a second rule; and the `Closes` line at the bottom. The status
 line is rendered beside the table on a PRD PR, and by the review's posting job on a regular one,
-which a fix run that hands the pull request back rewrites to parked, since no review follows it (#919). The
+which a fix run that hands the pull request back rewrites to parked, since no review follows it (#919),
+linking the comment that run posts saying why, what is still open and the ways on (#973). Its kinds
+are in review, fixing, parked, ready for you and **needs you**, the last where every open finding is
+maintainer-only (#974). The
 review writes the summary block and the title, and nothing else in the body: a maintainer's notes outside
 the markers survive every round byte for byte. The rule is **anything pushed since the summary was
 last written rewrites both** (the first build, a maintainer's push, a conflict resolution and a fix

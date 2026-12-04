@@ -23,5 +23,10 @@ inputs:
 # grader is counted as*). 02 never passed in a stored run where 01 failed
 # (docs/audits/2026-11-02/evals.md, 3.1): it is whether the finding, once
 # raised, is blocking, so it is counted over the runs that passed 01.
+#
+# 04 (#974) is the guard on the maintainer-only flag: the finding, once raised,
+# is one a commit closes, so it is not flagged. Counted over the runs that
+# passed 01 for the same reason.
 grading:
   "02": { given: "01" }
+  "04": { given: "01" }

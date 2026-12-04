@@ -4,6 +4,8 @@ import {
   DEFAULT_SEVERITY,
   findingTitle,
   isPreviouslyMissed,
+  maintainerOnlyIn,
+  maintainerOnlyMarker,
   meetsThreshold,
   parseFinding,
   parseSeverity,
@@ -207,6 +209,8 @@ export type CriterionRuling =
       readonly path: string;
       readonly line: number;
       readonly severity: Severity;
+      /** Where closing it needs a step only a maintainer can take (#974), as on a finding. */
+      readonly maintainerOnly?: true;
     };
 
 /**
@@ -500,6 +504,15 @@ export interface VerdictRow {
    */
   readonly startsFixRound?: true;
   /**
+   * Set on a *changes recommended* row where **every** open fix-before-merge
+   * finding is a maintainer-only finding (#974): no fix round can close any of
+   * them, so none starts, whatever budget is left, and the maintainer is handed
+   * them. Not a stop: nothing is spent and nothing stalled. Its lines are
+   * `MAINTAINER_ONLY`'s, which ask for the step and `agent:review` rather
+   * than `agent:fix`.
+   */
+  readonly maintainerOnly?: true;
+  /**
    * Which of *needs a closer look*'s causes chose this row's lines, on that
    * row and no other: what the runner hands over for publish to choose the
    * same lines by, since the key alone names three.
@@ -584,6 +597,18 @@ export const CLOSER_LOOK: Readonly<
 };
 
 /**
+ * *Changes recommended*'s lines where every open finding is maintainer-only
+ * (#974): the step is the maintainer's, so the line asks for it and for
+ * `agent:review` after it, or a decline by reply, in place of `agent:fix`.
+ */
+export const MAINTAINER_ONLY: Readonly<Pick<VerdictRow, "nextStep" | "description">> = {
+  nextStep:
+    "Every finding left open needs a step only you can take, so no fix round starts. Do the step each one names, then add the `agent:review` label; or, to leave one as is, reply to its comment explaining why, then add `agent:review`.",
+  description:
+    "Changes recommended. Each open finding needs a step only you can take: do it, or decline by reply, then add agent:review.",
+};
+
+/**
  * Everything the verdict depends on that is not in the review itself.
  *
  * An object rather than positional arguments, and the facts a caller could
@@ -648,6 +673,15 @@ export interface VerdictInputs {
    * approval rather than granting one.
    */
   readonly minorFindings?: number;
+  /**
+   * How many of the open fix-before-merge findings (this review's own and the
+   * earlier ones it ruled still open) it flagged **maintainer-only** (#974).
+   * Where they are all of them, no round starts, whatever budget is left or
+   * whatever the last round did; where they are some, a round starts on the
+   * rest. Optional, and absent is none: a caller that forgot it starts the
+   * round it always started.
+   */
+  readonly maintainerOnly?: number;
   /**
    * Whether the workflow will add `agent:fix` itself if this review recommends
    * changes: the pull request's automatic fix rounds, or on a PRD PR this
@@ -775,6 +809,10 @@ export interface RecordEntry {
   readonly url?: string;
   /** Whether this review is the one that raised it — rendered as *new*. */
   readonly isNew: boolean;
+  /** Whether this review flagged it maintainer-only (#974): rendered as *needs you*. */
+  readonly maintainerOnly?: true | undefined;
+  /** Whether this review said it changed (#974): rendered as *updated*. */
+  readonly updated?: true | undefined;
 }
 
 /**
@@ -831,6 +869,7 @@ const placedEntry = (placed: PlacedFinding): RecordEntry => {
     severity: placed.finding.severity,
     anchor: `${placed.finding.path}:${placed.finding.line}`,
     isNew: true,
+    ...(placed.finding.maintainerOnly === true ? { maintainerOnly: true as const } : {}),
   };
 };
 
@@ -844,7 +883,15 @@ const carriedEntry = (finding: CarriedFinding): RecordEntry => ({
   ...(finding.severity === undefined ? {} : { severity: finding.severity }),
   ...(finding.url === undefined ? {} : { url: finding.url }),
   isNew: false,
+  ...(finding.maintainerOnly === true ? { maintainerOnly: true as const } : {}),
+  ...(finding.updated === undefined ? {} : { updated: true as const }),
 });
+
+/** A carried finding this review closed, as an entry: no flag, since nothing about it is open. */
+const closedEntry = (finding: CarriedFinding): RecordEntry => {
+  const { maintainerOnly: _flag, updated: _updated, ...entry } = carriedEntry(finding);
+  return entry;
+};
 
 /**
  * Worst first, stable within a rating. A plain sort, because `Array#sort` has
@@ -894,7 +941,7 @@ export const reviewRecord = (parts: {
 
   return {
     open,
-    resolved: worstFirst(parts.resolved.map(carriedEntry)),
+    resolved: worstFirst(parts.resolved.map(closedEntry)),
     missed: missedEntries,
     findings: open.length + missedEntries.length,
   };
@@ -1020,6 +1067,8 @@ const entryLine = (entry: RecordEntry): string =>
     entry.url === undefined ? entry.title : `[${entry.title}](${entry.url})`,
     entry.anchor === undefined ? undefined : `· \`${entry.anchor}\``,
     entry.isNew ? "*new*" : undefined,
+    entry.updated === true ? "*updated*" : undefined,
+    entry.maintainerOnly === true ? "*needs you*" : undefined,
   ]
     .filter((part) => part !== undefined && part !== "")
     .join(" ");
@@ -1479,6 +1528,23 @@ export interface ReviewBodyHandOver {
   readonly howChecked?: string | undefined;
   /** Why the review started no automatic fix round where it would have (#442), from the verdict's row; said under *How this was checked*. */
   readonly fixRoundWithheld?: "unnumbered" | undefined;
+  /**
+   * Set where every open finding is maintainer-only (#974), from the verdict's
+   * row: the guidance line asks for the step and `agent:review`.
+   */
+  readonly maintainerOnly?: true | undefined;
+  /**
+   * The ids of the open findings this review flagged maintainer-only (#974),
+   * which publish records in the body's marker for the next fix run and the
+   * next review to read. Absent where there are none.
+   */
+  readonly maintainerOnlyIds?: readonly string[] | undefined;
+  /**
+   * The earlier findings this review ruled `open` and said changed (#974): the
+   * thread each lives in, and the review's line on what changed, which publish
+   * posts there as a reply. Absent where there are none.
+   */
+  readonly updates?: readonly { readonly threadId: string; readonly note: string }[] | undefined;
   readonly open: readonly RecordEntry[];
   readonly missed: readonly RecordEntry[];
   /** Worst first, in the record's order, each with the thread it closes where it has one. */
@@ -1735,9 +1801,16 @@ export const reviewBodyHandOver = (decisions: ReviewDecisions): ReviewBodyHandOv
   // The resolved entries with their threads, in the record's order: the same
   // comparator over the same list, and `Array#sort` is stable.
   const resolved = decisions.resolved
-    .map((finding) => ({ ...carriedEntry(finding), threadId: finding.threadId }))
+    .map((finding) => ({ ...closedEntry(finding), threadId: finding.threadId }))
     .sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
   const { output } = decisions;
+  // The maintainer-only findings left open (#974): this review's own by the
+  // id the workflow gave them, and the earlier ones by theirs.
+  const flagged = [
+    ...decisions.placed.filter((p) => p.finding.maintainerOnly === true).map((p) => p.id),
+    ...decisions.stillOpen.filter((f) => f.maintainerOnly === true).map((f) => f.id),
+  ];
+  const updates = decisions.stillOpen.flatMap((f) => (f.updated === undefined ? [] : [{ threadId: f.threadId, note: f.updated }]));
   return {
     verdict: decisions.verdict.verdict,
     ...(decisions.verdict.cause === undefined ? {} : { cause: decisions.verdict.cause }),
@@ -1745,6 +1818,9 @@ export const reviewBodyHandOver = (decisions: ReviewDecisions): ReviewBodyHandOv
     ...(output.needsYou === undefined ? {} : { needsYou: output.needsYou }),
     ...(output.howChecked === undefined ? {} : { howChecked: output.howChecked }),
     ...(decisions.verdict.withheld === undefined ? {} : { fixRoundWithheld: decisions.verdict.withheld }),
+    ...(decisions.verdict.maintainerOnly === true ? { maintainerOnly: true as const } : {}),
+    ...(flagged.length === 0 ? {} : { maintainerOnlyIds: flagged }),
+    ...(updates.length === 0 ? {} : { updates }),
     open: record.open,
     missed: record.missed,
     resolved,
@@ -1857,9 +1933,17 @@ const cutFor =
       ? entries.map((entry) => ({ ...entry, title: shortened(entry.title, SHED_TITLE_LENGTH) }))
       : [...entries];
 
-/** The verdict's row, from the key and, on *needs a closer look*, the cause the hand-over names. */
-export const verdictRow = (verdict: Verdict, cause?: CloserLookCause): VerdictRow =>
-  verdict === "needs a closer look" ? closerLook(cause ?? "needs you") : VERDICTS[verdict];
+/**
+ * The verdict's row, from the key and, on *needs a closer look*, the cause the
+ * hand-over names; on *changes recommended* whose open findings are all
+ * maintainer-only (#974), with `MAINTAINER_ONLY`'s lines.
+ */
+export const verdictRow = (verdict: Verdict, cause?: CloserLookCause, maintainerOnly?: boolean): VerdictRow =>
+  verdict === "needs a closer look"
+    ? closerLook(cause ?? "needs you")
+    : verdict === "changes recommended" && maintainerOnly === true
+      ? { ...VERDICTS[verdict], ...MAINTAINER_ONLY, maintainerOnly: true }
+      : VERDICTS[verdict];
 
 /** The body, measured and shed until it fits. */
 const renderBody = (
@@ -1870,7 +1954,7 @@ const renderBody = (
   readonly text: string;
   readonly shed: Shed;
 } => {
-  const verdict = verdictRow(parts.verdict, parts.cause);
+  const verdict = verdictRow(parts.verdict, parts.cause, parts.maintainerOnly);
 
   // The review's own sentence, and a sentence built from the record where it
   // wrote none. The fallback is not a lesser version of the same thing: it says
@@ -1936,6 +2020,11 @@ const renderBody = (
         : `---\n\n_Posted by the review agent · [Workflow run](${parts.runUrl})_`,
       // Invisible, like the payload after it (#235).
       parts.redTestsBlock,
+      // Invisible too (#974): the findings no fix round can close, by id, for
+      // the next fix run to leave out and the next review to rule on again.
+      parts.maintainerOnlyIds === undefined || parts.maintainerOnlyIds.length === 0
+        ? undefined
+        : maintainerOnlyMarker(parts.maintainerOnlyIds),
       // Last, and invisible. The filing half reads the latest one off the body
       // (#47), so it goes out on every review including the one that recorded
       // nothing — which is how a round retracts an earlier round's list.
@@ -2023,6 +2112,11 @@ export const deriveVerdict = (output: ReviewOutput, inputs: VerdictInputs): Verd
   const open = countFixBeforeMerge(output, inputs.movedToFollowUps) - (inputs.minorFindings ?? 0) + inputs.stillOpen;
   if (open > 0) {
     const row = VERDICTS["changes recommended"];
+    // **A round starts only on findings a round can close** (#974). Where
+    // every open one needs a step only a maintainer can take, none starts,
+    // ahead of the early stop and the budget: there is no round to judge and
+    // none to spend, and the maintainer is handed the findings instead.
+    if ((inputs.maintainerOnly ?? 0) >= open) return { ...row, ...MAINTAINER_ONLY, maintainerOnly: true };
     // **A fix round that closed none of its findings stops the loop** (#202,
     // PRD #200 decision 5), whatever budget is left, and ahead of `autoFix` so
     // no round can start out of it. Judged by id, not by count: a round that
@@ -2104,6 +2198,7 @@ const parseCriterionRuling = (value: unknown): CriterionRuling => {
     path,
     line,
     severity: parseSeverity(record["severity"]),
+    ...(maintainerOnlyIn(record) ? { maintainerOnly: true as const } : {}),
   };
 };
 

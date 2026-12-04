@@ -10,6 +10,7 @@ import {
 } from "./fix-output.js";
 import {
   lastFindingMarker,
+  maintainerOnlyIds,
   openingClaim,
   threadFindingBody,
   withSeverityBadgesAsText,
@@ -88,6 +89,13 @@ export interface PullRequestFeedback {
    */
   readonly inline: string;
   /**
+   * `inline` as a **fix run** is shown it (#974): without the threads of the
+   * findings the newest review this loop posted flagged maintainer-only, which
+   * no fix round can close and the fix agent is not handed. The review is
+   * handed `inline` whole, since it rules on the flag again.
+   */
+  readonly inlineForFix: string;
+  /**
    * Top-level conversation comments on the PR, **excluding** the ones
    * `agent:fix` posted itself (see `TOP_LEVEL_COMMENT_MARKER`). Ends with
    * `UNREAD_COMMENTS` where the PR has more than the one page of them the
@@ -125,10 +133,13 @@ export interface PullRequestFeedback {
    * posts each of them as this same bot, so leaving such a thread in this list
    * was one further comment on it per round — the pile-up the review half is
    * already capped against, arriving through the other half.
+   *
+   * Nor a thread whose finding the newest review flagged maintainer-only
+   * (#974): the fix run is not handed it, so it owes it nothing.
    */
   readonly threadIds: readonly string[];
   /**
-   * The file each unresolved thread `inline` renders hangs on, in its order,
+   * The file each unresolved thread `inlineForFix` renders hangs on, in its order,
    * or `undefined` for one whose path did not come back. What decides which
    * files' diff a fix run's prompt carries (`readFixDiff`, #642).
    */
@@ -753,6 +764,14 @@ export const surfaceText = (feedback: PullRequestFeedback, surface: FeedbackSurf
  */
 export const humanSummariesText = (feedback: PullRequestFeedback): string =>
   surfaceText({ ...feedback, summaries: feedback.humanSummaries }, "summaries");
+
+/**
+ * The unresolved threads as a fix run is shown them (#974): through
+ * `surfaceText`, so a refused read is still said, and without a thread whose
+ * finding the newest review flagged maintainer-only.
+ */
+export const inlineForFixText = (feedback: PullRequestFeedback): string =>
+  surfaceText({ ...feedback, inline: feedback.inlineForFix }, "inline");
 
 /**
  * The minor findings a review body's follow-ups payload records (#616), or
@@ -1485,9 +1504,35 @@ export const fetchPullRequestFeedback = (
     })
     .filter((thread) => thread.comments.length > 0);
 
+  // The newest review this loop posted, which is the one whose body is current.
+  // `isWorkflowBot` rather than `isTrustedAuthor`: the question is "did this
+  // loop write it", and the wider gate would admit a maintainer's own review,
+  // whose body carries no finding ids and whose prose is not a record to verify
+  // against.
+  //
+  // **The last node of the last page**, which is what `reviews(last:50)` in the
+  // query makes this: `.pop()` over a page taken from the *front* is the newest
+  // of the fifty oldest, which is only the newest review while a pull request
+  // has had fewer than fifty (#125).
+  const latestAgentReview = present(pr?.reviews?.nodes)
+    .filter((review) => isWorkflowBot(review.author?.login ?? undefined, accounts))
+    .filter((review) => (review.body ?? "").trim() !== "")
+    .pop();
+  const latestAgentReviewBody = (latestAgentReview?.body ?? "").trim();
+  // The findings that review flagged maintainer-only (#974): the latest
+  // review's ruling decides, so the fix run is handed none of them.
+  const flagged = maintainerOnlyIds(latestAgentReviewBody);
+
   const threads = allThreads
     .filter((thread) => !thread.isResolved)
-    .map((thread) => ({ ...thread, closedAs: closedAsOn(thread.comments, accounts) }));
+    .map((thread) => {
+      const findingId = findingOn(thread, accounts)?.findingId;
+      return {
+        ...thread,
+        closedAs: closedAsOn(thread.comments, accounts),
+        maintainerOnly: findingId !== undefined && flagged.has(findingId),
+      };
+    });
 
   // A thread already carrying this workflow's closing reply is rendered like
   // any other, and `AWAITING_CLOSE` is what is added rather than what is taken
@@ -1497,7 +1542,7 @@ export const fetchPullRequestFeedback = (
   // finding again whatever happens here, and its safe ruling on anything it
   // cannot settle is `open` — which would leave a finding counting toward the
   // verdict that `agent:fix` was never shown and could not have replied to.
-  const inline = threads
+  const renderThreads = (shown: typeof threads): string => shown
     .map((thread) => {
       const first = thread.comments[0];
       const header = `**${anchorOf(first!, isFileLevel(thread))}** · thread \`${thread.id}\``;
@@ -1513,6 +1558,10 @@ export const fetchPullRequestFeedback = (
       return [header, body, ...(thread.closedAs === undefined ? [] : [AWAITING_CLOSE])].join("\n\n");
     })
     .join("\n\n---\n\n");
+  const inline = renderThreads(threads);
+  // What a fix run is shown (#974): every thread but a maintainer-only one.
+  const fixThreads = threads.filter((thread) => !thread.maintainerOnly);
+  const inlineForFix = renderThreads(fixThreads);
 
   // Every thread rendered above **except** one already carrying its closing
   // reply (#133). This list is the whole of what a fix run may reply into
@@ -1526,7 +1575,7 @@ export const fetchPullRequestFeedback = (
   // Rendered and unanswerable is the pair that holds. Dropping the thread from
   // the render was the first attempt at the same cap and it took the evidence
   // with the noise; leaving it answerable was the second and it capped nothing.
-  const answerable = threads.filter((thread) => thread.closedAs === undefined).map((t) => t.id);
+  const answerable = fixThreads.filter((thread) => thread.closedAs === undefined).map((t) => t.id);
 
   // The loop's own open findings, selected by the id the workflow wrote into
   // each thread rather than by what the thread says — text is never matched
@@ -1551,6 +1600,7 @@ export const fetchPullRequestFeedback = (
         ...(found.body === "" ? {} : { body: found.body }),
         ...(reply === undefined ? {} : { maintainerReply: reply }),
         ...(thread.closedAs === undefined ? {} : { closedAs: thread.closedAs }),
+        ...(thread.maintainerOnly ? { maintainerOnly: true as const } : {}),
       },
     ];
   });
@@ -1578,21 +1628,6 @@ export const fetchPullRequestFeedback = (
       : [{ findingId: found.findingId, text: found.text, resolvedBy }];
   });
 
-  // The newest review this loop posted, which is the one whose body is current.
-  // `isWorkflowBot` rather than `isTrustedAuthor`: the question is "did this
-  // loop write it", and the wider gate would admit a maintainer's own review,
-  // whose body carries no finding ids and whose prose is not a record to verify
-  // against.
-  //
-  // **The last node of the last page**, which is what `reviews(last:50)` in the
-  // query makes this: `.pop()` over a page taken from the *front* is the newest
-  // of the fifty oldest, which is only the newest review while a pull request
-  // has had fewer than fifty (#125).
-  const latestAgentReview = present(pr?.reviews?.nodes)
-    .filter((review) => isWorkflowBot(review.author?.login ?? undefined, accounts))
-    .filter((review) => (review.body ?? "").trim() !== "")
-    .pop();
-  const latestAgentReviewBody = (latestAgentReview?.body ?? "").trim();
   const minorFindings = minorFindingsIn(latestAgentReviewBody);
 
   // The notes that review has not ruled on: posted after it, or all of them
@@ -1620,12 +1655,13 @@ export const fetchPullRequestFeedback = (
   return {
     summaries,
     inline,
+    inlineForFix,
     conversation,
     all,
     allForReview: block(humanSummaries),
     humanSummaries,
     threadIds: answerable,
-    threadPaths: threads.map((thread) => thread.comments[0]?.path ?? undefined),
+    threadPaths: fixThreads.map((thread) => thread.comments[0]?.path ?? undefined),
     conversationComments,
     agentThreads,
     settledFindings,

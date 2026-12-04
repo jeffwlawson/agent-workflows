@@ -95,6 +95,12 @@ export interface ProgressInputs {
    * are any, since an approval over minor findings is not one over nothing.
    */
   readonly minor?: number | undefined;
+  /**
+   * Where the round is parked because every open finding is maintainer-only
+   * (#974), each one's title: the status line reads *Needs you* and names
+   * them. Absent on every other ending.
+   */
+  readonly maintainerOnly?: readonly string[] | undefined;
 }
 
 /** What a round ended or stands on: running, or else the verdict's reading. */
@@ -231,6 +237,15 @@ export const renderProgressList = (inputs: ProgressInputs): string => {
 const findings = (open: number | undefined): string | undefined =>
   open === undefined || open === 0 ? undefined : `${open} ${open === 1 ? "finding" : "findings"} open`;
 
+/**
+ * The findings a maintainer is handed (#974), by title, each in quotes and one
+ * line, as the *Needs you* status line names them.
+ */
+const named = (titles: readonly string[]): string => titles.map((title) => `“${title.replace(/\s+/g, " ").trim()}”`).join(", ");
+
+/** The *Needs you* status line's opening, where every open finding is maintainer-only (#974). */
+const NEEDS_YOU = "**👤 Needs you:**";
+
 /** How many minor findings an approval recorded (#616), or nothing where it recorded none. */
 const minorRecorded = (minor: number | undefined): string =>
   minor === undefined || minor === 0 ? "" : ` · ${minor} minor ${minor === 1 ? "finding" : "findings"} recorded`;
@@ -249,6 +264,9 @@ export const renderPrdStatus = (inputs: ProgressInputs): string => {
         ? `**✅ Final review approved:** ready for you to merge.${link}`
         : `**✅ Final review approved:** ready for you to merge, with ${inputs.minor} minor ${inputs.minor === 1 ? "finding" : "findings"} recorded.${link}`;
     }
+    if (state === "parked" && inputs.maintainerOnly !== undefined && inputs.maintainerOnly.length > 0) {
+      return `${NEEDS_YOU} the final review's open findings need a step only you can take: ${named(inputs.maintainerOnly)}.${link}`;
+    }
     const word = state === "fixing" ? "🔧 Final review fixing" : "⏸️ Final review parked";
     return `**${word}:** ${open ?? "no findings open"}.${link}`;
   }
@@ -264,6 +282,9 @@ export const renderPrdStatus = (inputs: ProgressInputs): string => {
   const link = seeIt === undefined ? "" : ` [See it](${seeIt})`;
   if (state === "in review") return `**🔍 Reviewing ${slice}** · #${current.subIssue}`;
   if (state === "approved") return `**✅ ${capitalised(slice)} approved** · #${current.subIssue}${minorRecorded(inputs.minor)}`;
+  if (state === "parked" && inputs.maintainerOnly !== undefined && inputs.maintainerOnly.length > 0) {
+    return `${NEEDS_YOU} ${slice} · #${current.subIssue} · its open findings need a step only you can take: ${named(inputs.maintainerOnly)}.${link}`;
+  }
   const word = state === "fixing" ? `🔧 Fixing ${slice}` : `⏸️ ${capitalised(slice)} parked`;
   return `**${word}** · #${current.subIssue}${open === undefined ? "" : ` · ${open}`}.${link}`;
 };
@@ -334,10 +355,18 @@ export const renderPrStatus = (review: {
   readonly open: number;
   /** The minor findings the review leaves recorded (#616); absent is none. */
   readonly minor?: number | undefined;
+  /**
+   * Where every open finding is maintainer-only (#974), each one's title: no
+   * round starts, and the line hands them to the maintainer by name.
+   */
+  readonly maintainerOnly?: readonly string[] | undefined;
   /** The review, once posted, or the slot the posting job puts its link in. */
   readonly review: string;
 }): string => {
   const link = `[See it](${review.review})`;
+  if (review.verdict === "changes recommended" && !review.startsFixRound && review.maintainerOnly !== undefined && review.maintainerOnly.length > 0) {
+    return `${NEEDS_YOU} the open findings need a step only you can take: ${named(review.maintainerOnly)}. ${link}`;
+  }
   if (review.verdict === "approval recommended") {
     const minor = review.minor ?? 0;
     return minor === 0
@@ -354,12 +383,13 @@ export const renderPrStatus = (review: {
  * (#159, #919): the round pushed nothing and noted nothing, so no review
  * follows to rewrite the review's "Fixing", and the pull request is parked on
  * its human. Rendered from data alone: how many findings are still open, the
- * unresolved threads a review opened (a fix resolves none, #111), and where
- * its replies are, if there is a link to them.
+ * unresolved threads a review opened (a fix resolves none, #111), and the
+ * comment the round posted saying why and the ways on (#973), where it posted
+ * one; written without a link where it did not.
  */
-export const renderHandBackStatus = (round: { readonly open: number; readonly replies: string | undefined }): string => {
+export const renderHandBackStatus = (round: { readonly open: number; readonly comment: string | undefined }): string => {
   const said = `**⏸️ Parked:** the fix round changed no code; ${findings(round.open) ?? "no findings open"}.`;
-  return round.replies === undefined ? said : `${said} [See its replies](${round.replies})`;
+  return round.comment === undefined ? said : `${said} [See why](${round.comment})`;
 };
 
 /** The status line a pull request opens with, before its first review. */
@@ -411,6 +441,8 @@ export interface RoundEnd {
   readonly open: number;
   /** The minor findings it leaves recorded (#616); absent is none. */
   readonly minor?: number | undefined;
+  /** Where every open finding is maintainer-only (#974), each one's title, for the parked status line. */
+  readonly maintainerOnly?: readonly string[] | undefined;
   readonly prUrl?: string | undefined;
 }
 
@@ -455,6 +487,8 @@ export const progressAtRoundEnd = (
       rounds: counted(fixes),
       open: end.open,
       ...(end.minor === undefined || end.minor === 0 ? {} : { minor: end.minor }),
+      // Only where it parks (#974): a round that runs or approves hands nothing over.
+      ...(end.maintainerOnly === undefined || verdict !== "other" || running !== null ? {} : { maintainerOnly: end.maintainerOnly }),
     };
     return { progress: renderProgressList(inputs), status: statusBlock(renderPrdStatus(inputs)) };
   };

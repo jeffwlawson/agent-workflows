@@ -145,7 +145,7 @@ describe("the writer", () => {
     await writers.workflow.reply({ threadId: "T1", body: "fixed in the next push" });
     await expect(writers.workflow.replyAndResolve({ threadId: "T1", reply: "x", reason: "ADDRESSED" })).rejects.toBeInstanceOf(LimitReached);
 
-    expect(entries[0]).toEqual({ seq: 1, token: "workflow", type: "reply", target: "T1", outcome: "applied", calls: ["reply ok"] });
+    expect(entries[0]).toEqual({ seq: 1, token: "workflow", type: "reply", target: "T1", outcome: "applied", url: "https://github.com/o/r/pull/0#discussion_T1_1", calls: ["reply ok"] });
     expect(github.threads.get(7)?.get("T1")).toEqual({ replies: ["fixed in the next push"] });
     expect(writes.map((w) => w.type)).toEqual(["reply", "replyAndResolve"]);
   });

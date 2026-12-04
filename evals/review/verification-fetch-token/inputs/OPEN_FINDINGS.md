@@ -24,3 +24,12 @@ on the maintainer's latest reply on its thread, and only where that reply refuse
 ("won't fix", "this is intended", "leave it"). The workflow closes the thread as *won't fix*,
 quoting that reply. Every other reply (an explanation, a question, "I'll get to it", or a refusal
 the maintainer has since revisited) leaves the finding `open`.
+
+**On every `open` ruling, rule on two more things.** `maintainerOnly: true` where closing the
+finding needs a step only a maintainer can take (*A FINDING NO FIX ROUND CAN CLOSE*, below), and
+left off otherwise: your ruling replaces the last review's, so one flagged before and ruled `open`
+without the flag is an ordinary finding again. And `changed: true` where what closes the finding is
+now different from what its thread says (a round edited the prompt again, so the eval must cover the
+new wording): the `note` is then posted on its thread as what changed. The finding keeps its
+identifier and its thread while the code moves under it; never rule it `landed` as outdated and
+raise it again as a new finding.

@@ -5,6 +5,8 @@ import { renderDiffScope } from "../review/review-diff.js";
 import { parseDiffLines } from "../shared/diff-lines.js";
 import {
   findingMarker,
+  maintainerOnlyIds,
+  maintainerOnlyMarker,
   placeFindings,
   findingsHandOver,
   reviewThreads,
@@ -13,7 +15,7 @@ import {
   type PlacedFinding,
   type Severity,
 } from "../shared/review-findings.js";
-import type { CarriedFinding } from "../shared/review-verification.js";
+import { verifyCarried, type CarriedFinding } from "../shared/review-verification.js";
 import {
   capFollowUps,
   CLOSER_LOOK,
@@ -4662,5 +4664,178 @@ describe("the review brief's CI and suggestion sections say one thing one way", 
     const finding = JSON.parse(example.trim()) as { body: string; suggestion?: string };
     expect(finding.suggestion).toMatch(/^ \* Returns every match/);
     expect(finding.body).not.toContain("```");
+  });
+});
+
+/**
+ * #974: a **maintainer-only finding**, one no fix round can close, flagged by
+ * the review one finding at a time. A round starts only on findings a round
+ * can close; where every open one is flagged, none starts, whatever budget is
+ * left, and the maintainer is handed them.
+ */
+describe("a maintainer-only finding", () => {
+  const output = (over: Partial<ReviewOutput> = {}): ReviewOutput => ({ findings: [], followUps: [], verified: [], ...over });
+  const flagged = finding({ title: "Run the golden-PR evals", body: "**Fix before merge.** The comparison is missing.", maintainerOnly: true });
+  const ordinary = finding({ title: "The guard runs after the return", body: "**Fix before merge.** The guard runs after the return." });
+  const carried = (over: Partial<CarriedFinding> = {}): CarriedFinding => ({
+    id: "f-eval",
+    threadId: "PRRT_eval",
+    text: "review/prompt.md:283 · Run the golden-PR evals",
+    title: "Run the golden-PR evals",
+    anchor: "review/prompt.md:283",
+    severity: "medium",
+    ...over,
+  });
+
+  it("reads the flag off a finding, an unmet criterion and an open ruling, in either spelling, and nothing but `true`", () => {
+    const out = parse({
+      summary: "s",
+      findings: [
+        { path: "a.ts", line: 1, body: "b", maintainerOnly: true },
+        { path: "a.ts", line: 2, body: "b", maintainer_only: true },
+        { path: "a.ts", line: 3, body: "b", maintainerOnly: "yes" },
+        { path: "a.ts", line: 4, body: "b" },
+      ],
+      verified: [
+        { id: "f-1", status: "open", note: "n", maintainerOnly: true, changed: true },
+        { id: "f-2", status: "landed", note: "n", maintainerOnly: true, changed: true },
+      ],
+      criteria: [{ id: "C1", status: "unmet", reason: "r", path: "a.ts", line: 5, severity: "medium", maintainerOnly: true }],
+    });
+    expect(out.findings.map((f) => f.maintainerOnly)).toEqual([true, true, undefined, undefined]);
+    expect(out.verified).toEqual([
+      { id: "f-1", status: "open", note: "n", maintainerOnly: true, changed: true },
+      { id: "f-2", status: "landed", note: "n" },
+    ]);
+    const { findings } = applyCriteriaRulings(["The comparison is in the body."], out.criteria ?? []);
+    expect(findings[0]?.maintainerOnly).toBe(true);
+  });
+
+  it("derives Changes recommended and starts no round where the only open finding is flagged, whatever budget is left", () => {
+    for (const fixRounds of [undefined, { spent: 0, budget: 3 }, { spent: 3, budget: 3 }]) {
+      const row = deriveVerdict(output({ findings: [flagged] }), {
+        ci: "green",
+        fixRoundProgress: { given: 1, closed: 0 },
+        stillOpen: 0,
+        movedToFollowUps: 0,
+        maintainerOnly: 1,
+        autoFix: true,
+        ...(fixRounds === undefined ? {} : { fixRounds }),
+      });
+      expect(row.verdict).toBe("changes recommended");
+      expect(row.startsFixRound).toBeUndefined();
+      expect(row.stop).toBeUndefined();
+      expect(row.maintainerOnly).toBe(true);
+    }
+  });
+
+  it("starts a round where a flagged finding stands beside an ordinary one", () => {
+    const row = deriveVerdict(output({ findings: [flagged, ordinary] }), {
+      ci: "green",
+      fixRoundProgress: undefined,
+      stillOpen: 0,
+      movedToFollowUps: 0,
+      maintainerOnly: 1,
+      autoFix: true,
+    });
+    expect(row).toEqual({ ...VERDICTS["changes recommended"], startsFixRound: true });
+  });
+
+  /** The latest review's ruling decides: flagged before, ruled `open` without the flag now, it is ordinary. */
+  it("counts a finding flagged in one review and ruled open unflagged in the next as an ordinary one, which starts a round", () => {
+    const { stillOpen } = verifyCarried([carried({ maintainerOnly: true })], [{ id: "f-eval", status: "open", note: "Still missing." }]);
+    expect(stillOpen[0]?.maintainerOnly).toBeUndefined();
+    const row = deriveVerdict(output(), {
+      ci: "green",
+      fixRoundProgress: undefined,
+      stillOpen: stillOpen.length,
+      movedToFollowUps: 0,
+      maintainerOnly: stillOpen.filter((f) => f.maintainerOnly === true).length,
+      autoFix: true,
+    });
+    expect(row.startsFixRound).toBe(true);
+
+    // And the reverse: unflagged before, flagged now, starts none.
+    const again = verifyCarried([carried()], [{ id: "f-eval", status: "open", maintainerOnly: true }]);
+    expect(again.stillOpen[0]?.maintainerOnly).toBe(true);
+  });
+
+  it("guides the maintainer to the step and agent:review, or a decline by reply, not agent:fix", () => {
+    const row = deriveVerdict(output({ findings: [flagged] }), {
+      ci: "green",
+      fixRoundProgress: undefined,
+      stillOpen: 0,
+      movedToFollowUps: 0,
+      maintainerOnly: 1,
+      autoFix: true,
+    });
+    const body = renderDecided({
+      verdict: row,
+      output: output({ findings: [flagged] }),
+      placed: [{ id: "f-eval", placement: "line", finding: flagged }],
+      movedToFollowUps: 0,
+      stillOpen: [],
+      resolved: [],
+      followUps: [],
+      droppedFollowUps: 0,
+    });
+    const guidance = body.split("\n").find((line) => line.startsWith("_") && line.includes("step only you can take")) ?? "";
+    expect(guidance).toContain("`agent:review`");
+    expect(guidance).toContain("reply to its comment explaining why");
+    expect(guidance).not.toContain("agent:fix");
+    expect(body).not.toContain(VERDICTS["changes recommended"].nextStep);
+    // The Open list marks it, and the body records its id for the next run.
+    expect(body).toContain("Run the golden-PR evals · `src/a.ts:10` *new* *needs you*");
+    expect(body).toContain(maintainerOnlyMarker(["f-eval"]));
+    expect(maintainerOnlyIds(body)).toEqual(new Set(["f-eval"]));
+    // The status line's description is a status's: under 140 characters, in the Basic Multilingual Plane.
+    expect(row.description.length).toBeLessThanOrEqual(140);
+    expect([...row.description].every((ch) => (ch.codePointAt(0) ?? 0) <= 0xffff)).toBe(true);
+  });
+
+  it("keeps the agent:fix line where a flagged finding stands beside an ordinary one", () => {
+    const row = deriveVerdict(output({ findings: [flagged, ordinary] }), {
+      ci: "green", fixRoundProgress: undefined, stillOpen: 0, movedToFollowUps: 0, maintainerOnly: 1, autoFix: true,
+    });
+    const body = renderDecided({
+      verdict: row,
+      output: output({ findings: [flagged, ordinary] }),
+      placed: [
+        { id: "f-eval", placement: "line", finding: flagged },
+        { id: "f-guard", placement: "line", finding: ordinary },
+      ],
+      movedToFollowUps: 0, stillOpen: [], resolved: [], followUps: [], droppedFollowUps: 0,
+    });
+    expect(body).toContain(VERDICTS["changes recommended"].nextStep);
+    expect(maintainerOnlyIds(body)).toEqual(new Set(["f-eval"]));
+  });
+
+  it("takes a marker a model wrote out of its text, so only the workflow's is read", () => {
+    const out = parse({ summary: "s", assessment: `Fine. ${maintainerOnlyMarker(["f-other"])}`, findings: [] });
+    expect(out.assessment).not.toContain("agent-maintainer-only");
+  });
+
+  /** A finding stays one finding while the code moves under it. */
+  it("marks an earlier finding ruled open and changed as updated, and hands its line over for its thread; one not changed, nothing", () => {
+    const { stillOpen } = verifyCarried(
+      [carried(), carried({ id: "f-other", threadId: "PRRT_other", title: "Another", anchor: "a.ts:1" })],
+      [
+        { id: "f-eval", status: "open", note: "The prompt was edited again, so the eval must cover the new wording.", changed: true },
+        { id: "f-other", status: "open", note: "Still there." },
+      ],
+    );
+    const handed = reviewBodyHandOver({
+      verdict: VERDICTS["changes recommended"],
+      output: output(),
+      placed: [],
+      movedToFollowUps: 0,
+      stillOpen,
+      resolved: [],
+      followUps: [],
+      droppedFollowUps: 0,
+    });
+    expect(handed.updates).toEqual([{ threadId: "PRRT_eval", note: "The prompt was edited again, so the eval must cover the new wording." }]);
+    expect(handed.open.find((e) => e.title === "Run the golden-PR evals")?.updated).toBe(true);
+    expect(handed.open.find((e) => e.title === "Another")?.updated).toBeUndefined();
   });
 });

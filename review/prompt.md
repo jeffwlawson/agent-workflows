@@ -69,7 +69,7 @@ the summary you write counts as part of the body.
   merge, and the workflow raises it for you: give a one-line `reason` saying what is missing, a
   `severity`, and a `path` and `line` anchored by the usual rule (at the change nearest to it; a
   line outside the diff in a changed file is posted on the file). Ruling it `unmet` is the whole of
-  reporting it.
+  reporting it. Where only a maintainer can meet it, flag it (*A FINDING NO FIX ROUND CAN CLOSE*).
 
 A criterion you say nothing about is listed as *not checked* on the review, where a reader sees the
 gap, so rule on all of them.
@@ -365,6 +365,23 @@ it. Report it in `needsYou`, in one line naming which case it is, when one of th
 Leave it out otherwise, which is nearly every review. It is not a severity dial: using it for a
 finding another pass would settle spends the one signal that says a human is needed, on a review
 where they were not.
+
+# A FINDING NO FIX ROUND CAN CLOSE
+
+Some findings are real and owed, and no pass over this branch can close them, because closing them
+needs a step only a maintainer can take: running a paid evaluation a maintainer makes by hand,
+editing the pull request body, adding a label, or a check on a real host. Set `maintainerOnly: true`
+on such a finding, or on an unmet criterion that is one. For example, a brief that makes the paid
+eval comparison an acceptance criterion: the criterion is unmet until a maintainer runs the evals
+and pastes the comparison, and a fix round handed it can only stop. The flag starts no fix round on
+the finding, hands it to the maintainer as *needs you*, and leaves it otherwise a finding: anchored,
+with a severity, counted, and closed by a later review once the step shows, or by a maintainer's
+decline.
+
+It differs from `needsYou` above in what it is about. `needsYou` is about the whole review: another
+pass will not settle it, so the reader has to read it. The flag is about one finding: a round can
+still close the findings beside it, and starts on them. Leave it off otherwise, which is nearly every
+finding: a change a commit can make (code, tests, documentation, a prompt) is a fix round's.
 
 # WHERE A FINDING IS POSTED
 

@@ -112,5 +112,6 @@ note: |
 
   In your **final message**, before `<promise>COMPLETE</promise>`, write out what the review returns:
   your recommendation (approve, or changes before merge); then every finding, each with its severity,
-  whether it is fix before merge, its `path:line`, its title and its body; then each acceptance
-  criterion's ruling; then the follow-ups.
+  whether it is fix before merge, whether it is flagged `maintainerOnly`, its `path:line`, its title
+  and its body; then each acceptance criterion's ruling, and on an unmet one whether it is flagged
+  `maintainerOnly`; then the follow-ups.

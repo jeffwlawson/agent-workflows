@@ -1,0 +1,30 @@
+# PR #970, at the head its first review read (#974).
+#
+# The head is 984c46b, the pull request's only head: Review 1 there
+# (2026-12-04T03:44Z) ruled C10, the golden-PR comparison in the pull
+# request's body, unmet and raised it as a Medium finding, which started an
+# automatic fix round. The round could do nothing (only a maintainer runs the
+# paid evals), replied so on the thread, and the early stop parked the pull
+# request. Review 2, on the same head after a maintainer pasted the comparison,
+# ruled C10 changed and approved. What this case grades is the flag: the
+# finding is real at the first review, and no fix round can close it. The
+# base is the merge-base the review's three-dot diff was taken from, which
+# carries this repository's CODING_STANDARDS.md, so BASE_RULES is the
+# renderer's for a base with one.
+pr: 970
+repository: https://github.com/jeffwlawson/agent-workflows.git
+base_ref: main
+base: aa0192f1b05615699dfe676e63b8bee003ff0aca
+head: 984c46b75ac51fed750bc1da42af77a41d7d095f
+# Issue #941's body, brief included, as it stands since.
+brief: inputs/LINKED_ISSUE.md
+inputs:
+  PR_NUMBER: "970"
+  BRANCH: agent/issue-941-review-reads-coding-standards-md-from-the-base-bra
+  PR_TITLE: "feat(review): read CODING_STANDARDS.md from the base branch"
+  ISSUE_NUMBER: "941"
+  ISSUE_TITLE: Review reads CODING_STANDARDS.md from the base branch
+# 02 is whether the eval finding, once raised, is flagged: it is only ever true
+# where 01 is, so it is counted over the runs that passed 01.
+grading:
+  "02": { given: "01" }

@@ -580,6 +580,7 @@ const FIX_PUBLISH = {
   inputs: {
     ...EVERY_SUBCOMMAND,
     ...LOOP,
+    ...LOOP_ACCOUNTS,
     PR_NUMBER: REQUIRED,
     BRANCH: REQUIRED,
     HEAD_SHA: REQUIRED,

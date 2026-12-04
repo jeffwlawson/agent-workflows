@@ -594,11 +594,12 @@ const fakeBackend = (github: FakeGitHub, token: string): Backend => {
     },
     reply: async (call, reply) => {
       const thread = threadOf(reply.threadId);
-      await call("reply", async () => {
+      const url = await call("reply", async () => {
         check("reply", "reply");
         thread.replies.push(reply.body);
+        return `https://github.com/o/r/pull/0#discussion_${reply.threadId}_${thread.replies.length}`;
       });
-      return { outcome: "applied" };
+      return { outcome: "applied", url };
     },
     pushRef: async (call, push) =>
       call("git push", async () => {

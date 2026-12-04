@@ -5220,9 +5220,9 @@ describe("the worker's phases, told where their links point", () => {
   /**
    * The real `fix:publish`, run with what the worker handed it, over a fake
    * GitHub: a round that pushed nothing hands the pull request back, and its
-   * status line links the round's replies (#970).
+   * status line links the round's hand-back comment (#970, #973).
    */
-  it("links a parked fix round's replies in the pull request's status line", async () => {
+  it("links a parked fix round's hand-back comment in the pull request's status line", async () => {
     // A round whose agent committed nothing: no bundle, so nothing is pushed.
     const s = setup({ ...FIX_ORDINARY, "fix:bundle": {}, "fix:publish": {} });
     await runJob(FIX_JOB, s.edges);
@@ -5250,7 +5250,9 @@ describe("the worker's phases, told where their links point", () => {
       log.mockRestore();
     }
 
-    expect(github.pullRequests.get(7)?.body).toBe(body(renderHandBackStatus({ open: 1, replies: "https://github.com/owner/repo/pull/7/files" })));
-    expect(github.pullRequests.get(7)?.body).toContain("(https://github.com/owner/repo/pull/7/files)");
+    const comment = github.comments.findIndex((c) => c.issue === 7 && c.body.includes("handed this pull request back"));
+    expect(comment).toBeGreaterThanOrEqual(0);
+    const url = `https://github.com/o/r/issues/7#issuecomment-${comment + 1}`;
+    expect(github.pullRequests.get(7)?.body).toBe(body(renderHandBackStatus({ open: 1, comment: url })));
   });
 });

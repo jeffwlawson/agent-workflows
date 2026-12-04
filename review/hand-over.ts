@@ -133,6 +133,11 @@ export interface VerdictHandOver {
   readonly minor?: number | undefined;
   /** Which of #200's stops kept a *changes recommended* review from starting a round, where one did (#425). */
   readonly stop?: "budget spent" | "no progress" | undefined;
+  /**
+   * Where every open finding is maintainer-only (#974), each one's title, for
+   * the status line, which hands them to the maintainer. Absent otherwise.
+   */
+  readonly maintainerOnly?: readonly string[] | undefined;
 }
 
 /**
@@ -183,6 +188,8 @@ export interface ProgressHandOver extends Pick<ProgressInputs, "subIssues" | "ra
   readonly open: number;
   /** How many minor findings the round leaves recorded (#616), where it leaves any. */
   readonly minor?: number | undefined;
+  /** Where every open finding is maintainer-only (#974), each one's title, for the status line. */
+  readonly maintainerOnly?: readonly string[] | undefined;
 }
 
 /**
@@ -249,6 +256,8 @@ const entry = {
   anchor: optional(text),
   url: optional(LINK),
   isNew: YES_NO,
+  maintainerOnly: optional(choice([true])),
+  updated: optional(choice([true])),
 };
 
 /** A follow-up, out of scope or, with its `kind`, a minor finding (#616). */
@@ -503,11 +512,16 @@ const verdict = refine(
     open: count({ min: 0, max: MAX_ENTRIES * 2 }),
     minor: optional(count({ min: 0, max: FOLLOW_UPS_LIST_LIMIT })),
     stop: optional(choice(["budget spent", "no progress"])),
+    maintainerOnly: optional(list(text, { max: MAX_ENTRIES * 2 })),
   }),
   (v, wrong): VerdictHandOver => {
     if (v.fixRound && v.verdict !== "changes recommended") return wrong(`claims a fix round on ${v.verdict}`);
     if (v.stop !== undefined && v.verdict !== "changes recommended") return wrong(`claims a stop on ${v.verdict}`);
     if (v.stop !== undefined && v.fixRound) return wrong("claims a stop and a fix round together");
+    // Every open finding maintainer-only (#974) starts no round and is no stop.
+    if (v.maintainerOnly !== undefined && (v.verdict !== "changes recommended" || v.fixRound || v.stop !== undefined)) {
+      return wrong("hands findings to the maintainer beside a fix round, a stop or another verdict");
+    }
     return v;
   },
 );
@@ -560,6 +574,9 @@ export const handOverParsers = (known: Known) => {
           needsYou: optional(text),
           howChecked: optional(text),
           fixRoundWithheld: optional(choice(["unnumbered"])),
+          maintainerOnly: optional(choice([true])),
+          maintainerOnlyIds: optional(list(ID, { max: MAX_ENTRIES * 2 })),
+          updates: optional(list(object({ threadId: thread, note: text }), { max: MAX_RESOLUTIONS })),
           open: list(object(entry), { max: MAX_ENTRIES }),
           missed: list(object(entry), { max: MAX_ENTRIES }),
           resolved: list(object({ ...entry, threadId: thread }), { max: MAX_ENTRIES }),
@@ -600,6 +617,9 @@ export const handOverParsers = (known: Known) => {
           if (body.fixRoundWithheld !== undefined && body.verdict !== "changes recommended") {
             return wrong(`says a fix round was withheld on ${body.verdict}`);
           }
+          if (body.maintainerOnly !== undefined && body.verdict !== "changes recommended") {
+            return wrong(`hands every finding to the maintainer on ${body.verdict}`);
+          }
           if (sinceBrief !== undefined && body.criteria.length === 0) return wrong("says what merged since the brief, and lists no criteria");
           // Each list holds its own kind (#616): a minor finding in the
           // out-of-scope list would be capped, and one out of scope in the
@@ -631,7 +651,7 @@ export const handOverParsers = (known: Known) => {
 /** The most commits a slice range may carry: far past any slice this loop has built. */
 const MAX_COMMITS = 100_000;
 
-const parkFinding = object({ title: text, anchor: optional(text), url: optional(LINK) });
+const parkFinding = object({ title: text, anchor: optional(text), url: optional(LINK), maintainerOnly: optional(choice([true])) });
 
 const parkRound = refine(
   object({ kind: choice(["final", "slice"]), slice: optional(object({ subIssue: ISSUE, k: SLICE, n: SLICE })) }),
@@ -645,9 +665,9 @@ const parkReview = refine(
   object({
     verdict: VERDICT,
     cause: optional(choice(["needs you", "red", "unknown"])),
-    reason: optional(choice(["changes recommended", "budget spent", "no progress", "unnumbered", "needs a closer look"])),
+    reason: optional(choice(["changes recommended", "budget spent", "no progress", "unnumbered", "needs a closer look", "needs you"])),
     stillOpen: list(parkFinding, { max: MAX_ENTRIES }),
-    raised: list(object({ title: text, anchor: optional(text) }), { max: MAX_FINDINGS }),
+    raised: list(object({ title: text, anchor: optional(text), maintainerOnly: optional(choice([true])) }), { max: MAX_FINDINGS }),
   }),
   (r, wrong): ParkReview => (r.cause !== undefined && r.verdict !== "needs a closer look" ? wrong(`names a cause on ${r.verdict}`) : r),
 );
@@ -679,6 +699,8 @@ export interface ProgressRead {
   readonly rounds?: RoundCounts;
   readonly open: number;
   readonly minor?: number;
+  /** Where every open finding is maintainer-only (#974), each one's title. */
+  readonly maintainerOnly?: readonly string[];
 }
 
 const progress = refine(
@@ -695,11 +717,13 @@ const progress = refine(
     ),
     open: count({ min: 0, max: MAX_ENTRIES * 2 }),
     minor: optional(count({ min: 0, max: FOLLOW_UPS_LIST_LIMIT })),
+    maintainerOnly: optional(list(text, { max: MAX_ENTRIES * 2 })),
   }),
-  ({ subIssues, ranges, finalReview, rounds, open, minor }): ProgressRead => ({
+  ({ subIssues, ranges, finalReview, rounds, open, minor, maintainerOnly }): ProgressRead => ({
     branch: { subIssues, ranges, finalReview },
     open,
     ...(minor === undefined ? {} : { minor }),
+    ...(maintainerOnly === undefined ? {} : { maintainerOnly }),
     ...(rounds === undefined
       ? {}
       : {

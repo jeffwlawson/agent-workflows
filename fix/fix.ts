@@ -18,6 +18,7 @@ import {
   describeUnreadable,
   fetchPullRequestFeedback,
   humanSummariesText,
+  inlineForFixText,
   nothingToActOn,
   refusalReason,
   renderMinorFindingsForFix,
@@ -156,7 +157,9 @@ try {
       // A maintainer's review bodies only (#642): what this loop's own record
       // asks for is in the threads and the minor findings already.
       REVIEW_SUMMARIES: humanSummariesText(feedback),
-      INLINE_COMMENTS: surfaceText(feedback, "inline"),
+      // Without a maintainer-only finding's thread (#974): no fix round can
+      // close one, so the fix agent is not handed it.
+      INLINE_COMMENTS: inlineForFixText(feedback),
       CONVERSATION: surfaceText(feedback, "conversation"),
       // The minor findings the newest review records (#616): this pull
       // request's own code, below the repository's threshold, with no thread

@@ -120,6 +120,14 @@ export const FOLLOW_UPS_MARKER = "agent-follow-ups";
  */
 export const RED_TESTS_MARKER = "agent-red-tests";
 
+/**
+ * What a reader selects a review body's **maintainer-only findings** on (#974):
+ * the ids of the findings the review left open that no fix round can close.
+ * A selector, not a control, as `FOLLOW_UPS_MARKER` is: only the newest
+ * review this loop posted is read, and only the bodies it posted.
+ */
+export const MAINTAINER_ONLY_MARKER = "agent-maintainer-only";
+
 // Markers in a pull request's body.
 
 /**

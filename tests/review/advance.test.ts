@@ -356,6 +356,44 @@ describe("review:advance parks the chain on every other ending", () => {
     expect(logged).toContain(`Posted the park comment on #${PARENT}.`);
   });
 
+  /**
+   * **Every open finding maintainer-only** (#974): no round starts, and the
+   * chain parks with a fourth reason, "needs you", its comment naming each
+   * such finding with its link and marking it, the ways on asking for the
+   * step and `agent:review` rather than `agent:fix`; the status line reads
+   * *Needs you* and names them.
+   */
+  it("parks with the needs-you reason, naming the maintainer-only findings, where every open one is", async () => {
+    github.pullRequests.get(PR)!.body = `${statusBlock("**🔍 Reviewing slice 2 of 2** · #16")}\n\nMine.`;
+    const flaggedCarried = { ...CARRIED[0]!, maintainerOnly: true as const };
+    handOver(
+      {
+        ...BEFORE,
+        review: {
+          verdict: "changes recommended",
+          reason: "needs you",
+          stillOpen: [flaggedCarried],
+          raised: [{ title: "Run the golden-PR evals and paste the comparison", anchor: "review/prompt.md:283", maintainerOnly: true }],
+        },
+      },
+      { ...PROGRESS, maintainerOnly: ["The guard runs after the return", "Run the golden-PR evals and paste the comparison"] },
+    );
+
+    await run(INPUTS({ VERDICT: "changes recommended" }));
+
+    const said = comments()[0]?.body ?? "";
+    expect(comments()).toEqual([{ token: "loop", issue: PARENT, body: expect.any(String) }]);
+    expect(said).toContain("**Why:** needs you: every open finding needs a step only a maintainer can take");
+    expect(said).toContain(`- [The guard runs after the return](${PR_URL}#discussion_r1) (\`src/a.ts:12\`) · **needs you**`);
+    expect(said).toContain(`- [Run the golden-PR evals and paste the comparison](${REVIEW_URL}) (\`review/prompt.md:283\`) · **needs you**`);
+    expect(said).toContain("Every finding left open needs a step only you can take");
+    expect(said).toContain(`- do the step each finding marked as needing you names, then add \`agent:review\` to PRD PR #${PR};`);
+    expect(said).not.toContain("agent:fix");
+    expect(body()).toContain(
+      "> **👤 Needs you:** slice 2 of 2 · #16 · its open findings need a step only you can take: “The guard runs after the return”, “Run the golden-PR evals and paste the comparison”.",
+    );
+  });
+
   /** *Needs a closer look* takes the line of its cause. */
   it("names a closer look's cause by its own line", async () => {
     handOver({ ...BEFORE, review: { verdict: "needs a closer look", cause: "unknown", reason: "needs a closer look", stillOpen: [], raised: [] } });

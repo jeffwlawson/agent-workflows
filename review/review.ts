@@ -430,7 +430,7 @@ try {
   // once the review knows what it leaves open. A list that cannot be read is
   // left as it stands, and says so: it is a view of the chain, and a review
   // is worth more than it.
-  const writeProgress = (open: number, minor = 0): void => {
+  const writeProgress = (open: number, minor = 0, needsYou?: readonly string[]): void => {
     if (round === undefined) return;
     if (prdBranch === undefined) {
       console.log("::warning::The PRD PR's progress list could not be rendered, so it is left as it stands.");
@@ -451,6 +451,7 @@ try {
           }),
       open,
       ...(minor === 0 ? {} : { minor }),
+      ...(needsYou === undefined ? {} : { maintainerOnly: needsYou }),
     } satisfies ProgressHandOver);
   };
   writeProgress(carriedFindings.length);
@@ -684,12 +685,17 @@ try {
   // given, matched by id (#202). New findings this review raised are in
   // neither half, so they neither count as progress nor reset anything.
   const progress = fixRoundProgress(history, carriedFindings, resolved);
+  // The open findings this review flagged maintainer-only (#974), its own and
+  // the earlier ones it ruled so: a round starts only on the rest.
+  const flaggedOwn = placed.filter((p) => p.finding.maintainerOnly === true);
+  const flaggedCarried = stillOpen.filter((f) => f.maintainerOnly === true);
   const verdict = deriveVerdict(output, {
     ci,
     fixRoundProgress: progress,
     stillOpen: stillOpen.length,
     movedToFollowUps: unanchored.length,
     minorFindings: placement.minorOwn,
+    maintainerOnly: flaggedOwn.length + flaggedCarried.length,
     autoFix: willAutoFix(),
     // A review with no header (#442): on a PRD PR it asks for no round,
     // which the budget there could not count.
@@ -813,12 +819,17 @@ try {
   // stop that kept it from asking for a round, which `review:conclude` says
   // on the pull request (#425).
   const open = stillOpen.length + placed.length;
+  // Where every open finding is maintainer-only (#974), their titles, which
+  // the status line names: the earlier ones first, as the record lists them.
+  const needsYou =
+    verdict.maintainerOnly === true ? [...flaggedCarried.map((f) => f.title), ...flaggedOwn.map((p) => p.finding.title)] : undefined;
   writeJson("verdict.json", {
     verdict: verdict.verdict,
     fixRound: verdict.startsFixRound === true,
     open,
     ...(minorFindings.length === 0 ? {} : { minor: minorFindings.length }),
     ...(verdict.stop === undefined ? {} : { stop: verdict.stop }),
+    ...(needsYou === undefined ? {} : { maintainerOnly: needsYou }),
   } satisfies VerdictHandOver);
 
   // And on a PRD PR, what `review:advance` parks the chain with, now with
@@ -838,7 +849,11 @@ try {
         ...(verdict.cause === undefined ? {} : { cause: verdict.cause }),
         ...(parkReason === undefined ? {} : { reason: parkReason }),
         stillOpen: stillOpen.map(carriedForPark),
-        raised: placed.map((p) => ({ title: p.finding.title, anchor: `${p.finding.path}:${p.finding.line}` })),
+        raised: placed.map((p) => ({
+          title: p.finding.title,
+          anchor: `${p.finding.path}:${p.finding.line}`,
+          ...(p.finding.maintainerOnly === true ? { maintainerOnly: true as const } : {}),
+        })),
       },
     } satisfies ParkHandOver);
   }
@@ -846,9 +861,14 @@ try {
   // The progress table and status line again, now that this review knows
   // what it leaves open (#298). Off a PRD PR, publish writes the status line
   // from `verdict.json`.
-  writeProgress(open, minorFindings.length);
+  writeProgress(open, minorFindings.length, needsYou);
 
   console.log("Review complete.");
+  console.log(
+    `Maintainer-only findings: ${flaggedOwn.length} of this review's and ${flaggedCarried.length} carried${
+      verdict.maintainerOnly === true ? ", which are every open finding, so no fix round starts and the maintainer is handed them" : ""
+    }; ${stillOpen.filter((f) => f.updated !== undefined).length} earlier ones ruled changed.`,
+  );
   console.log(
     `Verdict: ${verdict.verdict} (${countFixBeforeMerge(output, unanchored.length) - placement.minorOwn} to fix before merge, checks ${ci}).`,
   );
@@ -963,6 +983,7 @@ function carriedForPark(finding: CarriedFinding): ParkFinding {
     title: finding.title,
     anchor: finding.anchor,
     ...(finding.url === undefined ? {} : { url: finding.url }),
+    ...(finding.maintainerOnly === true ? { maintainerOnly: true as const } : {}),
   };
 }
 

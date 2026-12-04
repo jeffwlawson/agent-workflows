@@ -243,6 +243,10 @@ export const readReviewHistory = (
  * A finding whose thread already carries this workflow's closing reply is left
  * out of both. An earlier review verified it and only the resolve failed, so
  * closing it again says nothing about the fix round.
+ *
+ * So is one the review before the round flagged **maintainer-only** (#974):
+ * the fix agent was not handed it, so whatever happened to it says nothing
+ * about the round either.
  */
 export const fixRoundProgress = (
   history: ReviewHistory,
@@ -250,7 +254,7 @@ export const fixRoundProgress = (
   resolved: readonly CarriedFinding[],
 ): FixRoundProgress | undefined => {
   if (!history.afterFixRound) return undefined;
-  const given = new Set(carried.filter((f) => f.closedAs === undefined).map((f) => f.id));
+  const given = new Set(carried.filter((f) => f.closedAs === undefined && f.maintainerOnly !== true).map((f) => f.id));
   const closed = new Set(resolved.map((f) => f.id).filter((id) => given.has(id)));
   return { given: given.size, closed: closed.size };
 };

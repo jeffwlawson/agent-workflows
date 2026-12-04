@@ -969,6 +969,7 @@ with, taken verbatim. If you have read one of those, you already know what ours 
 |---|---|---|
 | **🟢 Approval recommended** | `success` | Approval recommended. Nothing blocks the merge; any minor findings are filed as one follow-up. You can merge once the PR is ready. |
 | **🟡 Changes recommended** | `failure` | Changes recommended. If the agent isn't already working on them, add the agent:fix label to have it make the changes. |
+| **🟡 Changes recommended**, every open finding needs a step only you can take | `failure` | Changes recommended. Each open finding needs a step only you can take: do it, or decline by reply, then add agent:review. |
 | **🔵 Needs a closer look**, the review needs your judgement | `failure` | Needs a closer look. Read the review, then tell the agent what to fix, fix it yourself, merge as is, or close the PR. |
 | **🔵 Needs a closer look**, a CI check failed | `failure` | Needs a closer look. A CI check failed and the review couldn't trace it to the code. Read the failing check, then fix it or merge as is. |
 | **🔵 Needs a closer look**, CI hadn't finished or couldn't be read | `failure` | Needs a closer look. CI hadn't finished or couldn't be read. Once it's done, add agent:review, or merge as is if CI isn't needed. |
@@ -982,7 +983,13 @@ form of the same line, under the same heading, so the two cannot tell you differ
 line is **fixed**: it is true whatever the pull request's state, PRD or not, whichever round, budget
 left or spent, so it never claims something the review cannot know. *Needs a closer look* has three
 lines because what you do about it differs by cause, and the review knows the cause; each lists
-merging as is among the ways on.
+merging as is among the ways on. *Changes recommended* has two for the same reason (#974): the
+review flags a finding **maintainer-only** where closing it needs a step only you can take, such as
+running the paid evals, editing the pull request body, adding a label or a check on a real host.
+Where every open finding is flagged, no fix round starts and no budget is spent, whatever is left,
+and the line asks for the step and `agent:review` in place of `agent:fix`; the review marks each
+such finding *needs you*, and the status line reads **👤 Needs you**. Where only some are flagged,
+the first line stands and a fix round starts on the others.
 
 `failure` on anything but the first row is not the loop disliking the change. It is a step left to
 do, and it is a `failure` because a green tick beside *add `agent:fix`* would say the opposite of
@@ -1123,13 +1130,17 @@ differs is what happens after it:
 | **🟢 Approval recommended** | review's advance re-adds `agent:implement` to the parent. The next run builds the next slice, or finishes | nothing |
 | **🟡 Changes recommended**, with the fix round already started | **waits**. Every fix run on the PRD PR asks for a re-review, whatever it pushed, and that review ends the round | nothing |
 | **🟡 Changes recommended**, no automatic fix starting (off, spent, or no progress) | **parks** | a way on, below |
+| **🟡 Changes recommended**, every open finding needs a step only you can take | **parks**, saying it needs you | the step each finding names, or a decline, below |
 | **🔵 Needs a closer look** | **parks** | a way on, below |
 | a failed run | **parks** | fix what the run names, then a way on, below |
 
 **A parked chain says so on the parent**, in one comment naming the slice, why the round stopped,
-the findings still open with links, and the ways on, all three on the PRD PR:
+the findings still open with links, each one only you can close marked *needs you*, and the ways
+on, all three on the PRD PR:
 
-- `agent:fix` for another fix round, with a comment giving the direction if it needs one;
+- `agent:fix` for another fix round, with a comment giving the direction if it needs one; where
+  the chain parked because every open finding needs you, no fix round can close them, so this
+  way on is instead doing the step each finding names, then `agent:review`;
 - declining a finding by replying to it, then `agent:review`, to accept the finding as it stands;
 - pushing your own commit, then `agent:review`.
 

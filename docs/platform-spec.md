@@ -2700,13 +2700,16 @@ replies (`ADDRESSED`, `WONT_FIX`, and `MINOR`, #616, which names the threshold t
 is sent to GitHub as `WONT_FIX`), the summary block with its Evidence and Merge Danger, the status line and every marker in
 them, holding the body to GitHub's limit and shedding in a fixed order down to cutting
 out-of-scope follow-ups, never a minor finding or a moved one. Each commit status's context, state and description are its own, chosen
-by the verdict's key and cause, never read from the hand-over. The pull request's node id is read
+by the verdict's key and cause, and on *changes recommended* by whether every open finding is
+maintainer-only (#974), never read from the hand-over. The pull request's node id is read
 from the pull request `PR_NUMBER` names, and every thread id in the hand-over has to be a review
 thread on it, the verdict and the fix-round claim are read strictly into their fixed sets, and
 `verdict.json` has to name the verdict `review_body.json` does, or nothing is written.
 
 The order: every reply and resolve first, a thread that will not resolve tolerated and listed in
-the body as still open; then the review, on `REVIEWED_SHA`, its *Resolved since last review* naming
+the body as still open; then, on the thread of each earlier finding the review ruled `open` and said
+changed (#974), an "Updated, still open" reply with the review's line on what changed, the thread
+left open and a reply GitHub refuses tolerated; then the review, on `REVIEWED_SHA`, its *Resolved since last review* naming
 only the threads that resolved, a thread resolved as minor listed under *Minor findings* instead; then `agent:follow-ups`, only where follow-ups or minor findings survive the body's
 shedding; then, where `pr_summary.json` is there, the title and the summary block, spliced against
 the body as it stands, headed by `REVIEWED_SHA` (a body with half a block, or two, gets the title

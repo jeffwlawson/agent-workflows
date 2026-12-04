@@ -39,20 +39,17 @@ are what fail when one is skipped.
 - **Changing a local caller's pin or interface, or asking why this repo runs the last release**:
   [*This repo runs its own loop, on the last release*](./docs/adr/0010-this-repo-runs-its-own-loop-on-the-last-release.md)
   (ADR 0010).
+- **Editing `CLAUDE.md`, `CODING_STANDARDS.md`, `REVIEW.md` or `CONTEXT.md`**: load the
+  `writing-for-agents` skill first.
 - **Triaging, writing a brief, or editing `docs/agents/` or `skills/`**:
   [*Agent skills*](./docs/agents/agent-skills.md).
 
 ## Conventions
 
-- **Runners and commands take no arguments.** Input comes from the environment the workflow step
-  sets; an argument is refused, not ignored. `init` and `doctor` are the exception and are not runners: they
-  are typed by a human, so `--dir <path>` is the interface rather than a misunderstanding of it. An
-  option they do not know is still refused.
-- **A failure writes `OUTPUT_DIR/failure_reason.txt`** before the process ends (through `fail()`;
-  `readInputs` does it for a missing input), so the workflow can post something a human can act
-  on. A bare `exit 1` posts "It stopped without giving a reason.", which a stale branch's
-  module-resolution failure posts as well. `OUTPUT_DIR` itself cannot report this way: with it
-  unset stderr is the whole report.
+**Writing or reviewing code**: read [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) first. It holds
+the judgement calls no check enforces; the conventions below are for commits, docs and the
+compiler.
+
 - **A change an adopter must act on carries an `Adopter-Action: <one imperative sentence: what to
   do, and where>` trailer** (#621) at the start of its own line in the commit message;
   [*Releasing*](./docs/agents/releasing.md) says what counts.
@@ -60,14 +57,6 @@ are what fail when one is skipped.
   (`...(x === undefined ? {} : { x })`) rather than assigning `undefined`.
 - Relative imports use the `.js` extension (NodeNext), except in `scripts/sync-version.ts`, which
   is run from source and names `../shared/pins.ts`.
-- Prefer `execFileSync` argv over shell strings for anything holding a variable. A git ref may
-  legally contain `` ` ``, `$()`, `;`, `|` and `&`.
-- **A test that spawns bounds the spawn** at `SUBPROCESS_TIMEOUT`, synchronous or not, imported
-  from `vitest.config.ts` and never written out (`tests/vitest-config.test.ts` fails on a copy; the
-  config's comment has the reasoning). A slow file that spawns once per test can spawn asynchronously
-  (`execFile`) in `{ concurrent: true }` blocks, so its tests do not run one after another
-  (`tests/deploy/upgrade.test.ts`, #271). A test that runs a subcommand does it through
-  `tests/cli-inputs.ts` and writes `process.env` nowhere else.
 - `docs/friction.md` is a dated narrative log. Append; never rewrite an entry to match today.
 
 ## Line endings

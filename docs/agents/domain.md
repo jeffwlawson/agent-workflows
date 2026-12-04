@@ -35,6 +35,8 @@ which is why adopter-facing issues carry `parked`.
 This repo predates `docs/adr/`, and a large amount of settled reasoning is already written down
 outside it. Read these before proposing that something is undecided:
 
+- **`CODING_STANDARDS.md`** — the judgement calls for writing and reviewing code, which
+  `CLAUDE.md` points to.
 - **`CLAUDE.md`** — commands, conventions, and a pointer per kind of change to the file that holds
   its steps: the release mechanics are in [`releasing.md`](./releasing.md), and the *"This repo
   runs its own loop, on the last release"* decision is
@@ -60,6 +62,7 @@ prose into one; a decision written in two places is a decision that can disagree
 /
 ├── CONTEXT.md
 ├── CLAUDE.md
+├── CODING_STANDARDS.md
 ├── docs/
 │   ├── adr/            ← created lazily by /domain-modeling
 │   ├── ADOPTING.md

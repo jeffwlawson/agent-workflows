@@ -13,8 +13,8 @@ the declaration.
    It does its work when imported.
 2. A command is `<workflow>:<step>`, at `<workflow>/<step>.ts`, and starts no agent. Its module
    exports one function taking its declared inputs; it reads no environment itself. `cli.ts` reads
-   the inputs, calls the function, and turns a throw into `fail()`, so throw a sentence a person
-   can act on. Only a command may declare `LOOP_TOKEN`: in a runner's declaration it is a type
+   the inputs, calls the function, and turns a throw into `fail()`, so the thrown message is the
+   failure reason ([*Failures*](../../CODING_STANDARDS.md#failures)). Only a command may declare `LOOP_TOKEN`: in a runner's declaration it is a type
    error.
    **A command loads nothing that loads the agent SDK.** The agent driver is `shared/agent.ts`,
    the one module under `shared/` that imports it; `tests/agent-cli.test.ts` walks each command's

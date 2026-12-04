@@ -11,8 +11,12 @@ CLI for all operations.
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc or `--body-file`
-  for multi-line bodies.
+- **Create an issue**: `gh issue create --title "..." --body "..." --label needs-triage --label <category>`,
+  where the category is `bug` or `enhancement` ([*Triage labels*](./triage-labels.md)). Use a
+  heredoc or `--body-file` for multi-line bodies. **An issue filed from a conversation is a stub**:
+  `needs-triage`, its category, the problem in the reporter's words, and no brief. A brief and
+  `ready-for-agent` come only out of a triage or grilling session with the maintainer, or from
+  `/to-tickets` after one.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`, filtering
   comments by `jq`. Not `--comments` alone: without a terminal, which is every agent shell, it
   prints the comments and no title or body, so a brief written from it misses the issue's own
@@ -199,7 +203,9 @@ Two states, both made of existing labels plus native blocked-by links. No new la
 | **The decision itself depends on how in-flight work turns out** | Do not brief it. Add a blocked-by link and a one-line comment, "triage after #N merges", saying why. | `needs-triage` + blocked by #N. No effort is spent early, and the reason is written down. |
 
 **An issue is never briefed and left `needs-triage`.** The label would then mean both "not looked
-at" and "briefed but not trusted", and whoever triages next cannot tell which.
+at" and "briefed but not trusted", and whoever triages next cannot tell which. So a stub filed from
+a conversation carries no brief at all ([*Create an issue*](#conventions)): the brief is what
+triage writes.
 
 ### Criteria as behaviour, pointers as hints
 

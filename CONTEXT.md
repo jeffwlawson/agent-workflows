@@ -1,7 +1,8 @@
 # CONTEXT.md
 
 The domain model. Start at the [Glossary](#glossary), then read only the sections a change touches;
-[CLAUDE.md](./CLAUDE.md) has the commands and conventions, [README.md](./README.md) is for people
+[CLAUDE.md](./CLAUDE.md) has the commands and conventions and points to
+[CODING_STANDARDS.md](./CODING_STANDARDS.md), [README.md](./README.md) is for people
 installing the package, [docs/ADOPTING.md](./docs/ADOPTING.md) for people installing the loop.
 
 Read elsewhere for: **the platform contract** (what a runner reads and returns, for any orchestrator),

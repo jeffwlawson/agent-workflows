@@ -16,7 +16,7 @@
 
 ## Writes
 
-- **Create an issue:** `POST issues -f title=… -F body=@<file> -f 'labels[]=ready-for-agent'`. The new number is `.number` in the response.
+- **Create an issue:** `POST issues -f title=… -F body=@<file> -f 'labels[]=<label>'`, with `ready-for-agent` only for a PRD parent the maintainer approved; anything else is filed `needs-triage` with its category. The new number is `.number` in the response.
 - **Attach a sub-issue, add a blocked-by edge, move a sub-issue:** the three commands in `issue-tracker.md`'s *Native relations*. All three take the issue's database id (`.id`), never its number: the trap is described there.
 - **Labels:** `POST issues/<n>/labels -f 'labels[]=<l>'` and `DELETE issues/<n>/labels/<l>`.
 

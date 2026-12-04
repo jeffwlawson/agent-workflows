@@ -17,6 +17,14 @@ enforces. A rule a tool can enforce belongs in the tool.
   request lists it. A workaround for a cause inside this repository is a bug, whatever its
   comment says.
 
+## Failures
+
+- **A failure says what went wrong and what to do next**, in a sentence a person can act on
+  without reading the code: a thrown error's message is what the run reports.
+- **An unknown is never a pass.** A fact that could not be read (a failed request, an unreadable
+  file) stays unknown, `undefined`, and is reported as unknown. "Could not check" and "checked, and
+  it is fine" lead a person to opposite actions.
+
 ## Runners and commands
 
 - **Runners and commands take no arguments.** Input comes from the environment the workflow step

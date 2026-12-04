@@ -23,7 +23,7 @@ A dated claim per line, **appended, never rewritten**. A later entry supersedes 
 - **Delegation**: the task or tasks, the step (build, fix, merge, a release, a restart), the scope (the order, a SHA, "standing: merge each on a clean check"), when, and the maintainer's words. A standing delegation is in force until the maintainer withdraws it, and a new session confirms it before acting on it.
 - **Decision**: what the maintainer decided that no record holds yet, and where it will be written (a brief, a comment, a merge). Lapse it once it is there.
 - **Watching**: the items and the predicate. Never the pid; it dies with the shell.
-- **Escape**: the pull request, the finding and its file, its class (**mechanical**: a check could have caught it; **judgement**: a reader had to notice), and the proposal (a test or a check; a line in the repo's standards, or in the review's prompt where it is domain-free).
+- **Escape**: the pull request, the finding and its file, its class (**mechanical**: a check could have caught it; **judgement**: a reader had to notice), and the proposal (a test or a check; a line in the repo's `CODING_STANDARDS.md`, or in the review's prompt where it is domain-free).
 - **Lock**: taken or released, and by which session.
 
 ## The lock

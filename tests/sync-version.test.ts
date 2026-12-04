@@ -880,7 +880,7 @@ describe("the release is one command", () => {
     const root = fixture();
     // Both files: the hook imports the shared core from `shared/`, and a scratch
     // copy missing it fails at module resolution — which is the one failure
-    // `CLAUDE.md` calls indistinguishable from a bare `exit 1`.
+    // `CODING_STANDARDS.md` calls indistinguishable from a bare `exit 1`.
     fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
     fs.mkdirSync(path.join(root, "shared"), { recursive: true });
     fs.copyFileSync("scripts/sync-version.ts", path.join(root, "scripts", "sync-version.ts"));

@@ -87,7 +87,9 @@ visible anywhere.
 | each sub-issue | `ready-for-agent` | any `agent:*` label, ever |
 
 `ready-for-agent` is triage's "fully specified", and a slice that isn't fully specified isn't a
-slice yet — so every ticket in the batch carries it, which is `/to-tickets`' own default. Only the
+slice yet — so every ticket in the batch carries it, which is `/to-tickets`' own default. That
+default holds only because `/to-tickets` slices a spec the maintainer already grilled or approved;
+an issue filed any other way starts as a stub ([`issue-tracker.md`](./issue-tracker.md#conventions)). Only the
 **parent** is ever promoted to `agent:implement`, by a human, and that single label starts the
 whole chain. See [`triage-labels.md`](./triage-labels.md) for why that promotion stays a human
 hand, and for the two vocabularies it joins.

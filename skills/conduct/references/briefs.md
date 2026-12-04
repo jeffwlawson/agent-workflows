@@ -65,7 +65,7 @@ The digest is `merge-check`'s (its `references/digest.md`): six headings, *Needs
 
 Dispatch one fresh sub-agent:
 
-> Read `../retro/SKILL.md` (beside the `conduct` skill's folder) and follow it over this session. Its first sources are these escapes from the ledger, each a finding the loop's review approved and a human-side check caught: <the escape entries, verbatim>. The loop's review is the reviewer agent its *Coding standards* names. Return its candidates, most severe first. Change and post nothing.
+> Read `../retro/SKILL.md` (beside the `conduct` skill's folder) and follow it over this session. Its first sources are these escapes from the ledger, each a finding the loop's review approved and a human-side check caught: <the escape entries, verbatim>. The loop's review is the reviewer agent its *Coding standards* names, and the repo's `CODING_STANDARDS.md`, where it has one, is where a judgement-call rule for it goes. Return its candidates, most severe first. Change and post nothing.
 
 Then one brief over what it returns, the escapes first:
 

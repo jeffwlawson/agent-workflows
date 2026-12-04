@@ -7790,7 +7790,7 @@ describe("the runner package is installed from GitHub Packages", () => {
    * For an adopter whose manifest names npm with **no root lockfile**, the
    * restore throws `Dependencies lock file is not found` and the step fails
    * before the runner starts, which means no `failure_reason.txt` and a run
-   * reporting `(no reason file written)` — a signature `CLAUDE.md` already has
+   * reporting `(no reason file written)` — a signature `CODING_STANDARDS.md` already has
    * two unrelated causes for. It would also add a cache save to a
    * `pull_request_target` job. This repository cannot reproduce it: it declares
    * only `engines`, never `packageManager`, so the caching never fires here and

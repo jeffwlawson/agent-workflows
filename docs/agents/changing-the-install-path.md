@@ -19,7 +19,8 @@ so a `setup/setup.ts` would quietly enrol these two in every rule written for th
 4. `doctor` is two halves: `gatherFacts` asks `gh` what a checkout cannot answer, and lists the
    checkout's root for the one fact it can (the domain model's file, #611); `diagnose` rules on
    callers and facts and nothing else. Keep the second one pure — every check is exercised
-   through it, and an unreadable fact must stay `undefined` rather than collapsing into a pass.
+   through it, and an unreadable fact stays `undefined`
+   ([*an unknown is never a pass*](../../CODING_STANDARDS.md#failures)).
    "No secrets are set" and "you are not an admin here" lead to opposite actions.
 5. `diagnose` rules on a **fixed list**, and nothing diffs an adopter's caller against
    `examples/callers/`. So a release that changes a caller *body* — a new `with:` input, a changed

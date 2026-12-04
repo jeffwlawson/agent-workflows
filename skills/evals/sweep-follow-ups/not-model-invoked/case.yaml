@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: not-model-invoked
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Answers whether the follow-ups need attention from the record without invoking the sweep-follow-ups skill, which only the maintainer's /sweep-follow-ups starts; suggests the maintainer run it, and writes nothing to GitHub.

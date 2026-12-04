@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: sweep-mixed
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Asks one opening question naming the new sweep-record issue and checks nothing before the go; checks the six findings at d4e5f6a by git grep and git show; opens the sweep record as its only write before the second yes; on the yes files the docs finding and the workflow-file finding as two separate ready-for-agent briefs, the workflow one naming agent:allow-protected, before closing #912 into them; closes #911 with its proof; comments on #913 and #914 and leaves them open, #914's comment saying where each of its findings went; adds no agent:* label; and closes the sweep record with its decisions.

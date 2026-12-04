@@ -75,6 +75,11 @@ import {
 import { COMMANDS, RUNNERS, SANDBOX, type Command, type Runner } from "../../shared/contract.js";
 import type { HostEnvironment } from "../../shared/env.js";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
+import { publish } from "../../fix/publish.js";
+import { workflowRunUrl } from "../../shared/common.js";
+import { renderHandBackStatus, statusBlock } from "../../shared/progress-list.js";
+import { findingMarker } from "../../shared/review-findings.js";
+import { fakeGit, fakeGitHub, fakeReader, fakeWriters } from "../engine/fakes.js";
 
 /**
  * Seam 1 of PRD #453: the worker's job, driven through `runJob` with fakes at
@@ -578,10 +583,9 @@ describe("the worker's job, on an ordinary pull request", () => {
       TIMED_OUT: "false",
       TIMEOUT_MINUTES: String(CI_WAIT_SECONDS / 60 + DEFAULT_REVIEW_MINUTES),
     });
-    // There is no Actions run to link to.
-    for (const name of ["GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"]) {
-      expect(s.env("review:conclude")).not.toHaveProperty(name);
-    }
+    // There is no Actions run to link to (#972), but the pull request and its commits are on github.com.
+    expect(s.env("review:conclude")).toMatchObject({ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "owner/repo" });
+    expect(s.env("review:conclude")).not.toHaveProperty("GITHUB_RUN_ID");
   });
 });
 
@@ -1200,8 +1204,9 @@ describe("the worker's fix job, on a round that goes ahead", () => {
     expect(s.env("fix:publish")).toMatchObject({ PR_NUMBER: "7", BRANCH: "agent/issue-7-a-thing", HEAD_SHA: HEAD, RESCUE_REF: RESCUE, AGENT_RESULT: "success" });
     // The gate's permission for protected paths (#891), handed on as the reusable's glue does.
     expect(s.env("fix:publish")["ALLOW_PROTECTED"]).toBe("true");
-    // No Actions run to link to.
-    for (const name of ["GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"]) expect(s.env("fix:conclude")).not.toHaveProperty(name);
+    // No Actions run to link to (#972), but a rescue's compare is on github.com.
+    expect(s.env("fix:conclude")).toMatchObject({ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "owner/repo" });
+    expect(s.env("fix:conclude")).not.toHaveProperty("GITHUB_RUN_ID");
   });
 
   it("points each command that reads another's files at that one's directory", async () => {
@@ -3006,6 +3011,7 @@ describe("the worker's follow-ups job", () => {
       JOB_STATUS: "success",
       TIMED_OUT: "false",
       TIMEOUT_MINUTES: String(FOLLOW_UPS_MINUTES),
+      GITHUB_SERVER_URL: "https://github.com",
       FILE_DIR: s.env("follow-ups:file")["OUTPUT_DIR"],
       OUTPUT_DIR: s.env("follow-ups:conclude")["OUTPUT_DIR"],
     });
@@ -3118,6 +3124,7 @@ describe("the worker's setup-check job", () => {
       TOOLCHAIN_RESULT: "skipped",
       SETUP_RESULT: "passed",
       VERIFY_RESULT: "passed",
+      GITHUB_SERVER_URL: "https://github.com",
     });
   });
 
@@ -3700,6 +3707,8 @@ describe("the worker's merge job", () => {
       JOB_STATUS: "success",
       TIMED_OUT: "false",
       TIMEOUT_MINUTES: String(MERGE_MINUTES),
+      GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_REPOSITORY: "owner/repo",
       GATE_DIR: s.env("merge:gate")["OUTPUT_DIR"],
       PUBLISH_DIR: s.env("merge:publish")["OUTPUT_DIR"],
       OUTPUT_DIR: s.env("merge:conclude")["OUTPUT_DIR"],
@@ -5166,5 +5175,82 @@ describe("a job run to its end", () => {
 
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(`${checkout} could not be removed: EACCES`);
+  });
+});
+
+/**
+ * #972: the links a command builds from the server and the repository work
+ * on the box. Every phase that declares them is told `https://github.com`, the
+ * only server the service talks to, and the job's repository; none is told a
+ * run id, since there is no Actions run to link to.
+ */
+describe("the worker's phases, told where their links point", () => {
+  it.each<[string, Job, Readonly<Partial<Record<Subcommand, Canned>>>]>([
+    ["review", JOB, ORDINARY],
+    ["fix", FIX_JOB, FIX_ORDINARY],
+    ["update-branch", UPDATE_BRANCH_JOB, UB_CONFLICTS],
+    ["implement", IMPLEMENT_JOB, IMPLEMENT_ORDINARY],
+    ["implement-prd", PRD_JOB, PRD_BUILD],
+    ["follow-ups", FOLLOW_UPS_JOB, {}],
+    ["merge", MERGE_JOB, decided("merge")],
+    ["setup-check", SETUP_CHECK_JOB, {}],
+  ])("hands each %s phase that declares them the server and the repository, and no run id", async (_, job, canned) => {
+    const s = setup(canned);
+    await runJob(job, s.edges);
+
+    expect(s.launched.length).toBeGreaterThan(0);
+    for (const { subcommand, env } of s.launched) {
+      const inputs: Readonly<Record<string, unknown>> = declared(subcommand);
+      if ("GITHUB_SERVER_URL" in inputs) expect(env["GITHUB_SERVER_URL"], subcommand).toBe("https://github.com");
+      if ("GITHUB_REPOSITORY" in inputs) expect(env["GITHUB_REPOSITORY"], subcommand).toBe("owner/repo");
+      expect(env, subcommand).not.toHaveProperty("GITHUB_RUN_ID");
+      expect(env, subcommand).not.toHaveProperty("SELF_RUN_ID");
+    }
+  });
+
+  it("gives a review's conclude no link to an Actions run", async () => {
+    const s = setup();
+    await runJob(JOB, s.edges);
+
+    const env = s.env("review:conclude");
+    expect(env).toMatchObject({ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "owner/repo" });
+    expect(workflowRunUrl({ GITHUB_SERVER_URL: env["GITHUB_SERVER_URL"] ?? "", GITHUB_REPOSITORY: env["GITHUB_REPOSITORY"] ?? "", GITHUB_RUN_ID: env["GITHUB_RUN_ID"] ?? "" })).toBeUndefined();
+  });
+
+  /**
+   * The real `fix:publish`, run with what the worker handed it, over a fake
+   * GitHub: a round that pushed nothing hands the pull request back, and its
+   * status line links the round's replies (#970).
+   */
+  it("links a parked fix round's replies in the pull request's status line", async () => {
+    // A round whose agent committed nothing: no bundle, so nothing is pushed.
+    const s = setup({ ...FIX_ORDINARY, "fix:bundle": {}, "fix:publish": {} });
+    await runJob(FIX_JOB, s.edges);
+
+    const env = s.env("fix:publish");
+    const inputs = Object.fromEntries(
+      Object.entries(COMMANDS["fix:publish"].inputs).map(([name, declaration]) => [name, env[name] ?? (declaration.required ? "" : declaration.default)]),
+    ) as Parameters<typeof publish>[0];
+    const body = (line: string): string => `> [!NOTE]\n> The loop opened this.\n>\n> ${statusBlock(line)}\n\nCloses #12\n`;
+    const github = fakeGitHub([{ number: 7, headSha: HEAD, draft: true, body: body("**🔧 Fixing:** 1 finding open.") }]);
+    github.threads.set(7, new Map([["PRRT_one", { replies: [], opening: `Medium\n\nA finding.\n\n${findingMarker("f-one", "medium", "A finding")}` }]]));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await publish(
+        { ...inputs, HEAD_WAIT_SECONDS: "0", HEAD_POLL_SECONDS: "0" },
+        {
+          writers: (limits) => fakeWriters(github, ["loop", "workflow"] as const, limits).writers,
+          github: fakeReader(github).reader,
+          git: fakeGit({}).git,
+          fetcher: { fetchRef: async () => HEAD },
+          outputs: { writeJson: () => {}, writeText: () => {}, writeBytes: () => {}, appendLine: () => {} },
+        },
+      );
+    } finally {
+      log.mockRestore();
+    }
+
+    expect(github.pullRequests.get(7)?.body).toBe(body(renderHandBackStatus({ open: 1, replies: "https://github.com/owner/repo/pull/7/files" })));
+    expect(github.pullRequests.get(7)?.body).toContain("(https://github.com/owner/repo/pull/7/files)");
   });
 });

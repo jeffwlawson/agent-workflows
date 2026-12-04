@@ -407,6 +407,18 @@ export const environmentFor = (
   return env;
 };
 
+/** The server the service talks to, its only one (`github-app.ts`): the base of every link a command builds. */
+export const SERVICE_SERVER_URL = "https://github.com";
+
+/**
+ * What every phase is told of where its links point (#972), handed to each
+ * command that declares them: the server and the job's repository, which a
+ * command links a pull request's files, a compare or a commit under.
+ * `GITHUB_RUN_ID` is not among them: there is no Actions run, so
+ * `workflowRunUrl` renders no run link rather than a dead one.
+ */
+const linkBase = (job: Job): Readonly<Record<string, string>> => ({ GITHUB_SERVER_URL: SERVICE_SERVER_URL, GITHUB_REPOSITORY: job.repo });
+
 /** How one phase of a run ended, for the worker's log. */
 export interface Phase {
   readonly name: string;
@@ -721,7 +733,7 @@ export const startRun = (job: Job, edges: JobEdges): Run => {
     const dir = outputDir(subcommand);
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
-    const env = environmentFor(subcommand, { ...values, OUTPUT_DIR: dir }, host);
+    const env = environmentFor(subcommand, { ...linkBase(job), ...values, OUTPUT_DIR: dir }, host);
     started.push({ subcommand, env, cwd, log: logFile(subcommand) });
     let code: number;
     try {

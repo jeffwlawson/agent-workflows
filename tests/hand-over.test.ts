@@ -64,7 +64,7 @@ const VERDICT = {
   threads: [{ threadId: "PRRT_one", path: "shared/env.ts", line: 12 }],
 };
 
-/** Where no server is set, as where there is no Actions run: only github.com's links are kept. */
+/** Where no server is set, as in a local run outside Actions: only github.com's links are kept. */
 const NO_SERVER = { server: "" };
 
 const read = () => readDirectory(DECLARED, dir, PARSERS, NO_SERVER);

@@ -842,6 +842,13 @@ build, and an orchestrator other than Actions sets its environment in its own co
 >   directory under `WORK_DIR/runs` is named for and its `summary.json` holds, and
 >   `deploy/box/runs.sh <id>`, the run index, prints that run. The id is no credential. No
 >   command parses the link: it stays a required, free-form `RUN_URL`.
+> - **The links' base is set; the run id is not** (#972). Every phase whose command declares them
+>   is told `GITHUB_SERVER_URL` `https://github.com`, the only server the service talks to, and
+>   `GITHUB_REPOSITORY` the job's repository, so every link built from those two works: a commit, a
+>   rescue's diff, a parked round's replies. `GITHUB_RUN_ID`, and `SELF_RUN_ID` where it is
+>   declared, stay unset, since there is no Actions run: `workflowRunUrl` renders no link where one
+>   is empty, rather than a dead one. Every section below that says "as for implement (§6)" of these
+>   means this.
 > - **The time limits are the jobs'.** `implement:gate` gets the gate job's 10 minutes. The agent's
 >   job's steps share `AGENT_TIMEOUT_MINUTES` (30 where unset or not a positive integer), and one
 >   still running at it is ended with every process it started: the agent's job is then
@@ -1248,7 +1255,7 @@ deletes the side ref.
 
 **What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
 `<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
-`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+`<from>` the commit they build on, where both variables are set (on Actions and the service), and it
 ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
 show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
 lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and
@@ -1499,8 +1506,8 @@ earlier run of this PRD left commits on `RESCUE_REF`, that ref fetched to
 >   spells it, the name `implement-prd.yml` gives it.
 > - **`RUN_URL` is the App's own page with the job's id in its fragment**,
 >   `https://github.com/apps/<slug>#job-<id>`, as for implement (§6).
->   `GITHUB_SERVER_URL` and `GITHUB_REPOSITORY` are unset, so the approved slice's note names its
->   head unlinked and the progress list links no diffs.
+>   The links' base is set as for implement (§6), so the approved slice's note links its head and
+>   the progress list links the diffs.
 > - **The time limits are the jobs'.** `implement-prd:gate` gets the gate job's 10 minutes, the
 >   catch-up's checkout and `implement-prd:catch-up` share the catch-up job's 10. The agent's job's
 >   steps share `AGENT_TIMEOUT_MINUTES` (30 where unset or not a positive integer), and one still
@@ -2095,7 +2102,7 @@ deletes the side ref.
 
 **What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
 `<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
-`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+`<from>` the commit they build on, where both variables are set (on Actions and the service), and it
 ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
 show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
 lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and
@@ -2352,8 +2359,8 @@ text, and `review:publish` and `review:advance` write every final string from th
 >
 > - **`SELF_CHECK` is `review`.** The service has no check of its own on the pull request to leave
 >   out, so it names the review job's id, which the command leaves out already.
-> - **No run link.** There is no Actions run, so `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and
->   `GITHUB_RUN_ID` are unset, and so is `SELF_RUN_ID`.
+> - **No run link**, as for implement (§6): `GITHUB_RUN_ID` and `SELF_RUN_ID` are unset, and the
+>   links' base is set, so a minor finding links the reviewed commit.
 > - **The download is a success** wherever the review finished: the hand-over is on the worker's
 >   disk, and there is nothing to fetch.
 > - **The time limits are the jobs'.** The gate, the checkout, the budget, the setup, the CI wait
@@ -3079,7 +3086,8 @@ diffing, which the orchestrator prepares, and `RESCUE_REF` fetched to
 >   missing repository rather than the checkout. The service names the cause instead, as every
 >   run function with a checkout before publish does.
 > - **No run link, and the download is a success** wherever the agent's job ran: the hand-over is
->   on the worker's disk. `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` are unset.
+>   on the worker's disk. The run id is unset and the links' base set, as for implement (§6), so a
+>   parked round's status line links its replies and a rescue's diff is linked.
 > - **The mint is the `push` token's.** One not granted is `MINT_OUTCOME` `failure`, and nothing is
 >   published; `fix:conclude` is then handed a `write` token, since a second `push` would be refused
 >   as the first was, and uses it for its comment and labels alone: told the mint failed, it
@@ -3440,7 +3448,7 @@ deletes the side ref.
 
 **What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
 `<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
-`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+`<from>` the commit they build on, where both variables are set (on Actions and the service), and it
 ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
 show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
 lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and
@@ -3638,7 +3646,7 @@ neither.
 >   missing repository rather than the checkout. The service names the cause instead, as every
 >   run function with a checkout before publish does.
 > - **No run link, and the download is a success** wherever the agent's job ran: the hand-over is
->   on the worker's disk. `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` are unset.
+>   on the worker's disk. The run id is unset and the links' base set, as for implement (§6).
 > - **The mint is the `push` token's.** One not granted is `MINT_OUTCOME` `failure`, and nothing is
 >   published; `update-branch:conclude` is then handed a `write` token, enough for its comment and
 >   labels. An undecided gate, one that failed or timed out before it decided, is not a refusal:
@@ -4480,8 +4488,8 @@ no fresh merge-check, since the head is the armed commit plus clean merges of th
 > the gate's where that is refused, and `merge:conclude`, told `JOB_STATUS` from how the gate and
 > publish ended, `TIMED_OUT`, and `TIMEOUT_MINUTES` 20. A `push` token refused is a failure, with
 > its reason in publish's directory. No `MINT_OUTCOME`, since there is no mint of Actions' kind, and
-> no run link: `merge:conclude` declares none the service has. The gate and publish share the job's
-> time limit, `merge.yml`'s `timeout-minutes`, 20, and conclude gets as many of its own. Where no
+> no run link: the run id is unset and the links' base set, as for implement (§6). The gate and
+> publish share the job's time limit, `merge.yml`'s `timeout-minutes`, 20, and conclude gets as many of its own. Where no
 > first token is granted nothing runs, the label stays on, and the worker's log says why. Every
 > write is the App's, so the refusal, disarm and waiting comments, which Actions posts with the
 > workflow token, are posted as the App's bot.

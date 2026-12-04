@@ -279,7 +279,7 @@ export type HandOver<F extends DirectoryFiles, P extends FileParsers<F>> = {
 export interface ReadOptions {
   /**
    * `GITHUB_SERVER_URL`, whose host's links `text` keeps beside `github.com`'s
-   * (#391). Empty keeps `github.com`'s alone, as where there is no Actions run.
+   * (#391). Empty keeps `github.com`'s alone, as in a local run with no server set.
    */
   readonly server: string;
 }

@@ -16,7 +16,8 @@ CLI for all operations.
   heredoc or `--body-file` for multi-line bodies. **An issue filed from a conversation is a stub**:
   `needs-triage`, its category, the problem in the reporter's words, and no brief. A brief and
   `ready-for-agent` come only out of a triage or grilling session with the maintainer, or from
-  `/to-tickets` after one.
+  `/to-tickets` after one. An issue that holds no work takes no labels: `conduct`'s hold issue on a
+  PRD chain is the one the loop files.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`, filtering
   comments by `jq`. Not `--comments` alone: without a terminal, which is every agent shell, it
   prints the comments and no title or body, so a brief written from it misses the issue's own

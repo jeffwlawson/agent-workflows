@@ -41,8 +41,8 @@ are what fail when one is skipped.
   (ADR 0010).
 - **Editing `CLAUDE.md`, `CODING_STANDARDS.md`, `REVIEW.md` or `CONTEXT.md`**: load the
   `writing-for-agents` skill first.
-- **Filing an issue**: file it `needs-triage` with its category and no brief, unless it came out of
-  triage or grilling with me: [*Create an issue*](./docs/agents/issue-tracker.md#conventions).
+- **Filing an issue that describes work**: file it `needs-triage` with its category and no brief,
+  unless it came out of triage or grilling with me: [*Create an issue*](./docs/agents/issue-tracker.md#conventions).
 - **Triaging, writing a brief, or editing `docs/agents/` or `skills/`**:
   [*Agent skills*](./docs/agents/agent-skills.md).
 

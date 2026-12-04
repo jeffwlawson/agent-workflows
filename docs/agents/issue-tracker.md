@@ -224,14 +224,14 @@ and what broke were criteria naming *where* (such as "`tests/workflows.test.ts` 
   passes" or "no behaviour changes", stays, and the brief says it is a guard so triage does not
   rewrite it away.
 - **Every criterion names an outcome the agent can produce through its own surfaces**: code,
-  tests, docs and the commit. The review grades the brief's criteria in every round, so one outside
-  the agent's reach shows as unmet in every round and the fix declines it in every round. #917's
-  brief asked that "the PR declares a primary grader and guards in its body"; the loop writes the
-  PR body and a fix run cannot edit it, so #918 stalled until a human edited the body by hand.
-  **A step only a human can take goes under *Before merge, by a human* or *After merge, by a
-  human* instead**, each its own heading outside the acceptance-criteria heading: editing the PR
-  body, running a paid eval, adding a label, a check on a real host. *Before merge* holds what the
-  maintainer does before arming the merge; *After merge* is the post-merge checklist (below).
+  tests, docs and the commit. The review grades the brief's criteria each round, so one outside the
+  agent's reach stays unmet, and declined, round after round. #917's brief asked that "the PR
+  declares a primary grader and guards in its body"; the loop writes the PR body and a fix run
+  cannot edit it, so #918 stalled until a human edited the body by hand. **A step only a human can
+  take goes under *Before merge, by a human***, its own heading outside the acceptance-criteria
+  heading, **or under *After merge, by a human* (below)**: editing the PR body, running a paid
+  eval, adding a label, a check on a real host. *Before merge* holds what the maintainer does
+  before arming the merge; *After merge* is the post-merge checklist.
 - **File, function and step names go in a separate *Where things are* part** of the brief, dated
   (and naming the commit on `main` they were read at), as hints for the implementer. #447's check
   does not resolve them against that commit: it tells the implementing agent to check that the

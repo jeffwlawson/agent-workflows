@@ -30,6 +30,8 @@ interface FakeRepository {
   readonly labels?: readonly string[];
   /** Each file on the default branch, by its path. */
   readonly files?: Readonly<Record<string, string>>;
+  /** The paths of `files` that are symlinks, listed as one and read as their target's text, as GitHub's contents API does. */
+  readonly symlinks?: readonly string[];
   /** Where set, every read of the repository fails with this. */
   readonly failing?: string;
 }
@@ -106,7 +108,8 @@ const fake = (world: World) => {
       const entries = new Map<string, RepositoryEntry>();
       for (const rest of inside) {
         const [first = "", ...deeper] = rest.split("/");
-        entries.set(first, { name: first, type: deeper.length === 0 ? "file" : "dir" });
+        const symlink = repository(repo).symlinks?.includes(`${prefix}${first}`) === true;
+        entries.set(first, { name: first, type: deeper.length > 0 ? "dir" : symlink ? "symlink" : "file" });
       }
       return [...entries.values()];
     },
@@ -324,6 +327,20 @@ describe("the fleet check reads, and reads only (#825)", () => {
     expect([...kinds].sort()).toEqual(["app", "entries", "file", "installations", "labels", "mint", "repositories", "variable"]);
     expect(calls).toContain("file owner/clean .github/workflows/pr.yml");
     expect(calls).not.toContain("file owner/clean .github/workflows/notes.txt");
+  });
+
+  // `doctor` reads a symlinked caller in a checkout as the file it names (#842).
+  it("reads a symlinked caller, as doctor finds it", async () => {
+    const { calls } = await run({
+      owner: "owner",
+      installations: {
+        owner: {
+          linked: { ...CLEAN, files: { ...CLEAN.files, ".github/workflows/pr.yml": caller("v0.9.19") }, symlinks: [".github/workflows/pr.yml"] },
+        },
+      },
+    });
+
+    expect(calls).toContain("file owner/linked .github/workflows/pr.yml");
   });
 });
 

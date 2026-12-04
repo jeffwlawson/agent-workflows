@@ -113,6 +113,17 @@ describe("the adopter action section", () => {
     expect(section).toBe("## Adopter action\n\n- Real. (abc1234, #4)\n");
   });
 
+  // A trailer's text goes into the Release body, where a mention notifies (#682).
+  it("neutralises a mention in a trailer's text, and leaves one in a code span as written", () => {
+    const section = adopterActionSection(
+      log(commit("abc1234", "feat: x (#5)\n\nAdopter-Action: Ask @someone or @org/team, then run `npm i @scope/pkg`; mail a@b.com.")),
+    );
+
+    expect(section).toBe(
+      "## Adopter action\n\n- Ask @\u200Dsomeone or @\u200Dorg/team, then run `npm i @scope/pkg`; mail a@b.com. (abc1234, #5)\n",
+    );
+  });
+
   it("says there is no earlier release to compare with when there is no earlier tag", () => {
     expect(adopterActionSection(undefined)).toBe(`## Adopter action\n\n${NO_EARLIER_RELEASE}\n`);
     expect(NO_EARLIER_RELEASE).toBe("No earlier release to compare with.");
@@ -202,6 +213,115 @@ describe("the release manifest", () => {
     });
     expect(Object.keys(manifest.releases)).toEqual(["0.9.1", "0.9.2", "0.10.0"]);
   });
+});
+
+/**
+ * The script on a history with pre-releases and several trailers in a range
+ * (#682): a range is read from the last release, never a pre-release, and its
+ * items are listed oldest first.
+ */
+describe("release-notes.ts on a history with pre-releases", () => {
+  const SCRIPT = path.resolve("scripts", "release-notes.ts");
+  let repo = "";
+
+  const run = (cwd: string, command: string, args: readonly string[]): string =>
+    execFileSync(command, [...args], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: SUBPROCESS_TIMEOUT,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    });
+  const git = (...args: readonly string[]): string => run(repo, "git", args);
+  const commitOn = (message: string): void => {
+    git("commit", "--quiet", "--allow-empty", "-m", message);
+  };
+  const sha = (rev: string): string => git("rev-parse", "--short", rev).trim();
+
+  beforeAll(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "release-notes-"));
+    git("init", "--quiet", "--initial-branch=main");
+    git("config", "user.email", "scratch@example.invalid");
+    git("config", "user.name", "scratch");
+    git("config", "commit.gpgsign", "false");
+    commitOn("feat: zero (#1)");
+    git("tag", "v0.1.0");
+    commitOn("feat: one (#2)\n\nAdopter-Action: First.");
+    commitOn("feat: two (#3)\n\nAdopter-Action: Second.");
+    git("tag", "v0.2.0");
+    commitOn("feat: three (#4)\n\nAdopter-Action: Third.");
+    git("tag", "v0.3.0-rc.1");
+    commitOn("feat: four (#5)\n\nAdopter-Action: Fourth.");
+    git("tag", "v0.3.0");
+  }, 16 * SUBPROCESS_TIMEOUT);
+
+  afterAll(() => {
+    if (repo !== "") fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("lists a release's items oldest first", () => {
+    expect(run(repo, process.execPath, [SCRIPT, "v0.2.0"])).toBe(
+      releaseNotes(log(commit(sha("v0.2.0~1"), "feat: one (#2)\n\nAdopter-Action: First."), commit(sha("v0.2.0"), "feat: two (#3)\n\nAdopter-Action: Second."))),
+    );
+  }, 2 * SUBPROCESS_TIMEOUT);
+
+  it("reads a release's range from the last release, skipping a pre-release between", () => {
+    const manifest = JSON.parse(run(repo, process.execPath, [SCRIPT, "--manifest", "v0.3.0"])) as ReturnType<typeof releaseManifest>;
+
+    expect(manifest.releases["0.3.0"]?.previous).toBe("v0.2.0");
+    expect(manifest.releases["0.3.0"]?.adopterActions.map((action) => action.text)).toEqual(["Third.", "Fourth."]);
+  }, 5 * SUBPROCESS_TIMEOUT);
+});
+
+/**
+ * A history git cannot describe (#682): only git's own "no names" is no
+ * earlier release. Anything else, here a commit object gone from the store,
+ * stops the run rather than publishing a Release that says there is none.
+ */
+describe("release-notes.ts on a history git cannot read", () => {
+  const SCRIPT = path.resolve("scripts", "release-notes.ts");
+  let repo = "";
+
+  const run = (cwd: string, command: string, args: readonly string[]): string =>
+    execFileSync(command, [...args], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: SUBPROCESS_TIMEOUT,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    });
+  const git = (...args: readonly string[]): string => run(repo, "git", args);
+  const commitOn = (message: string): void => {
+    git("commit", "--quiet", "--allow-empty", "-m", message);
+  };
+
+  beforeAll(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "release-notes-"));
+    git("init", "--quiet", "--initial-branch=main");
+    git("config", "user.email", "scratch@example.invalid");
+    git("config", "user.name", "scratch");
+    git("config", "commit.gpgsign", "false");
+    commitOn("feat: zero (#1)");
+    git("tag", "v0.1.0");
+    commitOn("feat: one (#2)");
+    commitOn("feat: two (#3)");
+    git("tag", "v0.2.0");
+  }, 16 * SUBPROCESS_TIMEOUT);
+
+  afterAll(() => {
+    if (repo !== "") fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("says there is no earlier release for the first release, on a root commit", () => {
+    expect(run(repo, process.execPath, [SCRIPT, "v0.1.0"])).toBe(releaseNotes(undefined));
+  }, 2 * SUBPROCESS_TIMEOUT);
+
+  it("stops, rather than saying there is no earlier release, where git fails for another reason", () => {
+    const parent = git("rev-parse", "v0.2.0^").trim();
+    fs.rmSync(path.join(repo, ".git", "objects", parent.slice(0, 2), parent.slice(2)));
+
+    expect(() => run(repo, process.execPath, [SCRIPT, "v0.2.0"])).toThrow(/could not be read/);
+  }, 2 * SUBPROCESS_TIMEOUT);
 });
 
 /**

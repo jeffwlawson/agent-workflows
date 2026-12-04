@@ -653,6 +653,55 @@ describe("review:publish adds agent:follow-ups only for follow-ups left after sh
   });
 
   /**
+   * #888: a review that leaves no follow-ups takes off a label an earlier one
+   * put on, so it never points at an empty list. No race with a person's
+   * opt-out, which wants it gone as well.
+   */
+  it("takes it off where the label is on and this review leaves no follow-ups", async () => {
+    github.pullRequests.get(PR)?.labels.push(FOLLOW_UPS_LABEL);
+    handOver(decide({ followUps: [] }));
+
+    await run();
+
+    expect(writeTypes()).toContain("removeLabel");
+    expect(github.pullRequests.get(PR)?.labels).toEqual([]);
+    expect(logLines().at(-1)).toMatchObject({ ended: "finished" });
+  });
+
+  it("writes nothing to the label where it is not on and this review leaves no follow-ups", async () => {
+    handOver(decide({ followUps: [] }));
+
+    await run();
+
+    expect(writeTypes()).not.toContain("removeLabel");
+    expect(writeTypes()).not.toContain("addLabel");
+  });
+
+  it("adds it as before, and removes nothing, where the label is on and follow-ups survive", async () => {
+    github.pullRequests.get(PR)?.labels.push(FOLLOW_UPS_LABEL);
+    handOver();
+
+    await run();
+
+    expect(writeTypes()).toContain("addLabel");
+    expect(writeTypes()).not.toContain("removeLabel");
+    expect(github.pullRequests.get(PR)?.labels).toEqual([FOLLOW_UPS_LABEL]);
+  });
+
+  it("warns and finishes where the label cannot be taken off", async () => {
+    github.pullRequests.get(PR)?.labels.push(FOLLOW_UPS_LABEL);
+    github.fails = (_write, call) => call === "DELETE label";
+    handOver(decide({ followUps: [] }));
+
+    await run();
+
+    expect(posted()).toBeDefined();
+    expect(logLines().find((line) => line["type"] === "removeLabel")).toMatchObject({ outcome: "failed" });
+    expect(logLines().at(-1)).toMatchObject({ ended: "finished" });
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("::warning::Could not take `agent:follow-ups` off"));
+  });
+
+  /**
    * #391: an assessment that alone cannot be made to fit, which shedding
    * cannot cut, is cut itself, ending with the loop's truncation line, and the
    * loop's own text is posted whole, where it once refused the whole review.
@@ -1084,7 +1133,7 @@ describe("review:publish's writes are its own", () => {
     await publish(INPUTS(), io);
 
     expect(asked).toBe(1);
-    expect(limits).toEqual({ replyAndResolve: 200, postReview: 1, addLabel: 1, editPullRequest: 2, setCommitStatus: 2 });
+    expect(limits).toEqual({ replyAndResolve: 200, postReview: 1, addLabel: 1, removeLabel: 1, editPullRequest: 2, setCommitStatus: 2 });
     expect(log?.entries.map((e) => e.type)).toEqual([
       "replyAndResolve",
       "replyAndResolve",

@@ -338,9 +338,9 @@ repository.
 
 > **Service orchestrator:** sets `AGENT_SANDBOX=bwrap`. The `bwrap` provider is isolated, not
 > bind-mount, on purpose: a bind-mount provider hands the agent the checkout's `.git` read-write
-> (sandcastle#1010), so `bwrap` copies the checkout in and the patches out instead. Sandcastle
-> 0.14.1, the version this package pins, resumes a session only for bind-mount providers; its
-> `docker` and `podman` are isolated, so they resume none. So `bwrap` carries the session between
+> (sandcastle#1010), so `bwrap` copies the checkout in and the patches out instead. Sandcastle's
+> `docker` and `podman`, in the version this package pins, are bind-mount providers, so they would
+> hand the agent the checkout's `.git` read-write too; that is why `bwrap` is used. `bwrap` carries the session between
 > the two passes itself: it keeps the agent's sessions when a pass ends and seeds the next pass's
 > sandbox with them. It sets `AGENT_SANDBOX_PROXY` too, since `bwrap` requires it, and its worker
 > refuses to start with `bwrap` and no proxy rather than fail every job the same way. The
@@ -572,7 +572,7 @@ string the agent wrote, so the agent cannot forge one of those through a review.
 |---|---|---|---|
 | `## Agent review` | The opening of a review's body, after its round header. A review by the loop with this heading is one round. | `review:publish`, from `review`'s `review_body.json` | `review`, `fix`, `implement-prd`, to count rounds |
 | `**Review <r>**`, `**Slice <k> of <n> · #<sub> · review <r>**`, `**Final review · review <r>**` | The round header, the first line of a review or fix comment. | `review:publish`, from `review`'s `review_body.json`, and `fix:publish`, from `fix`'s `round_header.txt` | the same three, to tell a PRD PR's rounds apart by slice; `review:budget`, to tell which round a fix-round status was spent in |
-| `<!-- agent-finding <id> … -->` | Each finding's inline comment. A review body carries none since #224. | `review:publish`, from `review`'s `findings.json` and `review_body.json` | `review`, `fix`, as the findings still open |
+| `<!-- agent-finding <id> … -->` | Each finding's inline comment. A review body carries none since #224. | `review:publish`, from `review`'s `findings.json` and `review_body.json` | `review`, `fix`, as the findings still open; `fix:publish`, to count the open findings |
 | `<!-- agent-resolution ADDRESSED -->`, `<!-- agent-resolution WONT_FIX -->`, `<!-- agent-resolution MINOR -->` | The reply that closes a finding's thread: verified fixed, declined by a maintainer, or (#616) resolved because every finding open on the pull request was below `AGENT_FIX_MIN_SEVERITY`, the finding recorded as a minor finding. A `MINOR` closure is sent to GitHub as `WONT_FIX`. | `review:publish`, from `review`'s `thread_resolutions.json` | `review`, `fix`, as the findings settled |
 | `<!-- agent-fix:out-of-scope {…} -->` | A note on a finding the fix judged out of scope. | `fix:publish`, from `fix`'s `out_of_scope_notes.json` | `review`, which rules on it; `fix`, to not repeat it |
 | `<!-- agent-fix:top-level -->` | A top-level comment the fix posted. Read on a trusted author's post too. | `fix:publish`, from `fix`'s `top_level_comments.json` | `review`, `fix`, to leave the loop's own comments out of the feedback |
@@ -3366,6 +3366,9 @@ the command; every other write is tolerated, a warning where GitHub refuses it.
 - `RESCUE_REF`'s tip, which the deletion is leased on.
 - `refs/agent-staged/fix-<pr>`'s tip, for the staging's lease, and on an approval the commit it holds.
 - The pull request `PR_NUMBER` names, after a push, for whether it shows the pushed head yet.
+- Each review thread's resolved state and first comment, for its `agent-finding` marker, to count
+  the open findings.
+- The pull request's live body, which the status line is spliced into.
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -4870,11 +4873,11 @@ failure of the command itself writes `failure_reason.txt`, as every subcommand d
 | `CHECKOUT_RESULT` | required | | How the checkout ended: `passed`, `failed` or `timed-out`. |
 | `CHECKOUT_REASON` | optional | `""` | Why the checkout failed. |
 | `TOOLCHAIN_RESULT` | required | | How the toolchain step (`mise install` from `mise.toml`, #822) ended: `passed`, `failed`, `timed-out`, `skipped` (no `mise.toml`) or `not-run`. |
-| `TOOLCHAIN_EXIT` | optional | `""` | Its exit code, where it failed. Empty where it could not be started, mise missing from the box among them. |
-| `TOOLCHAIN_OUTPUT` | optional | `""` | The end of its output, raw and redacted, or why it could not be started. |
+| `TOOLCHAIN_EXIT` | optional | `""` | Its exit code, where it failed. Empty where it could not be started, mise missing from the box among them, or where it installed and what `mise bin-paths` wrote could not be read (#838). |
+| `TOOLCHAIN_OUTPUT` | optional | `""` | The end of its output, raw and redacted, or why it gave no exit code. |
 | `SETUP_RESULT` | required | | How `AGENT_SETUP` ended: `passed`, `failed`, `timed-out`, `unset` or `not-run`. |
 | `SETUP_EXIT` | optional | `""` | Its exit code, where it failed. Empty where it could not be started. |
-| `SETUP_OUTPUT` | optional | `""` | The end of its output, raw and redacted, or why it could not be started. |
+| `SETUP_OUTPUT` | optional | `""` | The end of its output, raw and redacted, or why it gave no exit code. |
 | `VERIFY_RESULT` | required | | How `AGENT_VERIFY` ended, as `SETUP_RESULT`. |
 | `VERIFY_EXIT` | optional | `""` | As `SETUP_EXIT`, for the verify command. |
 | `VERIFY_OUTPUT` | optional | `""` | As `SETUP_OUTPUT`, for the verify command. |

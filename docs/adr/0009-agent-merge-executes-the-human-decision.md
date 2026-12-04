@@ -112,3 +112,23 @@ that a pull request's own workflows cannot assume. The verdict could then carry 
 argument on its own, and the arm would be one record more than needed. Or when a push could be
 attributed to a human or an agent from the record itself, which would let the disarm say which it
 was.
+
+## Note, 2026-12-03: what a pull request's own branch can reach (#648)
+
+*What keeps unseen code out is the arm* says nothing running from a pull request's branch can post
+as the loop token's account. That holds for what the loop runs from the branch, and needs
+qualifying for a workflow file the branch itself adds. The decision above is unchanged.
+
+- A workflow on a **same-repository branch** runs on that pull request's events with the
+  repository's secrets, so it could reach `AGENT_PAT`, or the App's key, where those are
+  repository secrets.
+- An **agent cannot add such a workflow** on its own: a change under `.github/workflows/` is a
+  protected path, which a run pushes only where `agent:allow-protected` is on (#891), and otherwise
+  stages for a person's approval.
+- A **fork's pull request** gets no secrets, so a workflow it adds cannot post as any account but
+  `github-actions[bot]`.
+- **Anyone who can push a branch to the repository gains no merge from a forged arm**. Where branch
+  protection requires a review, the arm still could not merge past it, since GitHub enforces the
+  protection on every merge, whoever asks. Where it does not, the write access that lets them add
+  the workflow already lets them merge directly, so an arm they forge gives them nothing they did
+  not have.

@@ -111,7 +111,7 @@ export interface Case {
   readonly fixRound?: FixRound;
   /** The case's file holding the brief or finding it is graded against. */
   readonly brief: string;
-  /** A case whose every grader holds false findings. */
+  /** A review case whose every grader holds a false finding, or a fix case whose every grader holds a false change (#719). */
   readonly clean: boolean;
   /** Its own inputs: `replay.yaml`'s, then one per file under `inputs/`, named for the placeholder. */
   readonly inputs: Readonly<Record<string, string>>;

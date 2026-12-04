@@ -43,6 +43,7 @@ import {
   renderRedCheckForFinal,
   type SliceRedTests,
 } from "../shared/red-check.js";
+import { prdBranchParent } from "../shared/record.js";
 import { baseRulesLogLine, readBaseRules, renderBaseRulesForReview } from "./base-rules.js";
 import { fetchPullRequestContext } from "./review-context.js";
 import { readPromptDiff, renderDiffScope, scopedSize } from "./review-diff.js";
@@ -128,8 +129,7 @@ const THRESHOLD: Severity = INPUTS.FIX_MIN_SEVERITY;
  * **slice round** at a time, and then, where more than one slice landed, once
  * more as the **final review** (PRD #222).
  */
-const PRD_MATCH = /^agent\/prd-(\d+)-/.exec(BRANCH);
-const prdParent = PRD_MATCH?.[1];
+const prdParent = prdBranchParent(BRANCH)?.toString();
 
 /**
  * Which round of a PRD PR this is, as the workflow decided it from the final

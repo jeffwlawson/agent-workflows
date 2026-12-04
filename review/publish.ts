@@ -8,6 +8,7 @@ import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { BODY_LIMIT, fitted, fitting, type Cleaned } from "../shared/clean.js";
 import { readDirectory } from "../shared/hand-over.js";
+import { sameLabelName } from "../shared/loop-labels.js";
 import { renderMergeDanger } from "../shared/merge-danger.js";
 import { renderPrdSummary } from "../shared/prd-round.js";
 import { renderPrStatus, spliceStatus, statusBlock } from "../shared/progress-list.js";
@@ -184,9 +185,10 @@ export const publish = async (
   // The marker for the filing half (#47): this review recorded out-of-scope
   // findings, and a human still has a say before they become issues, which
   // is removing the label. **Added only where follow-ups survive the body's
-  // shedding**, so the label never points at an empty list, and never removed
-  // here: removal is the human's opt-out, and a step that cleared it would race
-  // the person it exists to serve.
+  // shedding**, so the label never points at an empty list. Taken off where
+  // this review leaves none and an earlier one put it on (#888): that cannot
+  // race a person's opt-out, which wants it gone as well. A review with
+  // follow-ups never takes it off, so the opt-out is still the human's.
   //
   // After the review, since the label points at a record in its body, and
   // tolerated: an adopter can be current on the pin without the label, and a
@@ -198,6 +200,15 @@ export const publish = async (
       if (!(error instanceof WriteFailed)) throw error;
       console.log(
         `::warning::Could not add \`${FOLLOW_UPS_LABEL}\` to PR #${pr}. Its out-of-scope findings stay in the review body and nothing will file them. If the label does not exist in this repository, create it.`,
+      );
+    }
+  } else if (pullRequest.labels.some((name) => sameLabelName(name, FOLLOW_UPS_LABEL))) {
+    try {
+      await workflow.removeLabel(pr, FOLLOW_UPS_LABEL);
+    } catch (error) {
+      if (!(error instanceof WriteFailed)) throw error;
+      console.log(
+        `::warning::Could not take \`${FOLLOW_UPS_LABEL}\` off PR #${pr}, though this review recorded no follow-ups. The merge's filing finds none to file in this review; remove the label by hand if you like.`,
       );
     }
   }
@@ -416,7 +427,7 @@ const postVerdict = async (
  * statuses (the verdict, and the fix round's). Anything else is refused and
  * stops the command.
  */
-const LIMITS: Limits = { replyAndResolve: MAX_RESOLUTIONS, postReview: 1, addLabel: 1, editPullRequest: 2, setCommitStatus: 2 };
+const LIMITS: Limits = { replyAndResolve: MAX_RESOLUTIONS, postReview: 1, addLabel: 1, removeLabel: 1, editPullRequest: 2, setCommitStatus: 2 };
 
 /** The sentence the failure comment shows where the review did not post: today's, word for word. */
 const NOT_POSTED =

@@ -187,9 +187,8 @@ const fetchingCommand = <C extends FetchingCommand>(
  * A command that writes through the engine's writer (ADR 0005): one that
  * declares a write log, and is handed, besides its inputs, the real writers
  * over both tokens and the reader, built here from those inputs. One that
- * declares no loop token, `fix:gate`, writes with the workflow's alone, and
- * its `loop` writer holds no token, as one whose optional loop token is
- * empty does. Every write it makes is appended to `write_log.jsonl` as it
+ * declares no loop token writes with the workflow's alone, and its `loop`
+ * writer holds no token, as one whose optional loop token is empty does. Every write it makes is appended to `write_log.jsonl` as it
  * lands, and the log's last line says how the command ended, whether it
  * returned or threw. Its git writes and reads, and its fetches and merges, are
  * made in `CHECKOUT` where it declares one, and in the directory it runs in

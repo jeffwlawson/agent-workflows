@@ -343,12 +343,15 @@ describe("setup-check:report's toolchain row (#822)", () => {
     expect(body).toContain("- **Verify** (`AGENT_VERIFY`): not run, since the toolchain `mise.toml` asks for failed to install.");
   });
 
-  it("says a toolchain that could not be started could not, with why", async () => {
+  // No exit code is also where `mise install` exited 0 and reading what
+  // `mise bin-paths` wrote failed (#838), so the line says only what is true of both.
+  it("says a toolchain that failed with no exit code failed, with why, and not that it could not be started", async () => {
     const why = "The toolchain `mise.toml` asks for (`mise install`) could not be installed: `/usr/local/bin/mise` is missing from the agent box. Re-run `install-box.sh` on the agent box to install mise.";
     await run(INPUTS({ TOOLCHAIN_RESULT: "failed", TOOLCHAIN_OUTPUT: why, SETUP_RESULT: "not-run", VERIFY_RESULT: "not-run" }));
 
-    expect(posted()).toContain("- **Toolchain** (`mise.toml`): failed: `mise install` could not be started. The end of its output:");
+    expect(posted()).toContain("- **Toolchain** (`mise.toml`): failed, with no exit code from `mise install`; why is below. The end of its output:");
     expect(posted()).toContain("install-box.sh");
+    expect(posted()).not.toContain("could not be started");
   });
 
   it("says a toolchain that ran out of time did not finish, naming the limit, and marks setup and verify as not run, and why", async () => {

@@ -36,6 +36,7 @@ import {
   ORCHESTRATOR_VARIABLE,
   PRD_BRANCH_PREFIX,
   prdBranch,
+  prdBranchParent,
   PROGRESS_END,
   PROGRESS_START,
   RESCUE_REF_PREFIX,
@@ -1847,12 +1848,11 @@ describe("agent-review tells a slice round from the final review on a PRD PR", (
    * `tests/review/gate.test.ts`.
    */
   it("recognises a PRD PR by the prefix implement-prd names its branch with, and nothing else", () => {
-    const prefix = /^agent\/prd-(\d+)-/;
-
     expect(prdBranch(171, "PRD slice PRs")).toBe("agent/prd-171-prd-slice-prs");
-    expect(runner()).toContain("/^agent\\/prd-(\\d+)-/");
-    expect(prefix.test("agent/issue-179-integration-review")).toBe(false);
-    expect(prefix.test("agent/prd-171-prd-slice-prs")).toBe(true);
+    // One reader of a PRD branch's parent (#644).
+    expect(runner()).toContain("prdBranchParent(BRANCH)");
+    expect(prdBranchParent("agent/issue-179-integration-review")).toBeUndefined();
+    expect(prdBranchParent("agent/prd-171-prd-slice-prs")).toBe(171);
     expect(PRD_BRANCH_PREFIX).toBe("agent/prd-");
     expect(jobOf(REVIEW).env?.["BRANCH"]).toBe("${{ github.event.pull_request.head.ref }}");
   });
@@ -1939,15 +1939,15 @@ describe("agent-review marks a PR whose review recorded follow-ups", () => {
   });
 
   /**
-   * Never removed here. Removal is the human's opt-out gesture and, later, the
-   * filing step's on-success cleanup; a step that cleared a stale marker would
-   * be racing the person it exists to serve. A marker left by a later empty run
-   * costs nothing either: that run records an *empty* list, which is the latest
-   * list, so the merge files nothing and clears the marker itself.
+   * Removed here only by a review that records no follow-ups (#888), so the
+   * marker never points at an empty list: that cannot race a person's opt-out,
+   * which wants it gone as well. A review that records some never removes it,
+   * so the opt-out stays the human's. `tests/review/publish.test.ts` holds the
+   * behaviour; this pins that the workflow itself removes nothing.
    */
-  it("never removes the marker", () => {
+  it("removes the marker only from publish, where the review recorded no follow-ups", () => {
     expect(fs.readFileSync(REVIEW, "utf8")).not.toContain(`--remove-label "${FOLLOW_UPS_LABEL}"`);
-    expect(fs.readFileSync("review/publish.ts", "utf8")).not.toContain("removeLabel");
+    expect(fs.readFileSync("review/publish.ts", "utf8")).toContain("removeLabel(pr, FOLLOW_UPS_LABEL)");
   });
 });
 

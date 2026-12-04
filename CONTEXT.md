@@ -565,7 +565,9 @@ than the normal path — and it is the one workflow an adopter can decline by no
 the one the review reads its criteria from, or on a PRD PR of the parent's and every sub-issue's,
 each under its issue, read from trusted text only and cleaned, and posted once. Then, only where
 the label is on, it **files**: the label gates the filing and nothing else, since removing it is
-the opt-out of filing, not of being reminded. It is also the only one that runs **no model**: the review agent records
+the opt-out of filing, not of being reminded. The review puts the label on where it records
+follow-ups and takes it off where a later review records none (#888), so it never points at an
+empty list; a review that records some never takes it off, so a person's removal stays the opt-out. It is also the only one that runs **no model**: the review agent records
 the findings and cannot file them, and the workflow holding `issues: write` decides what to file
 with a pure function (`docs/parity.md` §10). On a PRD chain it fires once, at the PRD PR's merge, since nothing
 merges into the PRD branch through a pull request any more (#247). That PR's newest review carries
@@ -780,10 +782,10 @@ one. And `merge` (`MergeJob`, #591), from `agent:merge`, runs `merge.yml`'s thre
 checkout and no agent; it is started as well, with no author gate and never arming, by a push, a
 check suite's completion and a final status on the head of an open pull request carrying the label,
 since the service's gate waits for nothing and those are what change its answer. Per pull request at
-most one merge job runs and one waits in the worker's queue: one more is absorbed by the one waiting,
-which reads the record when it starts, where that one's deadline is no earlier than its own, and
-otherwise replaces it (#645), as a person's `agent:merge` does whatever the deadline; one waiting
-that arms is never replaced by one that does not. Every trigger label the loop has is served. And
+most one merge job runs and one waits in the worker's queue. A deadline is arrival plus `MERGE_MINUTES`
+plus a margin, so in practice a later delivery replaces the one waiting (#645, logged `replaced merge
+job …`) and joins the back of the queue, as a person's `agent:merge` does whatever the deadline.
+A later merge job whose deadline is no later than the waiting one's is absorbed by it (logged `absorbed by merge job …`). One waiting that arms is never replaced by one that does not. Every trigger label the loop has is served. And
 one kind is the service's alone: `setup-check` (`SetupCheckJob`, #821), from `agent:setup-check`
 on an open issue, runs the repository's setup, `AGENT_SETUP`, and its verify command,
 `AGENT_VERIFY`, on the default branch in the sandbox, starts no agent, and reports on the issue
@@ -1166,7 +1168,7 @@ The ones worth knowing because nothing fails when they break:
   runner exists to write `failure_reason.txt`, and this repo cannot reproduce it: it declares no
   `packageManager`, so the caching never fires here. The one input it takes beyond the registry is
   `node-version` (#335), wherever nothing else names a Node: always in follow-ups, which has no
-  toolchain step, and in the other five only when `node-version-file` is `''`. The image's own
+  toolchain step, and in the other five only when `node-version-file` is `''` and no `mise.toml` was found. The image's own
   Node sits below the package's `engines.node`. A version needs no checkout, so the step stays
   toolchain-free in the sense that matters.
 

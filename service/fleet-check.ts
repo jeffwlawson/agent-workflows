@@ -170,9 +170,9 @@ const readRepository = async (github: FleetGitHub, repo: string, packageName: st
   // An empty repository has no root to list, which is no file at all.
   const root = (await github.entriesWith(repo, "", token)) ?? [];
   const files = new Set(root.filter((entry) => entry.type === "file" || entry.type === "symlink").map((entry) => entry.name));
-  // The callers as `doctor` finds them in a checkout: every `.yml` and `.yaml` file there, in filename order.
+  // The callers as `doctor` finds them in a checkout: every `.yml` and `.yaml` file there, a symlink as the file it names (#842), in filename order.
   const workflows = ((await github.entriesWith(repo, WORKFLOW_DIR, token)) ?? [])
-    .filter((entry) => entry.type === "file" && (entry.name.endsWith(".yml") || entry.name.endsWith(".yaml")))
+    .filter((entry) => (entry.type === "file" || entry.type === "symlink") && (entry.name.endsWith(".yml") || entry.name.endsWith(".yaml")))
     .map((entry) => entry.name)
     .sort();
   const callers: InstalledCaller[] = [];

@@ -258,8 +258,8 @@ follow from the same reading:
 - ***Where things are* sits outside the acceptance-criteria heading**, after it under its own
   heading, or a bold label alone on its line, or the review grades file locations as if they were
   criteria. The date goes on the next line, not beside a bold label: the read-at commit is read
-  from the part's lines, not its label, and a label followed by anything but text ending in a
-  colon is not read as one, so it does not end the criteria section.
+  from the part's lines, not its label, and a label followed by anything but a colon, or a
+  parenthetical and a colon, is not read as one, so it does not end the criteria section.
 - **An optional *Test seam* part sits outside the acceptance-criteria heading too** (#619), under
   its own heading, or a bold label alone on its line, naming "Test seam", so the review does not
   read it as a criterion. It names the surface the criteria are observed through **as behaviour,

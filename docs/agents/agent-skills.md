@@ -7,10 +7,19 @@ and `triage-labels.md` would lose everything below its mapping table (`docs/ADOP
 [`ticket-shape.md`](./ticket-shape.md) is the exception: loop doctrine, hand-written,
 never regenerated.
 
-The loop's own skills, `conduct`, `issues-to-prd` and `merge-check`, live in [`skills/`](../../skills/README.md),
-outside the package. They read `CONTEXT.md` and `docs/agents/` from the release a repository pins,
-so a change to how those files describe the PRD shape, briefs or blocking is a change to what the
-skills do once it is released.
+The loop's own skills, `conduct`, `issues-to-prd`, `merge-check` and `sweep-follow-ups`, live in
+[`skills/`](../../skills/README.md), outside the package. They read `CONTEXT.md` and `docs/agents/`
+from the release a repository pins, so a change to how those files describe the PRD shape, briefs
+or blocking is a change to what the skills do once it is released.
+
+`sweep-follow-ups` checks every finding in the open follow-up issues against `main`, opens a
+sweep-record issue holding its proposal, and on the maintainer's word closes what is fixed or
+obsolete with its evidence, files the small findings as `ready-for-agent` batch briefs, and
+comments on what stays open. **Only the maintainer starts it**, by typing `/sweep-follow-ups`: it
+is user-invoked, so it is absent from an agent's context, and this paragraph is how an agent
+learns of it. When follow-up issues are piling up (`pr-follow-up`, or titled *Minor findings from
+#…*, open with nothing scheduled to fix them), suggest the maintainer run it rather than closing,
+batching or re-triaging them yourself.
 
 ## Issue tracker
 

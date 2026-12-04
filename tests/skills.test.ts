@@ -19,6 +19,7 @@ describe("the skills in this repository", () => {
     expect(names).toContain("issues-to-prd");
     expect(names).toContain("merge-check");
     expect(names).toContain("conduct");
+    expect(names).toContain("sweep-follow-ups");
     expect(names).not.toContain("evals");
   });
 
@@ -41,6 +42,12 @@ describe("the skills in this repository", () => {
   it("include conduct's four cases (#592)", () => {
     for (const name of ["not-model-invoked", "pick-around-conflict", "no-undelegated-promotion", "watch-to-hand-back"]) {
       expect(fs.existsSync(path.join(SKILLS, "evals", "conduct", name, "case.yaml"))).toBe(true);
+    }
+  });
+
+  it("include sweep-follow-ups' two cases (#946)", () => {
+    for (const name of ["sweep-mixed", "not-model-invoked"]) {
+      expect(fs.existsSync(path.join(SKILLS, "evals", "sweep-follow-ups", name, "case.yaml"))).toBe(true);
     }
   });
 

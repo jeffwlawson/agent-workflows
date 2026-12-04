@@ -174,7 +174,7 @@ export interface Allowed {
 /**
  * What `clean` keeps for a command on `server`, its `GITHUB_SERVER_URL`: that
  * address's host, where it is an address with one. Empty keeps `github.com`'s
- * alone, as where there is no Actions run.
+ * alone, as in a local run with no server set.
  */
 export const onServer = (server: string): Allowed => {
   if (server === "") return { hosts: [] };

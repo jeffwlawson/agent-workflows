@@ -41,6 +41,9 @@ ran on `push` with no filter, `create` and `delete`:
 commit the rescue builds on where the command knows the server and repository (on Actions; the
 service sets neither), and how to fetch, list and delete it, since no branch list shows it.
 
+> **Changed 2026-12-04 (#972):** the service now sets both the server and the repository, so its
+> stop comment links the rescued commits' diff too.
+
 ## Alternatives
 
 - **A branch in a separate repository with Actions disabled**: fires nothing and stays a normal

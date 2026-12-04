@@ -176,8 +176,8 @@ export const rescueHowTo = (ref: string): string =>
  * Where a stopped run's rescued commits can be read (#924): the compare page
  * from `from`, the commit they build on, to `tip`, on `server`'s `repo`. A ref
  * outside `refs/heads/` has no branch page, but its commits compare by sha.
- * `undefined` where there is no server or repository to link, as on the
- * service, which sets neither.
+ * `undefined` where there is no server or repository to link, as in a local
+ * run with neither set; Actions and the service set both (#972).
  */
 export const rescueCompareUrl = (server: string, repo: string, from: string, tip: string): string | undefined =>
   server === "" || repo === "" ? undefined : `${server.replace(/\/+$/, "")}/${repo}/compare/${from}...${tip}`;

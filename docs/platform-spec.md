@@ -1255,7 +1255,7 @@ deletes the side ref.
 
 **What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
 `<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
-`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+`<from>` the commit they build on, where both variables are set (on Actions and the service), and it
 ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
 show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
 lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and
@@ -2102,7 +2102,7 @@ deletes the side ref.
 
 **What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
 `<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
-`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+`<from>` the commit they build on, where both variables are set (on Actions and the service), and it
 ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
 show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
 lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and
@@ -3448,7 +3448,7 @@ deletes the side ref.
 
 **What the comment says of a saved rescue** (#924): wherever it says the commits are saved on
 `<RESCUE_REF>`, it links their diff, `` ([see them](<GITHUB_SERVER_URL>/<GITHUB_REPOSITORY>/compare/<from>...<tip>)) ``,
-`<from>` the commit they build on, where both variables are set (the service sets neither), and it
+`<from>` the commit they build on, where both variables are set (on Actions and the service), and it
 ends with `` It is a ref, not a branch, so no workflow runs from it and the branch list does not
 show it: `git fetch origin <RESCUE_REF>` fetches it, `git ls-remote origin 'refs/agent-rescue/*'`
 lists every saved rescue, and `git push origin :<RESCUE_REF>` deletes this one. `` (`savedOn` and

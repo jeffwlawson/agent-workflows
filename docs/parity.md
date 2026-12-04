@@ -490,7 +490,7 @@ what it is for, what it is not (a summary of what changed), and that silence is 
 | Project skills (`.claude/skills/`) | ✅ | ❌ | CVM has 7, checked into the repo so its CI agents can load them. Ours relies on `CLAUDE.md` + `CONTEXT.md`, plus **user-level** skills (`wayfinder`, `grilling`) that are available to a human driving Claude Code locally but *not* to a CI agent. That split is deliberate: planning happens with a human in the loop, execution happens in CI |
 | Platform spec | ✅ | ✅ | ours is [`docs/platform-spec.md`](./platform-spec.md) (PRD #375), outside `docs/agents/`: the runner ⇄ orchestrator contract, with each runner's inputs and outputs tables held to its declaration by `tests/platform-spec.test.ts`, and written for two orchestrators, the Actions one and the service prototyped on #364 |
 | `docs/agents/` backlog + label docs | ✅ | 🟡 | ours has `docs/agents/` since jeffwlawson/winget-manifest-lint#89 and four files in it — `triage-labels.md`, `issue-tracker.md`, `domain.md` (a pointer to `CONTEXT.md`, not a second copy) and `ticket-shape.md` (jeffwlawson/winget-manifest-lint#93). All of it is per-repo config for the **local** skills; no workflow loads any of it, and the one file a workflow depends on the *output* of is `ticket-shape.md` (§2a). Still no backlog: `CONTEXT.md`, `CLAUDE.md`, this file and `friction.md` cover that ground |
-| `CODING_STANDARDS.md` referenced from prompts | ✅ | 🟡 | folded into `CLAUDE.md` |
+| `CODING_STANDARDS.md` referenced from prompts | ✅ | 🟡 | a root `CODING_STANDARDS.md` (#961), reached through `CLAUDE.md`'s pointer rather than named by the prompts; once #941 ships, review reads it from the base branch |
 
 ---
 

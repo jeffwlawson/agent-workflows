@@ -402,7 +402,7 @@ deployments of the same environment `inactive`. States include `queued` and `in_
   `tests/deploy/`; `docs/installability.md:664` mentions it). It would sit under the planned
   `agent-service.sh` front door as another verb (`docs/installability.md:592`). A Node `status`
   subcommand is a different matter: the repo's convention is that runners and commands take no
-  arguments and only `init` and `doctor` are typed by a human (`CLAUDE.md`, Conventions), so a new
+  arguments and only `init` and `doctor` are typed by a human (`CODING_STANDARDS.md`), so a new
   human-typed command is an owner decision (open question 7). A TUI framework adds a dependency for
   a screen `watch` already draws. Not recommended.
 - **Exposure.** None new: local, root, read-only.

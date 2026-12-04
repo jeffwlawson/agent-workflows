@@ -1,0 +1,42 @@
+# Coding standards
+
+Judgement calls for writing and reviewing code here: the rules no compiler, test or check
+enforces. A rule a tool can enforce belongs in the tool.
+
+## Fixes
+
+- **Fix the cause, in the layer it lives in.** A change that makes a symptom go away without
+  explaining it (a special case, a retry or sleep, a cast, a caught-and-dropped error, a test
+  edited until it passes) is a **workaround**: it leaves the bug for the next run to find. If you
+  cannot say why the fix works, or name a test that fails without it, keep digging.
+- **When the right fix is out of reach, stop and report the blocker** in the surface your prompt
+  gives you: what the right fix is, and what stands in its way. A reported blocker is a finished
+  outcome; a workaround that hides one is not.
+- **A workaround is right only when the cause is outside this repository** (Node, GitHub, a
+  dependency). Its comment links the upstream issue and says when to remove it, and the pull
+  request lists it. A workaround for a cause inside this repository is a bug, whatever its
+  comment says.
+
+## Runners and commands
+
+- **Runners and commands take no arguments.** Input comes from the environment the workflow step
+  sets; an argument is refused, not ignored. `init` and `doctor` are the exception and are not
+  runners: they are typed by a human, so `--dir <path>` is the interface rather than a
+  misunderstanding of it. An option they do not know is still refused.
+- **A failure writes `OUTPUT_DIR/failure_reason.txt`** before the process ends (through `fail()`;
+  `readInputs` does it for a missing input), so the workflow can post something a human can act
+  on. A bare `exit 1` posts "It stopped without giving a reason.", which a stale branch's
+  module-resolution failure posts as well. `OUTPUT_DIR` itself cannot report this way: with it
+  unset stderr is the whole report.
+- **Pass a variable to a subprocess as `execFileSync` argv**, never inside a shell string. A git
+  ref may legally contain `` ` ``, `$()`, `;`, `|` and `&`.
+
+## Tests
+
+- **A test that spawns bounds the spawn** at `SUBPROCESS_TIMEOUT`, synchronous or not, imported
+  from `vitest.config.ts` and never written out (`tests/vitest-config.test.ts` fails on a copy; the
+  config's comment has the reasoning). A slow file that spawns once per test can spawn
+  asynchronously (`execFile`) in `{ concurrent: true }` blocks, so its tests do not run one after
+  another (`tests/deploy/upgrade.test.ts`, #271).
+- **A test that runs a subcommand does it through `tests/cli-inputs.ts`**, and writes `process.env`
+  nowhere else.

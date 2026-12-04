@@ -5,7 +5,7 @@ import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { isWorkflowBot, loopAccounts, type LoopAccounts } from "../shared/loop-accounts.js";
 import { firstLine, readPrdBranch } from "../shared/prd-round.js";
-import { FIX_ROUND_STATUS, PRD_BRANCH_PREFIX } from "../shared/record.js";
+import { FIX_ROUND_STATUS, PRD_BRANCH_PREFIX, prdBranchParent } from "../shared/record.js";
 import { headerRound, type RoundScope } from "../shared/round-header.js";
 
 type Inputs = InputValues<(typeof COMMANDS)["review:budget"]["inputs"]>;
@@ -118,7 +118,7 @@ const described = (scope: RoundScope): string =>
  */
 const roundScope = (inputs: Inputs): RoundScope => {
   if (inputs.ROUND === "final") return { kind: "final" };
-  const parent = /^agent\/prd-(\d+)-/.exec(inputs.BRANCH)?.[1];
+  const parent = prdBranchParent(inputs.BRANCH)?.toString();
   if (parent === undefined) throw new Error(`${inputs.BRANCH} names no PRD, so which slice this round reviews could not be told.`);
   let current;
   try {

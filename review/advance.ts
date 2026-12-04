@@ -8,7 +8,7 @@ import type { InputValues } from "../shared/env.js";
 import { readDirectory } from "../shared/hand-over.js";
 import { renderParkComment, type ParkInputs } from "../shared/prd-round.js";
 import { progressAtRoundEnd, spliceProgressList, spliceStatus, type RoundEnding } from "../shared/progress-list.js";
-import { IMPLEMENT_LABEL, REVIEW_LABEL } from "../shared/record.js";
+import { IMPLEMENT_LABEL, prdBranchParent, REVIEW_LABEL } from "../shared/record.js";
 import { verdictRow } from "../shared/review-output.js";
 import { MINT_FAILED } from "./conclude.js";
 import { PARK_PARSERS, type ParkHandOver, type ParkReview, type ProgressRead } from "./hand-over.js";
@@ -154,12 +154,6 @@ const writeProgress = async (
   }
 };
 
-/** The parent's number, off the head branch `agent/prd-<parent>-…`, or undefined where it names none. */
-const parentOf = (branch: string): number | undefined => {
-  const match = /^agent\/prd-([0-9]+)-/.exec(branch);
-  return match?.[1] === undefined ? undefined : Number(match[1]);
-};
-
 /** Whether the loop's token is one a label added with starts a run: the App's or `AGENT_PAT`, and not the workflow token. */
 const startsRuns = (inputs: Inputs): boolean =>
   inputs.LOOP_TOKEN !== "" && (inputs.LOOP_TOKEN_SOURCE === "app" || inputs.LOOP_TOKEN_SOURCE === "pat");
@@ -174,7 +168,7 @@ const startsRuns = (inputs: Inputs): boolean =>
  * with no other symptom.
  */
 const moveOn = async (inputs: Inputs, { pr, workflow, loop }: Writers): Promise<void> => {
-  const parent = parentOf(inputs.BRANCH);
+  const parent = prdBranchParent(inputs.BRANCH);
   if (parent === undefined) {
     throw new Error(
       `PRD PR #${pr}'s head \`${inputs.BRANCH}\` is not \`agent/prd-<parent>-…\`, so its PRD cannot be told. Re-add \`${IMPLEMENT_LABEL}\` to the PRD by hand to advance its chain.`,
@@ -237,7 +231,7 @@ const park = async (
   handed: ParkHandOver | undefined,
   ended: boolean,
 ): Promise<void> => {
-  const parent = parentOf(inputs.BRANCH);
+  const parent = prdBranchParent(inputs.BRANCH);
   if (parent === undefined) {
     throw new Error(
       `PRD PR #${pr}'s head \`${inputs.BRANCH}\` is not \`agent/prd-<parent>-…\`, so its PRD cannot be told, and the park comment was not posted.`,

@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { asArray, asRecord, asString } from "./common.js";
+import { fenced as fence } from "./fence.js";
 import { MERGE_DANGER_HEADING } from "./merge-danger.js";
 import { embeddableJson, type CiResult, type TestSketch } from "./review-output.js";
 import { RED_TESTS_MARKER } from "./record.js";
@@ -215,11 +216,7 @@ const WHERE_UNKNOWN = [
 const code = (text: string): string => `\`${text.replaceAll("`", "'")}\``;
 
 /** A fence no backtick run in the text can close: a test's message is the pull request's to write. */
-const fenced = (text: string): string => {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((run) => run[0].length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}text\n${text}\n${fence}`;
-};
+const fenced = (text: string): string => fence(text, "text");
 
 const describeTest = (test: RedCheckTest): string => {
   const where = [test.classname, test.file].filter((part): part is string => !!part && part !== test.name);

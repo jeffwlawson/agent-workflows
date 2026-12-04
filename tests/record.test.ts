@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { planFollowUps } from "../shared/follow-up-plan.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
-import { branchIssue, issueBranch, matchedCommentMarker, minorFindingsMarker, prdBranch, stubMarker } from "../shared/record.js";
+import { readFileSync } from "node:fs";
+import { branchIssue, issueBranch, matchedCommentMarker, minorFindingsMarker, prdBranch, prdBranchParent, stubMarker } from "../shared/record.js";
 import { renderFollowUpsBlock } from "../shared/review-output.js";
 
 /**
@@ -62,6 +63,32 @@ describe("the issue a branch is built for", () => {
   it("reads no issue off any other branch, nor off a loop prefix without a number and its dash", () => {
     for (const branch of ["main", "feature/prd-5-x", "refs/agent-rescue/prd-5", "agent/prd-", "agent/prd-17", "agent/prd-x-17-y", "agent/issue-017-x", "agent/issue-0-x"]) {
       expect(branchIssue(branch)).toBeUndefined();
+    }
+  });
+});
+
+/**
+ * A PRD branch's parent (#644): one reader, `prdBranchParent`, for the four
+ * runners that need it, so a branch one of them reads as a PRD's another
+ * cannot read as none. PRD branches only: an issue branch names no parent.
+ */
+describe("a PRD branch's parent", () => {
+  it("reads the parent off a PRD branch, as branchIssue does", () => {
+    expect(prdBranchParent(prdBranch(585, "The two-lane worker"))).toBe(585);
+    expect(prdBranchParent("agent/prd-17-x")).toBe(17);
+  });
+
+  it("reads none off a leading zero, an issue branch, or any other branch", () => {
+    for (const branch of ["agent/prd-07-x", "agent/prd-0-x", "agent/issue-17-x", "main", "agent/prd-", "agent/prd-17", "feature/prd-5-x"]) {
+      expect(prdBranchParent(branch)).toBeUndefined();
+    }
+  });
+
+  it("is the only reader of a PRD branch's parent in the runners that need one", () => {
+    for (const file of ["fix/fix.ts", "review/review.ts", "review/advance.ts", "review/budget.ts"]) {
+      const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+      expect(source, file).toContain("prdBranchParent(");
+      expect(source, file).not.toMatch(/agent\\\/prd-/);
     }
   });
 });

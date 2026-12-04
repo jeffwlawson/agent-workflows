@@ -24,6 +24,7 @@ import { WriteFailed, type Writer } from "../engine/writer.js";
 import { listed, namedPath, type ProtectedChange } from "./bundle.js";
 import type { Cleaned, Code } from "./clean.js";
 import { describe, inWriteLog, tolerated } from "./command-helpers.js";
+import { fenced } from "./fence.js";
 import { code, count, list, matching, object, optional, target, text } from "./hand-over.js";
 import { isWorkflowBot, type LoopAccounts } from "./loop-accounts.js";
 import { ALLOW_PROTECTED_LABEL, STAGED_REF_PREFIX, STAGED_SECTION_START, stagedMark, stagedMarks } from "./record.js";
@@ -262,7 +263,7 @@ export const stagedSection = ({ reason, staged, trigger, then, compare }: Staged
     "",
     ...(staged.diff === undefined
       ? [compare === undefined ? "The protected part of the diff is too long to show here." : "The protected part of the diff is too long to show here; the compare link shows it.", ""]
-      : [fenced(staged.diff, "diff"), ""]),
+      : [fenced(staged.diff.replace(/\n$/, ""), "diff"), ""]),
     `**To approve it**, add \`${ALLOW_PROTECTED_LABEL}\`, then \`${trigger}\`. That pushes exactly commit \`${short}\` and runs no agent, then ${then}; it refuses, pushing nothing, if the branch moved since, and deletes this change, so the next \`${trigger}\` runs the agent again. ` +
       `Add \`${ALLOW_PROTECTED_LABEL}\` after this comment: one added before it is not taken as an approval of a change it had not been shown. ` +
       `**To decline it**, do nothing: adding \`${trigger}\` without \`${ALLOW_PROTECTED_LABEL}\` runs the agent again, which deletes this change, and a protected change it makes is staged in its place.`,
@@ -270,13 +271,6 @@ export const stagedSection = ({ reason, staged, trigger, then, compare }: Staged
     stagedMark(staged.sha),
   ];
   return lines.join("\n");
-};
-
-/** `body` in a fence no line of it can close: one backtick longer than its longest run of them. */
-const fenced = (body: string, info: string): string => {
-  const longest = Math.max(0, ...[...body.matchAll(/`+/g)].map((run) => run[0].length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}${info}\n${body.replace(/\n$/, "")}\n${fence}`;
 };
 
 /** What the gate found of a staged change on an item carrying `agent:allow-protected`. */

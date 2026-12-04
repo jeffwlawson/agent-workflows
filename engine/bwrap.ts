@@ -225,6 +225,12 @@ export const bwrap = (settings: BwrapSettings) => {
         if (!/^[\w-]+\.jsonl$/.test(file)) continue;
         await mkdir(hostDir, { recursive: true });
         await cp(path.join(from, dir, file), path.join(hostDir, file));
+        // A session's subagents write transcripts of their own, under
+        // `<id>/subagents/`, which the usage ledger reads beside it (#649).
+        const subagents = path.join(from, dir, path.basename(file, ".jsonl"), "subagents");
+        if (existsSync(subagents)) {
+          await cp(subagents, path.join(hostDir, path.basename(file, ".jsonl"), "subagents"), { recursive: true });
+        }
       }
     }
   };

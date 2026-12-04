@@ -11,6 +11,7 @@ import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { BLOCKED_LABEL, IMPLEMENT_LABEL, withoutStagedSection } from "../../shared/record.js";
 import { UNSTAGED_STOP } from "../../shared/staging.js";
+import { MAX_BACKTICK_RUN } from "../../shared/fence.js";
 import { ignoredNote, rescueHowTo } from "../../shared/rescue.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
@@ -1076,6 +1077,17 @@ describe("implement:conclude shows a staged protected change", () => {
     await run(stopped());
 
     expect(comment()).toContain("````diff\n+run: echo ```x```\n````");
+  });
+
+  // GitHub mishandles a fence of 256 backticks or more (#835).
+  it("caps a diff's run of backticks, so its fence stays at most one longer than the cap", async () => {
+    staging({ diff: `+${"`".repeat(300)}\n` });
+
+    await run(stopped());
+
+    const fence = "`".repeat(MAX_BACKTICK_RUN + 1);
+    expect(comment()).toContain(`${fence}diff\n+${"`".repeat(MAX_BACKTICK_RUN)} (100 more backticks removed)\n${fence}`);
+    expect(Math.max(...[...comment().matchAll(/`+/g)].map(([found]) => found.length))).toBe(MAX_BACKTICK_RUN + 1);
   });
 
   it("refuses a staged record naming another item's ref, posting the reason without it", async () => {

@@ -4759,6 +4759,14 @@ describe("the repository variables a runner reads, on the service", () => {
     expect([...REPOSITORY_VARIABLES]).toEqual(expect.arrayContaining(reads(runner)));
   });
 
+  // The worker spreads the job's variables over a runner's environment, so a
+  // repository variable named as one the service sets would override it (#663).
+  it("carries no variable named as one the service sets for the sandbox", () => {
+    for (const name of ["AGENT_LOOP_LOGINS", "CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"]) {
+      expect(REPOSITORY_VARIABLES as readonly string[]).not.toContain(name);
+    }
+  });
+
   it("starts the review's runner with AGENT_EFFORT_REVIEW where the repository sets it", async () => {
     const s = setup();
     await runJob({ ...JOB, variables: { ...JOB.variables, AGENT_EFFORT_REVIEW: "low" } }, s.edges);

@@ -234,6 +234,26 @@ describe("the session, between a runner's two passes", () => {
       fs.rmSync(src, { recursive: true, force: true });
     }
   });
+
+  it("brings a session's subagent transcripts to the host beside it, where the usage ledger reads them (#649)", async () => {
+    const sessions = provider();
+    const src = fs.mkdtempSync(path.join(os.tmpdir(), "bwrap-test-src-"));
+    try {
+      fs.mkdirSync(path.join(src, "-home-agent-workspace", "s-2", "subagents"), { recursive: true });
+      fs.writeFileSync(path.join(src, "-home-agent-workspace", "s-2.jsonl"), "{}\n");
+      fs.writeFileSync(path.join(src, "-home-agent-workspace", "s-2", "subagents", "agent-a1.jsonl"), "{\"sub\":1}\n");
+
+      const first = await sessions.create({ env: {} });
+      await first.copyIn(src, "/home/agent/.claude/projects");
+      await first.close();
+
+      const encoded = repo.replace(/[\\/]/g, "-");
+      const kept = path.join(home, ".claude", "projects", encoded, "s-2", "subagents", "agent-a1.jsonl");
+      expect(fs.readFileSync(kept, "utf8")).toBe("{\"sub\":1}\n");
+    } finally {
+      fs.rmSync(src, { recursive: true, force: true });
+    }
+  });
 });
 
 /**

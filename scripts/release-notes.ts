@@ -59,7 +59,7 @@ interface Trailer {
   readonly pr: string | undefined;
 }
 
-/** Every trailer in `git log --format=LOG_FORMAT` text, in log order. */
+/** Every trailer in `git log --format=LOG_FORMAT` text, in log order: oldest first, as `rangeOf` reads it. */
 const trailers = (log: string): readonly Trailer[] => {
   const found: Trailer[] = [];
   for (const record of log.split("\x1e")) {
@@ -75,6 +75,22 @@ const trailers = (log: string): readonly Trailer[] => {
 };
 
 /**
+ * A code span, or a mention as `shared/clean.ts` reads one: `@` and a login,
+ * or `@org/team`, where no letter, digit or `/` comes right before it.
+ */
+const SPAN_OR_MENTION = /(`[^`\n]*`)|(?<![\p{L}\p{N}/])@([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][\w-]*)?)/giu;
+
+/**
+ * A trailer's text with each mention broken as `shared/clean.ts` breaks one, a
+ * zero-width joiner after its `@`, so the Release body notifies nobody (#682).
+ * A mention in a code span notifies nobody already and is left as written, so
+ * a command quoted there copies whole. Inlined rather than imported: this
+ * script runs from source.
+ */
+const unmentioned = (text: string): string =>
+  text.replace(SPAN_OR_MENTION, (match, span: string | undefined, name: string) => (span === undefined ? `@\u200D${name}` : match));
+
+/**
  * The section, from `git log --format=LOG_FORMAT` text, or from `undefined`
  * where there is no earlier tag to read a range from.
  */
@@ -82,7 +98,7 @@ export const adopterActionSection = (log: string | undefined): string => {
   const heading = "## Adopter action\n\n";
   if (log === undefined) return `${heading}${NO_EARLIER_RELEASE}\n`;
 
-  const items = trailers(log).map(({ sentence, sha, pr }) => `- ${sentence} (${pr === undefined ? sha : `${sha}, #${pr}`})`);
+  const items = trailers(log).map(({ sentence, sha, pr }) => `- ${unmentioned(sentence)} (${pr === undefined ? sha : `${sha}, #${pr}`})`);
   return `${heading}${items.length === 0 ? NO_ACTION : items.join("\n")}\n`;
 };
 
@@ -161,13 +177,16 @@ export const releaseManifest = (version: string, ranges: readonly ReleaseRange[]
 /** The whole Release body. */
 export const releaseNotes = (log: string | undefined): string => `${INSTALL}\n\n${adopterActionSection(log)}`;
 
+// In the C locale, so `previousTag` can tell git's "no names found" by its words.
 const git = (args: readonly string[]): string =>
-  execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } });
 
 /**
- * The nearest `v*` tag reachable from `tag`'s parent, or `undefined` where there
- * is none: the first release, or a tag on a root commit. A `tag` git does not
- * know is an error, never "no earlier release".
+ * The nearest release tag, `v*` but not a pre-release `v*-*`, reachable from
+ * `tag`'s parent, or `undefined` where there is none: the first release, or a
+ * tag on a root commit. A `tag` git does not know is an error, never "no
+ * earlier release", and so is any other failure of `git describe` than its
+ * finding no tag to describe with (#682).
  */
 const previousTag = (tag: string): string | undefined => {
   try {
@@ -177,16 +196,24 @@ const previousTag = (tag: string): string | undefined => {
     process.exit(1);
   }
   try {
-    return git(["describe", "--tags", "--abbrev=0", "--match", "v*", `${tag}^`]).trim() || undefined;
+    git(["rev-parse", "--verify", "--quiet", `${tag}^`]);
   } catch {
-    return undefined;
+    return undefined; // a root commit, which has no parent to describe from
+  }
+  try {
+    return git(["describe", "--tags", "--abbrev=0", "--match", "v*", "--exclude", "v*-*", `${tag}^`]).trim() || undefined;
+  } catch (error) {
+    const stderr = String((error as { stderr?: unknown }).stderr ?? "");
+    if (/No names found|No tags can describe/.test(stderr)) return undefined;
+    console.error(`::error::The release before ${tag} could not be read, so there is no range to read the Release's adopter actions from: ${stderr.trim() || String(error)}`);
+    process.exit(1);
   }
 };
 
 /** One release's range, read from this checkout's history. */
 const rangeOf = (tag: string): ReleaseRange => {
   const previous = previousTag(tag);
-  const log = previous === undefined ? undefined : git(["log", `--format=${LOG_FORMAT}`, `${previous}..${tag}`]);
+  const log = previous === undefined ? undefined : git(["log", "--reverse", `--format=${LOG_FORMAT}`, `${previous}..${tag}`]);
   return { tag, previous, log };
 };
 

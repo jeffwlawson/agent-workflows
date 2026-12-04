@@ -127,6 +127,8 @@ qualifying for a workflow file the branch itself adds. The decision above is unc
   stages for a person's approval.
 - A **fork's pull request** gets no secrets, so a workflow it adds cannot post as any account but
   `github-actions[bot]`.
-- **Anyone who can push a branch to the repository could already merge**: the write access that
-  lets them add the workflow lets them merge directly, so an arm they forge gives them nothing they
-  did not have.
+- **Anyone who can push a branch to the repository gains no merge from a forged arm**. Where branch
+  protection requires a review, the arm still could not merge past it, since GitHub enforces the
+  protection on every merge, whoever asks. Where it does not, the write access that lets them add
+  the workflow already lets them merge directly, so an arm they forge gives them nothing they did
+  not have.

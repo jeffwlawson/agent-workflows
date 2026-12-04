@@ -27,6 +27,7 @@ import { readFixDiff, renderFixDiffScope } from "./fix-diff.js";
 import { firstLine, readPrdBranch } from "../shared/prd-round.js";
 import { fixHeader, fixScope, readRoundRecord, roundCounts } from "../shared/round-header.js";
 import { rescueRef, resumeFromRescue, resumeSection } from "../shared/rescue.js";
+import { prdBranchParent } from "../shared/record.js";
 import type { SliceRanges } from "../shared/slice-ranges.js";
 
 const INPUTS = readInputs(RUNNERS["fix"].inputs);
@@ -58,7 +59,7 @@ const RESCUE_REF = INPUTS.RESCUE_REF;
  */
 const readFixHeader = (): string | undefined => {
   try {
-    const parent = /^agent\/prd-(\d+)-/.exec(BRANCH)?.[1];
+    const parent = prdBranchParent(BRANCH)?.toString();
     const record = readRoundRecord(INPUTS.GH_REPO, PR_NUMBER);
     // A PRD branch that cannot be read leaves the reviews' own headers to
     // place this run, which they do for every review that carries one.

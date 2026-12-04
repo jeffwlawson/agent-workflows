@@ -1499,8 +1499,9 @@ earlier run of this PRD left commits on `RESCUE_REF`, that ref fetched to
 >   spells it, the name `implement-prd.yml` gives it.
 > - **`RUN_URL` is the App's own page with the job's id in its fragment**,
 >   `https://github.com/apps/<slug>#job-<id>`, as for implement (§6).
->   `GITHUB_SERVER_URL` and `GITHUB_REPOSITORY` are unset, so the approved slice's note names its
->   head unlinked and the progress list links no diffs.
+>   `GITHUB_SERVER_URL` is `https://github.com`, the only server the service talks to, and
+>   `GITHUB_REPOSITORY` the job's repository, so the approved slice's note links its head and the
+>   progress list links the diffs (#972).
 > - **The time limits are the jobs'.** `implement-prd:gate` gets the gate job's 10 minutes, the
 >   catch-up's checkout and `implement-prd:catch-up` share the catch-up job's 10. The agent's job's
 >   steps share `AGENT_TIMEOUT_MINUTES` (30 where unset or not a positive integer), and one still
@@ -2352,8 +2353,11 @@ text, and `review:publish` and `review:advance` write every final string from th
 >
 > - **`SELF_CHECK` is `review`.** The service has no check of its own on the pull request to leave
 >   out, so it names the review job's id, which the command leaves out already.
-> - **No run link.** There is no Actions run, so `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and
->   `GITHUB_RUN_ID` are unset, and so is `SELF_RUN_ID`.
+> - **No run link.** There is no Actions run, so `GITHUB_RUN_ID` is unset, and so is
+>   `SELF_RUN_ID`: `workflowRunUrl` renders no link where it is empty, rather than a dead one.
+>   `GITHUB_SERVER_URL` is `https://github.com`, the only server the service talks to, and
+>   `GITHUB_REPOSITORY` the job's repository, so the links that need only those two, such as a
+>   minor finding's link to the reviewed commit, work (#972).
 > - **The download is a success** wherever the review finished: the hand-over is on the worker's
 >   disk, and there is nothing to fetch.
 > - **The time limits are the jobs'.** The gate, the checkout, the budget, the setup, the CI wait
@@ -3079,7 +3083,9 @@ diffing, which the orchestrator prepares, and `RESCUE_REF` fetched to
 >   missing repository rather than the checkout. The service names the cause instead, as every
 >   run function with a checkout before publish does.
 > - **No run link, and the download is a success** wherever the agent's job ran: the hand-over is
->   on the worker's disk. `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` are unset.
+>   on the worker's disk. `GITHUB_RUN_ID` is unset, since there is no Actions run to link to;
+>   `GITHUB_SERVER_URL` is `https://github.com` and `GITHUB_REPOSITORY` the job's repository, so a
+>   parked round's status line links its replies and a rescue's diff is linked (#972).
 > - **The mint is the `push` token's.** One not granted is `MINT_OUTCOME` `failure`, and nothing is
 >   published; `fix:conclude` is then handed a `write` token, since a second `push` would be refused
 >   as the first was, and uses it for its comment and labels alone: told the mint failed, it
@@ -3638,7 +3644,9 @@ neither.
 >   missing repository rather than the checkout. The service names the cause instead, as every
 >   run function with a checkout before publish does.
 > - **No run link, and the download is a success** wherever the agent's job ran: the hand-over is
->   on the worker's disk. `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` are unset.
+>   on the worker's disk. `GITHUB_RUN_ID` is unset, since there is no Actions run to link to;
+>   `GITHUB_SERVER_URL` is `https://github.com` and `GITHUB_REPOSITORY` the job's repository, so
+>   the links that need only those two work (#972).
 > - **The mint is the `push` token's.** One not granted is `MINT_OUTCOME` `failure`, and nothing is
 >   published; `update-branch:conclude` is then handed a `write` token, enough for its comment and
 >   labels. An undecided gate, one that failed or timed out before it decided, is not a refusal:
@@ -4480,7 +4488,8 @@ no fresh merge-check, since the head is the armed commit plus clean merges of th
 > the gate's where that is refused, and `merge:conclude`, told `JOB_STATUS` from how the gate and
 > publish ended, `TIMED_OUT`, and `TIMEOUT_MINUTES` 20. A `push` token refused is a failure, with
 > its reason in publish's directory. No `MINT_OUTCOME`, since there is no mint of Actions' kind, and
-> no run link: `merge:conclude` declares none the service has. The gate and publish share the job's
+> no run link: `GITHUB_RUN_ID` is unset, since there is no Actions run, though `merge:conclude` is
+> told `GITHUB_SERVER_URL` and `GITHUB_REPOSITORY` as every phase that declares them is (#972). The gate and publish share the job's
 > time limit, `merge.yml`'s `timeout-minutes`, 20, and conclude gets as many of its own. Where no
 > first token is granted nothing runs, the label stays on, and the worker's log says why. Every
 > write is the App's, so the refusal, disarm and waiting comments, which Actions posts with the

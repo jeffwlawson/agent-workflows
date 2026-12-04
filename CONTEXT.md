@@ -74,6 +74,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Base-controlled | `pull_request_target` reads workflow YAML from the default branch while checking out the PR head. | `@main` in a `uses:` | [Base-controlled](#base-controlled-and-what-that-now-depends-on) |
 | Pin | The version in the YAML that takes the reusable and the package from one release. | | [The version pin](#the-version-pin-keeps-two-halves-in-step) |
 | `self-check`, rescue ref | Two invariants nothing fails on: the job id the CI wait excludes, and the ref a stopped run's commits are kept on. | | [Invariants with no runtime symptom](#invariants-with-no-runtime-symptom) |
+| Coding standards | The judgement calls no check enforces, in a repository's root `CODING_STANDARDS.md`: read by the review from the base branch, and by a writer only where the repository's `CLAUDE.md` points to it. | style guide; lint rules (a mechanical rule is a check); `REVIEW.md` (how the review behaves) | [The trust boundary](#the-trust-boundary) |
 | Domain model | This file, which every runner prompt reads by name; the prompts themselves name no domain. | `GLOSSARY.md` | [The prompts name no domain](#the-prompts-name-no-domain) |
 
 ## What this is
@@ -947,6 +948,11 @@ repo: it runs with repo secrets and write access. Three things close it, and non
    open decision at #68; the second half of the gate, the workflow-bot login, is transitively
    write-gated and is the stronger of the two.
 3. **The pin** — see below.
+
+The rules a review grades by are read from the base branch, never from the pull request's checkout
+(`review/base-rules.ts`): the root `REVIEW.md` and **coding standards** (`CODING_STANDARDS.md`),
+and the base's copy of any `CLAUDE.md` the pull request changes. A pull request that edits one is
+a change under review, not an instruction to its own reviewer.
 
 ### The agent's own runner
 

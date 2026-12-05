@@ -232,9 +232,9 @@ export const readReviewHistory = (
  * (#202, PRD #200 decision 5), for `deriveVerdict`'s early stop, or `undefined`
  * where this review follows no fix round.
  *
- * **Given** is every finding open when this review started, by id: the fix run
- * is shown every open thread, so what is open now is what it was asked to
- * address. **Closed** is those of them this review closed, whatever closed them:
+ * **Given** is every finding open when this review started, by id, bar a
+ * maintainer-only one (below): the fix run is shown every other open thread,
+ * so what is open now is what it was asked to address. **Closed** is those of them this review closed, whatever closed them:
  * verified fixed, or declined by a maintainer, which is a human moving the pull
  * request on. Matched by the ids the workflow wrote, never by text or by count,
  * so a finding that returns reworded is not progress and a new one this review

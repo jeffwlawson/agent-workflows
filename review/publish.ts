@@ -192,8 +192,13 @@ export const publish = async (
   });
   // What `review:conclude` reads after this, written the moment the review
   // is posted, so a later failure here still leaves it: the URL, and the
-  // header's data, which its stop comment opens with (#425).
-  io.outputs.writeJson("published.json", { reviewUrl: url, ...(header === undefined ? {} : { header }) });
+  // header's data, which its stop comment opens with (#425), and whether
+  // every open finding is maintainer-only (#974), where it posts none.
+  io.outputs.writeJson("published.json", {
+    reviewUrl: url,
+    ...(header === undefined ? {} : { header }),
+    ...(body.maintainerOnly === true ? { maintainerOnly: true } : {}),
+  });
   console.log(`Posted the review on ${reviewed}: ${url}`);
 
   // The marker for the filing half (#47): this review recorded out-of-scope

@@ -576,6 +576,21 @@ describe("parkReasonOf", () => {
     expect(parkReasonOf(deriveVerdict(open, { ...inputs, autoFix: true, unnumbered: "regular pr" }))).toBeUndefined();
     expect(parkReasonOf({ ...VERDICTS["changes recommended"], startsFixRound: true })).toBeUndefined();
   });
+
+  /**
+   * #974: every open finding maintainer-only parks as "needs you", ahead of
+   * the budget, the early stop and a round the token could start; one beside
+   * an ordinary finding is no park reason of its own.
+   */
+  it("reads needs you where every open finding is maintainer-only, whatever the budget or the last round", () => {
+    const flagged = output(["run the golden-PR evals"]);
+    for (const over of [{}, { autoFix: true }, { fixRounds: { spent: 3, budget: 3 } }, { fixRoundProgress: { given: 1, closed: 0 } }]) {
+      expect(parkReasonOf(deriveVerdict(flagged, { ...inputs, ...over, maintainerOnly: 1 }))).toBe("needs you");
+    }
+    expect(parkReasonOf(deriveVerdict(output(["run the golden-PR evals", "the guard runs late"]), { ...inputs, maintainerOnly: 1 }))).toBe(
+      "changes recommended",
+    );
+  });
 });
 
 /**

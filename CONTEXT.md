@@ -250,7 +250,8 @@ name where it does not, and checks out, waits on CI for and posts every status o
 Review adds a trigger label in two cases. The first is on the pull request (#102): the posting
 job's last step adds `agent:fix` when the verdict is *Changes recommended* and the pull request has
 automatic fix rounds left in its **fix-round budget** (#201): the repository variable
-`AGENT_MAX_FIX_ROUNDS`, default 3, `0` for none. A review whose open findings are all below the
+`AGENT_MAX_FIX_ROUNDS`, default 3, `0` for none. It adds none where every open finding is
+maintainer-only (#974, below). A review whose open findings are all below the
 repository's **fix threshold** (`AGENT_FIX_MIN_SEVERITY`, below) is an approval and starts no round at
 all, so the budget is spent only on rounds a finding at or above it asks for. **Rounds spent** are counted from the pull request
 itself: the `agent-fix-round` statuses the loop posted there, one beside each verdict that asked
@@ -352,7 +353,8 @@ authorisation rather than a run's label, armed until merged or disarmed.
 
 **The reviewer closes a finding; the fixer never does** (#109). A `fix` run replies in
 every thread it is asked about — every open one bar a thread whose close failed, which already
-carries the reply that settles it and is shown for its evidence only (#133) — and resolves none of
+carries the reply that settles it and is shown for its evidence only (#133), and bar a
+maintainer-only finding's, which it is not handed (#974) — and resolves none of
 them, and every review, after a fix round or not, takes the findings an earlier review left open, rules
 on each by the id the workflow wrote into it, and resolves the ones the current code settles. That is not tidiness: a resolved thread is dropped from the feedback
 the next review is handed, so while the fixer closed its own threads the one pass whose job is *did

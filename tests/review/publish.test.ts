@@ -1949,5 +1949,7 @@ describe("review:publish says a finding changed, and hands a maintainer-only rev
     const status = statuses().find((s) => s.context === VERDICT_CONTEXT);
     expect(status?.description).toBe(MAINTAINER_ONLY.description);
     expect(statuses().some((s) => s.context === FIX_ROUND_STATUS.context)).toBe(false);
+    // So `review:conclude` posts no note offering `agent:fix` beside it.
+    expect(files.get("published.json")).toMatchObject({ maintainerOnly: true });
   });
 });

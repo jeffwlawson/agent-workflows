@@ -1405,7 +1405,8 @@ Three consequences to weigh before switching it on rather than after:
 - **The loop goes round until it stops, then waits for you.** A fix round that pushed gets a
   verification review, and that review may start another round while the budget lasts and each
   round closes at least one of the findings it was given. It stops on approval, on a spent budget,
-  or on a round that made no progress, and a verdict that stopped without approval tells you why
+  on a round that made no progress, or where every open finding needs a step only you can take
+  (#974), and a verdict that stopped without approval tells you why
   and the three ways on. As a merge gate that means the failing check is a parked loop, not a
   review still in flight.
 

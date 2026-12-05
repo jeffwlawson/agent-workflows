@@ -2239,6 +2239,14 @@ token; the way on is
 `agent:fix` by hand. The line is the same either way. Off a PRD PR the budget counts every status,
 so a review asks with or without a header.
 
+Never where **every** open fix-before-merge finding is maintainer-only (#974): this review's own and
+the earlier ones it ruled `open`, each flagged because closing it needs a step only a maintainer can
+take. No round could close them, so none starts, whatever `AUTO_FIX`, the budget or the last round
+did. `deriveVerdict` checks this before the early stop and the budget, so it is no stop and nothing
+is spent; the verdict's line and status description are `MAINTAINER_ONLY`'s, asking for the step and
+`agent:review` (or a decline by reply) rather than `agent:fix`, and on a PRD PR the park reason is
+`needs you`. Where only some are flagged, the round starts and the fix run is handed the others.
+
 ### Inputs
 
 | Input | Kind | Default | What it is |
@@ -2273,12 +2281,12 @@ so a review asks with or without a header.
 |---|---|
 | `usage.json` | On every run whose agent started: what it spent, pass by pass (§2.3). |
 | `findings.json` | The findings to open a thread for: where each goes, its severity and title, the agent's text, the suggested change as code publish fences (#917), and whether an earlier review had read its code. |
-| `review_body.json` | What the body is written from: the verdict, the agent's assessment, the record's entries, the criteria and, except on a PRD PR's final review, why there are none where there are none (`criteria found`, `none in the issue`, `no linked issue` or `untrusted issue`), where they were found which text they came from (#929: the body or a comment, with its link and how many), where criteria were handed what merged since the brief (#541: the commits since its read-at commit that touched the files it names, or why the check could not run) with the review's ruling, what the review's own test run left unrun (#543: whether it ran tests, and each test or suite exercising the change it skipped for want of something in the environment, with the reason, at most 20 and how many more; absent where the review did not say), the minor findings (#616), the follow-ups, on a PRD PR the carried follow-ups this review ruled resolved (and on any pull request the carried minor findings it ruled fixed), each with its reason, and the ids of every one ruled resolved on the pull request so far (#495), both absent where there are none, and the data behind the header, the round note and the red tests, and, where a PRD PR's review with no header asked for no round it would have, that it withheld one (`unnumbered`). |
+| `review_body.json` | What the body is written from: the verdict, the agent's assessment, the record's entries, the criteria and, except on a PRD PR's final review, why there are none where there are none (`criteria found`, `none in the issue`, `no linked issue` or `untrusted issue`), where they were found which text they came from (#929: the body or a comment, with its link and how many), where criteria were handed what merged since the brief (#541: the commits since its read-at commit that touched the files it names, or why the check could not run) with the review's ruling, what the review's own test run left unrun (#543: whether it ran tests, and each test or suite exercising the change it skipped for want of something in the environment, with the reason, at most 20 and how many more; absent where the review did not say), the minor findings (#616), the follow-ups, on a PRD PR the carried follow-ups this review ruled resolved (and on any pull request the carried minor findings it ruled fixed), each with its reason, and the ids of every one ruled resolved on the pull request so far (#495), both absent where there are none, and the data behind the header, the round note and the red tests, and, where a PRD PR's review with no header asked for no round it would have, that it withheld one (`unnumbered`); `maintainerOnly`, where every open finding is maintainer-only (#974), which chooses the verdict's maintainer-only lines; `maintainerOnlyIds`, the ids of the open findings this review flagged maintainer-only, its own and the earlier ones it ruled so, which publish records in the body's `agent-maintainer-only` marker, where there is one; and `updates`, each earlier finding ruled `open` and changed, its thread and the review's line on what changed, which publish replies there, where there is one. |
 | `thread_resolutions.json` | The earlier findings this review verified, and on an all-below review the ones it recorded as minor: each thread, why it closes (`ADDRESSED`, `WONT_FIX` or `MINOR`), and the agent's note, the maintainer's reply to quote, or the threshold a minor one is below. Written on every run. |
-| `verdict.json` | The verdict's key, whether it starts a fix round, how many findings it leaves open, how many minor findings the pull request carries where it carries any (#616), and, on *changes recommended* with no round, which of #200's stops kept it from asking for one (`budget spent` or `no progress`), where one did. |
+| `verdict.json` | The verdict's key, whether it starts a fix round, how many findings it leaves open, how many minor findings the pull request carries where it carries any (#616), and, on *changes recommended* with no round, which of #200's stops kept it from asking for one (`budget spent` or `no progress`), where one did, and `maintainerOnly`, each open finding's title, where every open finding is maintainer-only (#974): no round starts and no stop applies, and the status line names them. |
 | `pr_summary.json` | Signals by existing: the title, the agent's summary, whether the round is final, and the data behind the Evidence and the Merge Danger. |
 | `park.json` | On a PRD PR: the round, the findings open before this review and, once it has ruled, its verdict, why its round parks where it does, and the findings it leaves open. Written before the work, and again once the review has ruled. |
-| `progress.json` | On a PRD PR whose branch could be read: the sub-issues, the slice ranges, whether the final review is requested, the rounds so far, the findings left open and the minor findings recorded, which the progress list and status line are rendered from. Written with `park.json`. |
+| `progress.json` | On a PRD PR whose branch could be read: the sub-issues, the slice ranges, whether the final review is requested, the rounds so far, the findings left open and the minor findings recorded, and `maintainerOnly`, each open finding's title, where every open finding is maintainer-only (#974), which the progress list and status line are rendered from. Written with `park.json`. |
 
 None of these files holds a marker, a status context or a commit: they carry decisions and raw
 text, and `review:publish` and `review:advance` write every final string from them.
@@ -2320,7 +2328,8 @@ text, and `review:publish` and `review:advance` write every final string from th
 > status line, and posts the verdict. `review:conclude` then ends the run however it ended: the
 > refusal's note, or the error verdict and the failure comment, or the ready mark and, where a
 > review recommending changes asked for no round because of a stop or a count that could not be
-> read, a top-level comment saying no automatic fix round is starting, why, and the ways on;
+> read (but not where every open finding is maintainer-only, #974), a top-level comment saying no
+> automatic fix round is starting, why, and the ways on;
 > `agent:review` off; and the hand-off, `agent:review` again where the head moved, else `agent:fix` where the
 > review asked for a fix round. A glue step copies its `ended.json` into the job's outputs, and the
 > job keeps both commands' write logs as one artifact. On a PRD PR an advance job follows, which
@@ -2697,7 +2706,8 @@ summary and status line and posts the verdict, from the runner's hand-over, whic
 checks in full before its first write. It runs no model, so it needs no `claude` and no checkout.
 It writes every final string itself: the body and its groups, each thread's body, the three closing
 replies (`ADDRESSED`, `WONT_FIX`, and `MINOR`, #616, which names the threshold the finding is below and
-is sent to GitHub as `WONT_FIX`), the summary block with its Evidence and Merge Danger, the status line and every marker in
+is sent to GitHub as `WONT_FIX`), the "Updated, still open" reply on the thread of an earlier finding
+ruled `open` and changed (#974), the summary block with its Evidence and Merge Danger, the status line and every marker in
 them, holding the body to GitHub's limit and shedding in a fixed order down to cutting
 out-of-scope follow-ups, never a minor finding or a moved one. Each commit status's context, state and description are its own, chosen
 by the verdict's key and cause, and on *changes recommended* by whether every open finding is
@@ -2741,7 +2751,7 @@ run's, and the command goes on with its URL.
 
 | Output | When it is written |
 |---|---|
-| `published.json` | The posted review's URL, `reviewUrl`, written the moment the review is posted, and `header`, its round header's scope and number, where the review has one. |
+| `published.json` | The posted review's URL, `reviewUrl`, written the moment the review is posted, `header`, its round header's scope and number, where the review has one, and `maintainerOnly`, `true` where every open finding is maintainer-only (#974), so `review:conclude` posts no stop comment. |
 | `write_log.jsonl` | Every write as it lands, one JSON line each, and a last line for how the command ended. A write's line lists its GitHub calls, each `<call> ok`, `<call> expected: <reason>` for a refusal the write accepts (`label not present`), or `<call> <status> <reason>` with GitHub's own `message`; a `failed` or `partial` write also keeps GitHub's answer, capped, as `response`. Not written where it wrote nothing. |
 
 **`doctor` cannot check this.** These tables are the command's, for the reason §6 gives.
@@ -2809,6 +2819,9 @@ spent, the pull request's, or on a PRD PR the slice's or the final review's, wit
 not be counted. Then the ways on: `agent:fix` for another round; reply to a finding to decline it,
 then `agent:review`; and for a spent budget, raise `AGENT_MAX_FIX_ROUNDS`. Nothing on a budget of
 0, and nothing with neither the App nor `AGENT_PAT` and no `STOP`: no automatic round was possible.
+Nothing either where `published.json` says every open finding is maintainer-only (#974), whatever
+`FIX_ROUNDS_SPENT` holds: no round could close them, and the review's own line already asks for the
+step and `agent:review`, where this comment would offer `agent:fix`.
 It carries no marker. It is posted whether or not the head moved, and on a PRD PR it adds to the
 park comment `review:advance` posts on the parent.
 
@@ -2958,7 +2971,10 @@ Trigger label: `agent:fix`, on a pull request. `doctor` checks that the label ex
 
 Acts on review feedback as commits on the pull request's branch, and writes the replies for a
 posting step. The agent's brief has a section per surface it acts on: the review summaries, the
-unresolved threads (`INLINE_COMMENTS`, each one owed an outcome), the conversation, and since #616
+unresolved threads (`INLINE_COMMENTS`, each one owed an outcome), less the thread of each finding
+the newest review body by an account in `AGENT_LOOP_LOGINS` records as maintainer-only (#974), which
+no fix round can close, so it is neither shown nor among the thread ids a reply may name; the
+conversation, and since #616
 the **minor findings** (`# MINOR FINDINGS`), the entries of kind `minor` in the newest review's
 follow-ups payload, each with its id, severity, location, title and body. A minor finding has no
 thread, so no outcome is owed on it: in a round a finding at or above the threshold started the

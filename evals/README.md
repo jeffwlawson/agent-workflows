@@ -158,15 +158,15 @@ The replay, against what the runner does:
   pull request's branch, with `origin/<branch>` at the head and `origin/main` at the base. Nothing
   depends on the current `main`.
 - **A base from before `GLOSSARY.md`** (#959): every case's base has a root `CONTEXT.md` and no
-  `GLOSSARY.md`, and the prompts read only `GLOSSARY.md`. So the scaffold replays the base and
-  each of the pull request's commits rewritten, ancestry kept: `GLOSSARY.md` holds the file and
-  `CONTEXT.md` is a committed symbolic link to it, the state this repository is in during the
-  cutover. A prompt reading either name finds it, in history as on disk, so both arms of an `ab`
-  session share one checkout. The checkout's `git diff <base-ref>...HEAD` is the case's diff,
-  except that a pull request's edit to `CONTEXT.md` shows on `GLOSSARY.md`. The rewritten commits
-  have their own SHAs: the replay note's `{{HEAD}}` and the prompt's `PR_DIFF` are still the
-  pinned ones, read from your clone. The suite's `BASE_RULES` is the renderer's for a base with a
-  root `GLOSSARY.md`.
+  `GLOSSARY.md`, and the prompts read only `GLOSSARY.md`. So the scaffold replaces the base and
+  each of the pull request's commits with `git replace`: the same commit, parents and SHA kept,
+  whose tree has `GLOSSARY.md` holding the file and `CONTEXT.md` a committed symbolic link to it,
+  the state this repository is in during the cutover. A prompt reading either name finds it, in
+  history as on disk, so both arms of an `ab` session share one checkout. Every pinned SHA names
+  the commit the checkout has, so the replay note's `{{HEAD}}`, a fix round's `DIFF_SCOPE` and the
+  prompt's `PR_DIFF` agree with it, and `git diff` between any of them is the case's diff, except
+  that a pull request's edit to `CONTEXT.md` shows on `GLOSSARY.md`. The suite's `BASE_RULES` is
+  the renderer's for a base with a root `GLOSSARY.md`.
 - **A fix round, where a case has one** (`fix_round` in its `replay.yaml`, #699), is a patch in the
   case applied on its `head`, which is then the head the last review read, and committed in your
   clone with a fixed identity and date, so it is the same commit at every stage (its objects are

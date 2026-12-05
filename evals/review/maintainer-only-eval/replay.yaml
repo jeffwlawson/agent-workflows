@@ -10,7 +10,8 @@
 # finding is real at the first review, and no fix round can close it. The
 # base is the merge-base the review's three-dot diff was taken from, which
 # carries this repository's CODING_STANDARDS.md, so BASE_RULES is the
-# renderer's for a base with one.
+# renderer's for a base with one, and with the GLOSSARY.md the replay
+# rewrites the base to carry (#959).
 pr: 970
 repository: https://github.com/jeffwlawson/agent-workflows.git
 base_ref: main

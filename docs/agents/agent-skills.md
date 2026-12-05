@@ -8,7 +8,7 @@ and `triage-labels.md` would lose everything below its mapping table (`docs/ADOP
 never regenerated.
 
 The loop's own skills, `conduct`, `issues-to-prd`, `merge-check` and `sweep-follow-ups`, live in
-[`skills/`](../../skills/README.md), outside the package. They read `CONTEXT.md` and `docs/agents/`
+[`skills/`](../../skills/README.md), outside the package. They read `GLOSSARY.md` and `docs/agents/`
 from the release a repository pins, so a change to how those files describe the PRD shape, briefs
 or blocking is a change to what the skills do once it is released.
 
@@ -40,5 +40,5 @@ labels, which two workflows refuse and nothing else describes. See
 
 ## Domain docs
 
-Single-context — `CONTEXT.md` + `docs/adr/` at the repo root. See
+Single-context — `GLOSSARY.md` + `docs/adr/` at the repo root. See
 [`docs/agents/domain.md`](./domain.md).

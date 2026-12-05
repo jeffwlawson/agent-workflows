@@ -25,8 +25,8 @@ a second task list.
 
 # CONTEXT
 
-Read `CONTEXT.md` before changing code, and reason from it, not from what the code appears to do.
-In `CONTEXT.md`, read the `## Glossary` at the top first, then only the sections below it that
+Read `GLOSSARY.md` before changing code, and reason from it, not from what the code appears to do.
+In `GLOSSARY.md`, read the `## Glossary` at the top first, then only the sections below it that
 the change touches; where it has no glossary, read it whole.
 
 `CLAUDE.md` is already in your context; do not read it again. It is the rules to follow: the

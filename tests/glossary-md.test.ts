@@ -3,15 +3,15 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * Every runner prompt sends its agent to `CONTEXT.md`, which runs to hundreds
+ * Every runner prompt sends its agent to `GLOSSARY.md`, which runs to hundreds
  * of lines and is read before any work on every run (#640). So it opens with a
  * glossary, and the prompts read that first and a section further down only
  * where the change touches it. A glossary is only a way in if every link in it
  * lands: a term whose anchor names no heading sends the agent to read the whole
  * file looking for it, or to read nothing.
  */
-const CONTEXT_MD = fs.readFileSync("CONTEXT.md", "utf8");
-const lines = CONTEXT_MD.split("\n");
+const GLOSSARY_MD = fs.readFileSync("GLOSSARY.md", "utf8");
+const lines = GLOSSARY_MD.split("\n");
 
 /** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens, a repeat numbered. */
 const anchors = (text: readonly string[]): ReadonlySet<string> => {
@@ -48,7 +48,7 @@ const rows = glossary
       .map((cell) => cell.trim()),
   );
 
-describe("CONTEXT.md opens with a glossary", () => {
+describe("GLOSSARY.md opens with a glossary", () => {
   it("has a Glossary section, and it is the first one", () => {
     expect(start).toBeGreaterThan(-1);
     expect(lines.find((line) => /^## /.test(line))).toBe("## Glossary");
@@ -107,13 +107,27 @@ describe("CONTEXT.md opens with a glossary", () => {
 
 /**
  * `docs/agents/domain.md` is what the engineering skills read for how to use
- * `CONTEXT.md`, and it promised "avoid" lists before the file had any.
+ * `GLOSSARY.md`, and it promised "avoid" lists before the file had any.
  */
 describe("docs/agents/domain.md describes the glossary", () => {
   const domain = fs.readFileSync(path.join("docs", "agents", "domain.md"), "utf8").replace(/\s+/g, " ");
 
-  it("names the glossary at the top of CONTEXT.md and its Avoid column", () => {
+  it("names the glossary at the top of GLOSSARY.md and its Avoid column", () => {
     expect(domain).toContain("`## Glossary`");
     expect(domain).toContain("*Avoid*");
+  });
+});
+
+/**
+ * This repository bridges the rename (#959): the loop it runs is the last
+ * release (ADR 0010), which reads `CONTEXT.md`, until its callers' pin moves.
+ * So `GLOSSARY.md` is the file, and `CONTEXT.md` a link to it, which #983
+ * deletes once the pin moves.
+ */
+describe("the domain model's cutover", () => {
+  it("has GLOSSARY.md as a file and CONTEXT.md as a link to it", () => {
+    expect(fs.lstatSync("GLOSSARY.md").isFile()).toBe(true);
+    expect(fs.lstatSync("CONTEXT.md").isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync("CONTEXT.md")).toBe("GLOSSARY.md");
   });
 });

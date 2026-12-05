@@ -114,7 +114,7 @@ each. A row that is a **warning** instead — printed, exit 0 — says so where 
 | on a **public** repository, an active Actions policy allows `pull_request_target` for every caller that runs on it; silent on a private or internal one, and a warning where the policies or the visibility could not be read | [On a public repository, `pull_request_target` stops running](#on-a-public-repository-pull_request_target-stops-running): from 2026-11-02 a label is added and no run starts |
 | how many releases each pin is behind | *Keeping the pins fresh* — a report, not a failure |
 | `AGENT_ORCHESTRATOR` is unset or `service`: any other value is an error, and a variable it could not read a warning, never a pass. With `service`, the checks in §2e replace every other row but the domain model's below, a caller pinned before `v0.8.3` among them | §2e: a typo in the opt-in leaves Actions serving the repository and the service refusing it, with nothing saying why |
-| the domain model is `CONTEXT.md` at the repository root, on either orchestrator: a `GLOSSARY.md` or `GLOSSARY-MAP.md` there and no `CONTEXT.md` is an error, with the `git mv` that fixes it; one beside `CONTEXT.md` is a note; a root it could not list is a warning, never a pass. Neither file is silent | §6, `CONTEXT.md`: the prompts read the domain model by name and a missing file reads as an empty one, so after upstream's rename to `GLOSSARY.md` every agent runs on no domain model and nothing says so |
+| the domain model is `GLOSSARY.md` at the repository root, on either orchestrator: a `CONTEXT.md` there and no `GLOSSARY.md` is an error, with the `git mv` that fixes it; a `CONTEXT.md` beside it that is a separate file is an error, and one that is a symbolic link to it is silent; a `GLOSSARY-MAP.md` and no `GLOSSARY.md` is a note; a root it could not list is a warning, never a pass. Neither file is silent | §6, `GLOSSARY.md`: the prompts read the domain model by that name only, and a missing file reads as an empty one, so a repository still on `CONTEXT.md` runs every agent on no domain model and nothing says so |
 
 The rows it cannot have are
 [A label set when the issue is *created* fires no `labeled` event](#a-label-set-when-the-issue-is-created-fires-no-labeled-event)
@@ -2096,7 +2096,7 @@ next person does not go looking for it.
 | Default branch is `main` | `default-branch`, on every caller that takes inputs | It means two different things by event, and both are right. On `review`, `fix` and `update-branch` the base comes from the pull request (jeffwlawson/winget-manifest-lint#71, jeffwlawson/winget-manifest-lint#100) and this is only the fallback for an event carrying none — which never happens on a real PR, but degrades *silently* when it does. On the two `implement` workflows there is no event field to read: an `issues` event says nothing about branches, so this **is** the branch they cut from and open the PR against. It reaches the runners as `BASE_REF` too, so the prompts name a branch that exists (jeffwlawson/winget-manifest-lint#98) — `implement/implement.ts` used to count commits against a literal `main`, which was the one site here that *hard-errored* rather than misbehaving quietly |
 | `npm ci` and `.nvmrc` | `setup` and `node-version-file`, on the same set | the whole toolchain assumption, and both are skippable: pass `''` and a repo whose toolchain is not Node still gets the loop, running on the Node the runner package requires. **A `mise.toml` (or `.mise.toml`) at the repository's root now works on both orchestrators**: on Actions every reusable that runs `setup` installs what it asks for with `jdx/mise-action`, at the box's mise version, before `setup`, and skips the `node-version-file` step where it did; the service installs from the same file. So a Python repository writes `[tools]`, say `python = "3.12"`, beside its own `setup`. `node-version-file: ''` is still the way to skip the Node step in a repository without one. The filing caller is outside this row rather than exempt from it — it declares no inputs, because it checks nothing out and has no toolchain to configure. Only `npm install -g @anthropic-ai/claude-code` is unconditional, and that is the agent's own runtime rather than yours |
 | The gate command (`npm run verify` here) | not an input, and not a coupling | each prompt says to run "the verify command `CLAUDE.md` names", so writing your gate down once in `CLAUDE.md` (§6) is the whole of it. It cannot become an input: `runWithExtraction` drops prompt arguments before the extraction pass, so a placeholder would reach one prompt literal |
-| `CONTEXT.md` and `CLAUDE.md` exist | still yours to write | see §6. This is the coupling the others turned into — a de-domained prompt makes it total rather than partial |
+| `GLOSSARY.md` and `CLAUDE.md` exist | still yours to write | see §6. This is the coupling the others turned into — a de-domained prompt makes it total rather than partial |
 | Project domain | **not a coupling** (jeffwlawson/winget-manifest-lint#95) | the prompts name no domain of their own. A test walks every prompt and runner file and fails on any adopting repo's vocabulary, so it stays that way |
 | Sub-issues are created blockers-first | **not an input, by design** | `agent-implement-prd` walks sub-issues in **API order**, so whatever publishes them owns the topological sort. It reads the "blocked by" links once, before the first slice, and refuses a list whose order contradicts them, or a sub-issue blocked from outside the PRD, naming the links to fix; it never reorders. The publishing side is `docs/agents/ticket-shape.md` — including the repair, which reorders the parent's list rather than recreating the slice |
 
@@ -2119,7 +2119,7 @@ jeffwlawson/winget-manifest-lint#98 it fails the run with a message naming the i
 that a review silently diffing against the wrong branch is worse than a run that stops and says so.
 
 This table used to be the longest section in the file, and the work did not disappear — it moved to
-§6, where it belongs. An agent is only as good as the `CONTEXT.md` and `CLAUDE.md` it is pointed at,
+§6, where it belongs. An agent is only as good as the `GLOSSARY.md` and `CLAUDE.md` it is pointed at,
 and every coupling turned into an input is one less place to look when the output is wrong.
 
 ---
@@ -2129,13 +2129,17 @@ and every coupling turned into an input is one less place to look when the outpu
 Two documents do most of the work, and skipping them is the difference between an agent that stays
 inside your architecture and one that invents a new one per issue.
 
-- **`CONTEXT.md`** — the domain model. Not API docs; the *concepts*, their relationships, and the
-  seams between them. In this repo it earned its cost immediately: an agent implementing a
-  cross-file rule deferred part of the job to a sibling rule it could not see, reasoning purely from
-  the domain model, and documented the boundary for whoever picked up the sibling. Keep that name:
-  the loop's prompts read `CONTEXT.md` by name, so renaming it to `GLOSSARY.md`, as Matt Pocock's
-  setup skill now offers to, leaves them reading nothing, silently; `doctor` fails a checkout in
-  that state.
+- **`GLOSSARY.md`** — the domain model, at the root. Not API docs; the *concepts*, their
+  relationships, and the seams between them. In this repo it earned its cost immediately: an agent
+  implementing a cross-file rule deferred part of the job to a sibling rule it could not see,
+  reasoning purely from the domain model, and documented the boundary for whoever picked up the
+  sibling. The prompts read it by that name only, its `## Glossary` first and then the sections a
+  change touches (#959). The review reads the base branch's copy, so a pull request cannot change
+  the model it is judged against, and its edits to the file are reviewed like any other change;
+  implement, fix and update-branch read their checkout's. A `GLOSSARY-MAP.md` is not read. A
+  repository still on the old name, `CONTEXT.md`, runs `git mv CONTEXT.md GLOSSARY.md` in the pull
+  request that moves its pin to a release that reads it; `doctor` fails a checkout with a
+  `CONTEXT.md` and no `GLOSSARY.md`.
 - **`CLAUDE.md`** — commands and conventions. Most importantly the **one command that gates
   everything** (`npm run verify` here). CI runs exactly it; the agent is told to run exactly it.
 - **`REVIEW.md`** (optional): review rules of your own, at the root. The review reads it from the
@@ -2280,11 +2284,13 @@ The conversion in §4 widens the same property from the runner to the whole job:
 base-controlled, so the `@ref` it pins is, so every step behind it is. Nothing a pull request can
 write reaches a control any more — only the working tree the agent reads, below.
 
-What is still PR-head-controlled is your `CONTEXT.md` and `CLAUDE.md`: an agent on an old branch
+What is still PR-head-controlled is your `GLOSSARY.md` and `CLAUDE.md`: an agent on an old branch
 applies superseded *conventions*. That is a weaker failure than running the wrong code, and the
 remedy is the same — refresh in-flight agent PRs with `agent:update-branch`.
 The review narrows this (#889): where a pull request changes a `CLAUDE.md`, it is handed each one
-as the base branch has it, and told the base's take precedence over the pull request's edits.
+as the base branch has it, and told the base's take precedence over the pull request's edits; and
+since #959 it reads `GLOSSARY.md` from the base branch too, leaving it PR-head-controlled for the
+writers only.
 
 **Silence is ambiguous.** GitHub rejects an **entire** review if one line anchor falls outside the
 diff, so a broken placement posts nothing — identical to a review that found nothing. Since #110 an

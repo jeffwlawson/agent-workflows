@@ -69,7 +69,7 @@ import { APP_SECRETS } from "./doctor.js";
  * stale in the repository this loop was piloted on.
  *
  * So a re-run is **not** a second copy. A caller is what an adopter owns
- * (CONTEXT.md) — their trigger, their permissions, the `with:` inputs
+ * (GLOSSARY.md) — their trigger, their permissions, the `with:` inputs
  * `docs/ADOPTING.md` §4 ships commented out for them to enable, a job id they
  * renamed, a second job in the same file — and a re-run that rewrote the file
  * from the reference would revert every one of those and report it as

@@ -18,7 +18,7 @@ layout.
 
 ## Domain
 
-See [CONTEXT.md](./CONTEXT.md): read its Glossary, then the *three parts* section before changing a
+See [GLOSSARY.md](./GLOSSARY.md): read its Glossary, then the *three parts* section before changing a
 workflow; that section decides where a change belongs.
 
 ## Read before a change of this kind
@@ -39,7 +39,7 @@ are what fail when one is skipped.
 - **Changing a local caller's pin or interface, or asking why this repo runs the last release**:
   [*This repo runs its own loop, on the last release*](./docs/adr/0010-this-repo-runs-its-own-loop-on-the-last-release.md)
   (ADR 0010).
-- **Editing `CLAUDE.md`, `CODING_STANDARDS.md`, `REVIEW.md` or `CONTEXT.md`**: load the
+- **Editing `CLAUDE.md`, `CODING_STANDARDS.md`, `REVIEW.md` or `GLOSSARY.md`**: load the
   `writing-for-agents` skill first.
 - **Filing an issue that describes work**: file it `needs-triage` with its category and no brief,
   unless it came out of triage or grilling with me: [*Create an issue*](./docs/agents/issue-tracker.md#conventions).
@@ -48,7 +48,7 @@ are what fail when one is skipped.
 
 ## Conventions
 
-**Writing or reviewing code**: read [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) first. It holds
+**Writing, reviewing or designing code** (a grilling or a brief included): read [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) first. It holds
 the judgement calls no check enforces; the conventions below are for commits, docs and the
 compiler.
 

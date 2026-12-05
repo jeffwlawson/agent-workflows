@@ -7,6 +7,9 @@
 # repository). Each string is the one its renderer returns for that state, read
 # off the built modules when these cases were written. SINCE_BRIEF is the one
 # exception: the replay does not read the base branch's history, and says so.
+# BASE_RULES is the renderer's for a base with a root GLOSSARY.md (#959): every
+# case's base predates the rename, and evals/checkout.sh replays it rewritten
+# to carry GLOSSARY.md, with CONTEXT.md linked to it.
 
 execution:
   max_turns: 200
@@ -15,7 +18,10 @@ execution:
 
 inputs:
   PULL_REQUEST_KIND: "An ordinary pull request into `main`. Review the whole change."
-  BASE_RULES: "(The base branch has no `REVIEW.md` and no `CODING_STANDARDS.md`, and this pull request changes no `CLAUDE.md`.)"
+  BASE_RULES: |-
+    (The base branch has no `REVIEW.md` and no `CODING_STANDARDS.md`, and this pull request changes no `CLAUDE.md`.)
+
+    **The domain model** is the repository's `GLOSSARY.md` as `main` has it, not this checkout's copy. Read it with `git show refs/remotes/origin/main:GLOSSARY.md`: its `## Glossary` first, then only the sections below it that the change touches; where it has no glossary, read it whole.
   CI_STATUS: "(CI results were not collected for this run.)"
   RED_CHECK: "**The red check is not configured** for this repository, so there is no red evidence. Review the tests as the rest of this brief says, and do not flag a change only for having no red test."
   HISTORY: "This review follows **no fix round** it can recognise: either no earlier verdict stands on this pull request, or the commits since the last one are a human's push, a merge, or a fix round a human started by adding `agent:fix`, which posts no verdict of its own. Review them as a change in full."

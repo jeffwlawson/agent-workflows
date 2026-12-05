@@ -23,6 +23,45 @@ git init -q .
 git -c protocol.file.allow=always fetch -q --no-tags \
   --upload-pack='git -c uploadpack.allowAnySHA1InWant=true upload-pack' \
   "$repo" "$base" "$head"
+
+# The domain model's rename (#959). Every case's base predates it: a root
+# CONTEXT.md and no GLOSSARY.md, which a prompt that reads only GLOSSARY.md
+# would review with no domain model. Where the base is so, the base and each
+# of the pull request's commits with a root CONTEXT.md file and no GLOSSARY.md
+# are replaced (`git replace`) by the same commit, parents and all, whose tree
+# has GLOSSARY.md holding the file and CONTEXT.md a committed symbolic link to
+# it, the state this repository is in during the cutover. A prompt reading
+# either name finds it, in history as on disk. Every commit keeps its SHA, so
+# a pinned SHA a case's inputs name (the reviewed head in a fix round's
+# DIFF_SCOPE, the replay note's HEAD) names the commit the checkout has, and
+# `git diff <base-ref>...HEAD`, or from any pinned commit, prints what it
+# printed before, but that an edit to CONTEXT.md shows on GLOSSARY.md. The
+# replacements are deterministic: the same pins give the same objects.
+is_file() { # <commit> <path>: the path is a regular file at the commit's root.
+  case "$(git ls-tree "$1" -- "$2")" in 100644\ * | 100755\ *) return 0 ;; *) return 1 ;; esac
+}
+if is_file "$base" CONTEXT.md && [ -z "$(git ls-tree "$base" -- GLOSSARY.md)" ]; then
+  link=$(printf %s GLOSSARY.md | git hash-object -w --stdin)
+  # The base, the head, and every commit between them and their merge-bases.
+  bounds=$(git merge-base --all "$base" "$head" | sed 's/.*/^&^@/')
+  # shellcheck disable=SC2086 # each bound is one word
+  for commit in $(git rev-list "$base" "$head" $bounds); do
+    if ! is_file "$commit" CONTEXT.md || [ -n "$(git ls-tree "$commit" -- GLOSSARY.md)" ]; then continue; fi
+    entry=$(git ls-tree "$commit" -- CONTEXT.md)
+    mode=${entry%% *} oid=$(git rev-parse "$commit:CONTEXT.md")
+    tree=$(
+      {
+        git ls-tree -z "$commit" | grep -zv $'\tCONTEXT\.md$' || true
+        printf '%s blob %s\tGLOSSARY.md\0' "$mode" "$oid"
+        printf '120000 blob %s\tCONTEXT.md\0' "$link"
+      } | git mktree -z
+    )
+    # The commit as it was, but its tree.
+    replacement=$(git cat-file commit "$commit" | sed "1s/^tree .*/tree $tree/" | git hash-object -t commit -w --stdin)
+    git replace "$commit" "$replacement"
+  done
+fi
+
 git update-ref "refs/remotes/origin/$base_ref" "$base"
 git update-ref "refs/remotes/origin/$branch" "$head"
 git checkout -q -b "$branch" "$head"

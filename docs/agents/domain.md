@@ -3,12 +3,12 @@
 How the engineering skills should consume this repo's domain documentation when exploring the
 codebase.
 
-**Layout: single-context.** One `CONTEXT.md` at the repo root, with `docs/adr/` alongside it for
-decisions. There is no `CONTEXT-MAP.md` and no per-package context — this is a single npm package.
+**Layout: single-context.** One `GLOSSARY.md` at the repo root, with `docs/adr/` alongside it for
+decisions. There is no `GLOSSARY-MAP.md` and no per-package glossary — this is a single npm package.
 
 ## Before exploring, read these
 
-- **`CONTEXT.md`** at the repo root. It is the domain model: the three parts, what belongs in each,
+- **`GLOSSARY.md`** at the repo root. It is the domain model: the three parts, what belongs in each,
   and the vocabulary below. It opens with a `## Glossary`: a table of each term, a one-line meaning,
   the words to *Avoid* for it, and a link to the section below that holds it. Read the glossary
   first, then only the sections your work touches, as the runner prompts do.
@@ -18,13 +18,12 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and
 `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
-**The domain model is `CONTEXT.md`, whatever an upstream skill calls it.** Upstream renamed the file
-to `GLOSSARY.md`, and its skills (`/domain-modeling`, `/grill-with-docs`, `/tdd`,
-`/diagnosing-bugs`, and setup) now say that name. Wherever one says `GLOSSARY.md`, read
-`CONTEXT.md`. Decline setup's offer to rename it: the loop's runner prompts read `CONTEXT.md` by
-name, and a missing file reads as an empty one, so after the rename every agent runs on no domain
-model and nothing says so. Never create a `GLOSSARY.md`; add resolved terms to `CONTEXT.md`.
-`doctor` fails a checkout that has a `GLOSSARY.md` and no `CONTEXT.md` (#611).
+**The domain model is `GLOSSARY.md`**, the name upstream's skills (`/domain-modeling`,
+`/grill-with-docs`, `/tdd`, `/diagnosing-bugs`, and setup) use, and the only name the loop's runner
+prompts read (#959). Add resolved terms to `GLOSSARY.md`. `CONTEXT.md`, the old name, is a symbolic
+link to it until this repository's callers run a release that reads `GLOSSARY.md` (ADR 0010); never
+edit or read through the link. `doctor` fails a checkout that has a `CONTEXT.md` and no
+`GLOSSARY.md`.
 
 `docs/adr/` starts at
 [`0001-personal-tooling-before-productising.md`](../adr/0001-personal-tooling-before-productising.md),
@@ -60,7 +59,7 @@ prose into one; a decision written in two places is a decision that can disagree
 
 ```
 /
-├── CONTEXT.md
+├── GLOSSARY.md
 ├── CLAUDE.md
 ├── CODING_STANDARDS.md
 ├── docs/
@@ -76,12 +75,12 @@ prose into one; a decision written in two places is a decision that can disagree
 ## Use the glossary's vocabulary
 
 When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a
-test name), use the term as defined in `CONTEXT.md`. Don't drift to the words in its glossary's
+test name), use the term as defined in `GLOSSARY.md`. Don't drift to the words in its glossary's
 *Avoid* column. A new term goes in the glossary, one row linking to the section that defines it;
-`tests/context-md.test.ts` fails on a link to a heading the file does not have, and on a section
+`tests/glossary-md.test.ts` fails on a link to a heading the file does not have, and on a section
 no row links to.
 
-In particular, `CONTEXT.md`'s *three parts* distinction — **caller**, **reusable workflow**,
+In particular, `GLOSSARY.md`'s *three parts* distinction — **caller**, **reusable workflow**,
 **package** — decides where a change belongs, and the part names are the vocabulary. A **runner**
 is the part of the package that does an agent's work, not the whole of it. "The workflow"
 is ambiguous between two of them; say which.

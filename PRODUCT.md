@@ -52,7 +52,7 @@ glance: does anything need me, what is running, what is next, and what just fini
   Tailscale Serve.
 - **Recovery** happens on GitHub (re-adding a label) or on the host (`agent-service.sh status`),
   never on the board.
-- Domain language lives in `CONTEXT.md`'s glossary: item, job, lane, hand-off, scan limit,
+- Domain language lives in `GLOSSARY.md`'s glossary: item, job, lane, hand-off, scan limit,
   Needs you, and the rest. Use it.
 
 ## Capabilities and Constraints

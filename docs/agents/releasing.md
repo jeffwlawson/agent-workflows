@@ -178,4 +178,4 @@ code in `shared/`, never in `scripts/`. A test in `tests/sync-version.test.ts` a
 > **`bin` must never start with `./`.** `npm publish` silently drops such an entry and exits 0,
 > producing a package whose commands cannot be run. `ci.yml` runs `npm publish --dry-run` and fails
 > on the one log line that reveals it — `npm pack` does not reproduce it and neither does npm 10, so
-> a local check will pass. See CONTEXT.md.
+> a local check will pass. See GLOSSARY.md.

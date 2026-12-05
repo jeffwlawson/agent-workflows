@@ -13,7 +13,7 @@ You **stage** work for the agent loop, then stop. The result is PRD parents and 
 1. **Two sources of rules.** They own everything this skill applies, and where they differ from it, they win. Read both now.
    - **The repo** (`<owner>/<repo>` from `git remote -v`): its `CLAUDE.md` and its `docs/agents/`, for its own conventions, labels and how to ask the maintainer. A repo may have neither; the loop's copies below then stand in.
    - **The loop**, at the release this repo runs: the `@v<tag>` on the `uses: jeffwlawson/agent-workflows/…` lines of its `.github/workflows/` callers. Read these files at that tag (`gh api 'repos/jeffwlawson/agent-workflows/contents/<path>?ref=v<tag>' -H 'Accept: application/vnd.github.raw'`), because the running loop behaves as that release does, even in agent-workflows itself, whose `main` is ahead of its pin:
-     - `CONTEXT.md`: the PRD chain, the shape it walks and what it refuses.
+     - `GLOSSARY.md`: the PRD chain, the shape it walks and what it refuses.
      - `docs/agents/ticket-shape.md`: the PRD shape, its labels, and *Verify natively*.
      - `docs/agents/issue-tracker.md`: native relations and the database-id trap, *Before a brief*, *When to block, and which issue goes first*.
      - `docs/agents/triage-labels.md`: the two label vocabularies.

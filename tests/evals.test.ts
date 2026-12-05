@@ -387,7 +387,10 @@ describe("the inputs the suites fix", () => {
       PULL_REQUEST_KIND: inSource(`\`${(review["PULL_REQUEST_KIND"] ?? "").replace("`main`", "\\`${BASE_REF}\\`")}\``),
       BASE_RULES: () =>
         expect(review["BASE_RULES"]).toBe(
-          renderBaseRulesForReview({ kind: "read", reviewMd: undefined, claudeMd: [], codingStandards: undefined, codingStandardsChanged: false }, "main"),
+          renderBaseRulesForReview(
+            { kind: "read", reviewMd: undefined, claudeMd: [], codingStandards: undefined, codingStandardsChanged: false, glossary: "GLOSSARY.md", glossaryChanged: false },
+            "main",
+          ),
         ),
       CI_STATUS: inSource(`return ${JSON.stringify(review["CI_STATUS"])};`),
       RED_CHECK: () => expect(review["RED_CHECK"]).toBe(renderRedCheck({ kind: "not-configured" }, "a".repeat(40))),
@@ -572,6 +575,131 @@ describe("a fix-round case's stage", { timeout: 12 * SUBPROCESS_TIMEOUT }, () =>
       expect(git(checkout, "rev-parse", "refs/heads/main")).toBe(base);
       expect(run(checkout, "git", ["diff", "main...HEAD"])).toBe(run(checkout, "git", ["diff", `${base}...HEAD`]));
       expect(run(checkout, "git", ["diff", "main...HEAD"])).toContain("+export const touched = 3;");
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * The domain model's rename (#959): every case's base predates it, with a
+ * root `CONTEXT.md` and no `GLOSSARY.md`, so `evals/checkout.sh` replaces the
+ * base and each of the pull request's commits (`git replace`, SHAs kept) by one
+ * whose tree has `GLOSSARY.md` holding the file and `CONTEXT.md` a link to it,
+ * and the diff the review prints the same as before.
+ */
+describe("a replay of a base from before GLOSSARY.md", { timeout: 12 * SUBPROCESS_TIMEOUT }, () => {
+  const run = (cwd: string, command: string, args: readonly string[]): string =>
+    execFileSync(command, [...args], { cwd, encoding: "utf8", timeout: SUBPROCESS_TIMEOUT });
+  const git = (cwd: string, ...args: string[]): string =>
+    run(cwd, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgSign=false", ...args]);
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  const DOMAIN = "# Context\n\n## Glossary\n\n| Widget | A thing. |\n";
+
+  /** A repository whose base has `CONTEXT.md`, and a pull request of two commits that `edit` writes the second of. */
+  const fixture = (scratch: string, edit: (root: string) => void): { root: string; base: string; head: string } => {
+    const root = path.join(scratch, "repo");
+    fs.mkdirSync(root);
+    git(root, "init", "--quiet", "--initial-branch=main");
+    write(path.join(root, "package-lock.json"), "{}\n");
+    write(path.join(root, "CONTEXT.md"), DOMAIN);
+    write(path.join(root, "code.ts"), "export const x = 1;\n");
+    git(root, "add", ".");
+    git(root, "commit", "--quiet", "-m", "base");
+    const base = git(root, "rev-parse", "HEAD").trim();
+    git(root, "checkout", "--quiet", "-b", "feature");
+    write(path.join(root, "code.ts"), "export const x = 2;\n");
+    git(root, "commit", "--quiet", "-am", "first");
+    edit(root);
+    git(root, "add", ".");
+    git(root, "commit", "--quiet", "-m", "second");
+    fs.mkdirSync(path.join(root, "node_modules"));
+    return { root, base, head: git(root, "rev-parse", "HEAD").trim() };
+  };
+  const checkout = (scratch: string, root: string, base: string, head: string): string => {
+    const dir = path.join(scratch, "checkout");
+    fs.mkdirSync(dir, { recursive: true });
+    run(dir, "bash", [path.resolve("evals", "checkout.sh"), root, base, head, "feature", "main"]);
+    return dir;
+  };
+
+  it("carries GLOSSARY.md, with CONTEXT.md linked to it, in the base and every commit of the head, and the same diff", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "glossary-replay-"));
+    try {
+      const { root, base, head } = fixture(scratch, (at) => write(path.join(at, "more.ts"), "export const y = 1;\n"));
+      const dir = checkout(scratch, root, base, head);
+
+      for (const commit of ["main", "HEAD~1", "HEAD"]) {
+        expect(git(dir, "show", `${commit}:GLOSSARY.md`), commit).toBe(DOMAIN);
+        expect(git(dir, "ls-tree", commit, "--", "CONTEXT.md"), commit).toMatch(/^120000 blob /);
+        expect(git(dir, "cat-file", "blob", `${commit}:CONTEXT.md`), commit).toBe("GLOSSARY.md");
+      }
+      expect(git(dir, "rev-parse", "HEAD~2").trim()).toBe(git(dir, "rev-parse", "main").trim());
+      expect(git(dir, "rev-parse", "refs/remotes/origin/main").trim()).toBe(git(dir, "rev-parse", "main").trim());
+      expect(git(dir, "rev-parse", "refs/remotes/origin/feature").trim()).toBe(git(dir, "rev-parse", "HEAD").trim());
+      expect(git(dir, "log", "--format=%s%n%an %ae %ad", "HEAD")).toBe(git(root, "log", "--format=%s%n%an %ae %ad", head));
+      expect(git(dir, "diff", "main...HEAD")).toBe(git(root, "diff", `${base}...${head}`));
+      expect(fs.lstatSync(path.join(dir, "CONTEXT.md")).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(path.join(dir, "CONTEXT.md"), "utf8")).toBe(DOMAIN);
+      // The same pins give the same replacements.
+      const again = path.join(scratch, "again");
+      fs.mkdirSync(again);
+      run(again, "bash", [path.resolve("evals", "checkout.sh"), root, base, head, "feature", "main"]);
+      const replacements = (at: string): string => git(at, "for-each-ref", "--format=%(refname) %(objectname)", "refs/replace/");
+      expect(replacements(dir).trim().split("\n")).toHaveLength(3);
+      expect(replacements(again)).toBe(replacements(dir));
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps every pinned SHA naming its commit, so a diff from the reviewed head shows only the round", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "glossary-replay-"));
+    try {
+      const { root, base, head } = fixture(scratch, (at) => write(path.join(at, "more.ts"), "export const y = 1;\n"));
+      const reviewed = git(root, "rev-parse", `${head}~1`).trim();
+      const dir = checkout(scratch, root, base, head);
+
+      // A fix-round case's DIFF_SCOPE names the reviewed head by its pinned SHA.
+      expect(git(dir, "diff", "--name-only", reviewed, "HEAD")).toBe("more.ts\n");
+      expect(git(dir, "diff", reviewed, "HEAD")).toBe(git(root, "diff", reviewed, head));
+      expect(git(dir, "rev-parse", "HEAD").trim()).toBe(head);
+      expect(git(dir, "rev-parse", "main").trim()).toBe(base);
+      expect(git(dir, "rev-parse", "HEAD~1").trim()).toBe(reviewed);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("shows a pull request's edit to CONTEXT.md on GLOSSARY.md", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "glossary-replay-"));
+    try {
+      const { root, base, head } = fixture(scratch, (at) => write(path.join(at, "CONTEXT.md"), `${DOMAIN}| Gadget | Another. |\n`));
+      const dir = checkout(scratch, root, base, head);
+
+      const diff = git(dir, "diff", "main...HEAD");
+      expect(diff).toContain("+++ b/GLOSSARY.md");
+      expect(diff).toContain("+| Gadget | Another. |");
+      expect(diff).not.toContain("CONTEXT.md");
+      expect(git(dir, "cat-file", "blob", "HEAD:CONTEXT.md")).toBe("GLOSSARY.md");
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("replays a base that already has GLOSSARY.md as it is", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "glossary-replay-"));
+    try {
+      const { root, base, head } = fixture(scratch, (at) => write(path.join(at, "GLOSSARY.md"), DOMAIN));
+      // The head adds GLOSSARY.md; the base is still pre-rename, so it is replaced up to where the head has both.
+      const dir = checkout(scratch, root, base, head);
+      expect(git(dir, "ls-tree", "HEAD", "--", "CONTEXT.md")).toMatch(/^100644 blob /);
+      // A base with both files is not rewritten at all.
+      const bridged = checkout(path.join(scratch, "b"), root, head, head);
+      expect(git(bridged, "for-each-ref", "refs/replace/")).toBe("");
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }

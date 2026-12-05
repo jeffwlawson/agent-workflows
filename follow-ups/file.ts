@@ -57,7 +57,7 @@ type Io = CommandIo<Declared["outputs"]>;
  * This said "no reusable references this one yet" while that was true (#49) and
  * stopped being true at #50, which is worse than an ordinary stale line: it
  * named an off switch nobody can use, where every other artifact here
- * (the PR-side caller file, `docs/ADOPTING.md` §4, `README.md`, `CONTEXT.md`)
+ * (the PR-side caller file, `docs/ADOPTING.md` §4, `README.md`, `GLOSSARY.md`)
  * names the caller.
  */
 

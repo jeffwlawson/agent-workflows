@@ -85,7 +85,7 @@ export interface FakeGitHub {
   /** Per commit, newest first. */
   readonly statuses: Map<string, CommitStatus[]>;
   /** Per pull request, each thread by id, with its replies, how it was resolved, and its first comment where a test gives one. */
-  readonly threads: Map<number, Map<string, { replies: string[]; resolved?: string; opening?: string }>>;
+  readonly threads: Map<number, Map<string, { replies: string[]; resolved?: string; opening?: string; openedBy?: string }>>;
   /** Per pull request, the comments on its conversation, oldest first. */
   readonly conversation: Map<number, ConversationComment[]>;
   /** Labels on issues that are not pull requests. */
@@ -363,6 +363,8 @@ export const fakeReader = (github: FakeGitHub): { readonly reader: GitHubReader;
         id,
         isResolved: thread.resolved !== undefined,
         opening: thread.opening ?? "",
+        // The workflow's account, where a test names no other opener.
+        author: thread.openedBy ?? "github-actions",
       }));
     },
     reviews: async (number) => {

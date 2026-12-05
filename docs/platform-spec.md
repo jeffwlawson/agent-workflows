@@ -3353,7 +3353,8 @@ branch, the re-review: a bounded wait for the pull request to show the pushed he
 then `agent:fix` off, `agent:review` off and on again with the loop's token, and, where
 `LOOP_TOKEN_SOURCE` is neither `app` nor `pat`, a comment saying no review will start. Otherwise,
 off a PRD branch, the hand-back (#919, #973): one comment with `GH_TOKEN`, tolerated, listing the
-unresolved threads whose first comment carries a finding's marker by title, each linked to this
+unresolved threads whose first comment an account in `AGENT_LOOP_LOGINS` posted with a finding's
+marker, by the marker's title, cleaned (a marker anyone else typed opens no finding), each linked to this
 run's reply on it where it made one, the ones the newest review body by an account in
 `AGENT_LOOP_LOGINS` records as maintainer-only (#974) marked as needing the maintainer, and the three
 ways on; then the status line rewritten to parked with `GH_TOKEN`, tolerated, counting those
@@ -3378,7 +3379,7 @@ the command; every other write is tolerated, a warning where GitHub refuses it.
 | `APPROVED` | optional | `""` | `fix:gate`'s `approved`: the staged commit a person approved (#903), which is pushed with no hand-over read. Empty is a run with an agent. |
 | `HEAD_WAIT_SECONDS` | optional | `60` | How long to wait for the pull request to show the pushed head before the re-review is asked for anyway. |
 | `HEAD_POLL_SECONDS` | optional | `5` | How often to look while waiting. |
-| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts (§4.1): whose newest review body the hand-back comment reads the maintainer-only findings off (#974). |
+| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts (§4.1): whose threads the hand-back comment lists, and whose newest review body it reads the maintainer-only findings off (#974). |
 | `GITHUB_SERVER_URL` | optional | `""` | Its host's links in the agent's text are kept beside `github.com`'s (#391). Empty keeps `github.com`'s alone. |
 | `FIX_DIR` | directory | | The `fix` runner's `OUTPUT_DIR`. Reads `nothing_to_do.txt` (where written), `rescue_ignored.json` (where written), `round_header.txt` (where written), `thread_outcomes.json` (where written), `conversation_outcomes.json` (where written), `top_level_comments.json` (where written) and `out_of_scope_notes.json` (where written). |
 | `BUNDLE_DIR` | directory | | `fix:bundle`'s `OUTPUT_DIR`. Reads `branch.bundle` (where written). |

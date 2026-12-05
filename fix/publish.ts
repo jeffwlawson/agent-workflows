@@ -3,7 +3,7 @@ import { GitHubError } from "../engine/github.js";
 import { GitError, type GitFetcher } from "../engine/git.js";
 import { WriteFailed, type Limits, type Writer } from "../engine/writer.js";
 import { checkBundle, checkStaged, closedBy, ProtectedChange } from "../shared/bundle.js";
-import { fitted, type Cleaned } from "../shared/clean.js";
+import { clean, fitted, onServer, type Cleaned } from "../shared/clean.js";
 import { describe, inWriteLog, pullRequestNumber, seconds, tolerated } from "../shared/command-helpers.js";
 import type { CheckoutIo } from "../shared/command-io.js";
 import { COMMANDS } from "../shared/contract.js";
@@ -15,7 +15,7 @@ import { waitForHead } from "../shared/head-wait.js";
 import { FIX_LABEL, fixStagedRef, PRD_BRANCH_PREFIX, pullRequestStagedRefs, REVIEW_LABEL } from "../shared/record.js";
 import { renderHandBackStatus, spliceStatus, statusBlock } from "../shared/progress-list.js";
 import { lastFindingMarker, maintainerOnlyIds, openingClaim } from "../shared/review-findings.js";
-import { isWorkflowBot, loopAccounts } from "../shared/loop-accounts.js";
+import { isWorkflowBot, loopAccounts, type LoopAccounts } from "../shared/loop-accounts.js";
 import { NEEDS_THE_MAINTAINER } from "../shared/prd-round.js";
 import { headed, ROUND_HEADER } from "../shared/round-header.js";
 import { present, rescueIgnored, setAsideNote } from "./hand-over.js";
@@ -286,9 +286,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
  * on, and the status line is rewritten to parked, linking that comment.
  *
  * **The findings are read off the pull request, not off the hand-over.** The
- * open ones are the unresolved threads whose first comment carries a
- * finding's marker: the findings a review opened and nothing has closed, which
- * a fix round never does (#111). The agent's outcomes are what it chose to
+ * open ones are the unresolved threads the loop opened whose first comment
+ * carries a finding's marker (anyone can type a marker): the findings a review
+ * opened and nothing has closed, which a fix round never does (#111). The agent's outcomes are what it chose to
  * answer, so a thread it omitted or declined, or a human's thread it answered,
  * made the count wrong in either direction. Each is listed by its marker's
  * title, linked to this run's reply on its thread where it made one; one the
@@ -297,8 +297,9 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
  * the line is left as the review wrote it rather than written with a guess.
  *
  * Every string in the comment is this command's own (ADR 0007), the titles
- * aside, which the review wrote. Tolerated, both of them: the pull request is
- * marked ready whether or not either went up, and a status line whose comment
+ * aside, which the review wrote and which are cleaned before they are posted.
+ * Tolerated, both of them: the pull request is marked ready whether or not
+ * either went up, and a status line whose comment
  * did not post is written without the link, as one is without a server URL.
  */
 const handBack = async (
@@ -309,27 +310,30 @@ const handBack = async (
   header: string | undefined,
   replies: ReadonlyMap<string, string>,
 ): Promise<void> => {
-  let open: HandedBack[];
+  const accounts = loopAccounts(inputs.AGENT_LOOP_LOGINS);
+  const allowed = onServer(inputs.GITHUB_SERVER_URL);
+  let open: (HandedBack & { readonly title: Cleaned })[];
   try {
     open = (await io.github.reviewThreadStates(pr)).flatMap((thread) => {
-      const marker = thread.isResolved ? undefined : lastFindingMarker(thread.opening);
+      // The loop's own threads only: the marker is a selector, not a control,
+      // so a thread anyone else opened with one is no finding (as `findingOn`
+      // has it on the review's side).
+      if (thread.isResolved || !isWorkflowBot(thread.author, accounts)) return [];
+      const marker = lastFindingMarker(thread.opening);
       if (marker === undefined) return [];
       const reply = replies.get(thread.id);
-      return [
-        {
-          id: marker.id,
-          title: (marker.title ?? openingClaim(thread.opening)).replace(/\s+/g, " ").trim() || marker.id,
-          ...(reply === undefined ? {} : { reply }),
-        },
-      ];
+      // Cleaned: the review wrote the title, and the workflow token posts it.
+      // Made one line first, so the clean sees the text it posts.
+      const title = clean((marker.title ?? openingClaim(thread.opening)).replace(/\s+/g, " ").trim() || marker.id, allowed);
+      return [{ id: marker.id, title, ...(reply === undefined ? {} : { reply }) }];
     });
   } catch (error) {
     console.log(`::warning::Could not read PR #${pr}'s review threads, so its status line still says what the review left there: ${describe(error)}`);
     return;
   }
-  const flagged = await maintainerOnlyOn(inputs, io, pr);
+  const flagged = await maintainerOnlyOn(accounts, io, pr);
   const comment = fitted((part) =>
-    headed(header, renderHandBack(open.map((f) => ({ ...f, title: part(f.title as Cleaned), maintainerOnly: flagged.has(f.id) })))),
+    headed(header, renderHandBack(open.map((f) => ({ ...f, title: part(f.title), maintainerOnly: flagged.has(f.id) })))),
   );
   let posted: string | undefined;
   await tolerated(inWriteLog(`Could not post the hand-back comment on PR #${pr}; the status line is written without its link.`), async () => {
@@ -359,9 +363,8 @@ interface HandedBack {
  * read off its body; none where the reviews cannot be read, which is said, and
  * the comment then marks none.
  */
-const maintainerOnlyOn = async (inputs: Inputs, io: Io, pr: number): Promise<ReadonlySet<string>> => {
+const maintainerOnlyOn = async (accounts: LoopAccounts, io: Io, pr: number): Promise<ReadonlySet<string>> => {
   try {
-    const accounts = loopAccounts(inputs.AGENT_LOOP_LOGINS);
     const newest = (await io.github.reviews(pr)).filter((review) => isWorkflowBot(review.author, accounts) && review.body.trim() !== "").at(-1);
     return maintainerOnlyIds(newest?.body ?? "");
   } catch (error) {

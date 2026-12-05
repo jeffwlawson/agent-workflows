@@ -70,7 +70,7 @@ cannot check is one only an orchestrator's author will catch.
   `update-branch:conclude`. §2 says where it differs from a runner.
 - **Orchestrator.** Whatever invokes a runner and acts on its result: it decides when a runner runs,
   prepares the checkout, sets the inputs, and posts, pushes and labels with what comes back. The
-  Actions orchestrator is a caller plus its reusable workflow, and `CONTEXT.md`'s *three parts*
+  Actions orchestrator is a caller plus its reusable workflow, and `GLOSSARY.md`'s *three parts*
   describe its internals.
 - **The agent.** The model CLI a runner drives inside its sandbox: Claude Code, run as `claude`.
 - **The record.** What the loop leaves on GitHub that a later run reads back: posts by the loop's

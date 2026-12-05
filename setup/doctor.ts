@@ -157,9 +157,9 @@ export interface RepoFacts {
    */
   readonly agentSetup: string | null | undefined;
   /**
-   * The domain model's files at the checkout's root (#611), read from the
-   * checkout rather than asked of `gh`: whether `CONTEXT.md` is there, and
-   * which of upstream's names for it (`GLOSSARY.md`, `GLOSSARY-MAP.md`) are.
+   * The domain model's files at the checkout's root (#611, #959), read from
+   * the checkout rather than asked of `gh`: whether `GLOSSARY.md` is there,
+   * and `GLOSSARY-MAP.md`, and what `CONTEXT.md`, the old name, is.
    * `undefined` where the root could not be listed, which is never "neither".
    */
   readonly domainModel: DomainModel | undefined;
@@ -167,20 +167,26 @@ export interface RepoFacts {
 
 /** What `gatherFacts` found of the domain model at a checkout's root. */
 export interface DomainModel {
-  readonly context: boolean;
-  /** Upstream's names for the same file, in {@link GLOSSARY_FILES} order. */
-  readonly glossaries: readonly string[];
+  /** Whether {@link GLOSSARY_FILE} is there. */
+  readonly glossary: boolean;
+  /** Whether {@link GLOSSARY_MAP_FILE} is there. */
+  readonly glossaryMap: boolean;
+  /**
+   * What {@link CONTEXT_FILE} is: not there, a symbolic link that resolves to
+   * {@link GLOSSARY_FILE} (the cutover's bridge, which reads as the same file),
+   * or anything else there, a separate file.
+   */
+  readonly context: "none" | "link" | "file";
 }
 
-/** The file every runner prompt reads the domain model from. */
-export const CONTEXT_FILE = "CONTEXT.md";
+/** The file every runner prompt reads the domain model from, by this name and no other (#959), as upstream's skills do. */
+export const GLOSSARY_FILE = "GLOSSARY.md";
 
-/**
- * Upstream's names for it since its rename (mattpocock/skills `d80fa0f`). A
- * re-run of its setup offers to `git mv` `CONTEXT.md` to the first, and the
- * prompts read neither.
- */
-export const GLOSSARY_FILES = ["GLOSSARY.md", "GLOSSARY-MAP.md"] as const;
+/** Upstream's map of several glossaries, which the loop does not read. */
+export const GLOSSARY_MAP_FILE = "GLOSSARY-MAP.md";
+
+/** The domain model's old name, which nothing in the loop reads since #959. */
+export const CONTEXT_FILE = "CONTEXT.md";
 
 /** The repository variable the service reads the repository's setup from. */
 export const SETUP_VARIABLE = "AGENT_SETUP";
@@ -1534,11 +1540,11 @@ const labelFindings = (needed: readonly LabelSpec[], labels: readonly string[] |
 };
 
 /**
- * Whether the runners will find the domain model (#611). Every runner prompt
- * reads `CONTEXT.md` by name, and a missing file reads as an empty one, so a
- * checkout that accepted upstream's rename to `GLOSSARY.md` runs every agent
- * on no domain model and nothing says so. A checkout with neither file is
- * left alone: writing one is the adopter's, as `setup/SETUP.md` §4 says.
+ * Whether the runners will find the domain model (#611, #959). Every runner
+ * prompt reads `GLOSSARY.md` by name and nothing else, and a missing file
+ * reads as an empty one, so a checkout still on `CONTEXT.md` runs every agent
+ * on no domain model and nothing says so. A checkout with no domain model at
+ * all is left alone: writing one is the adopter's, as `setup/SETUP.md` §4 says.
  */
 const domainModelFindings = (domain: DomainModel | undefined): readonly Finding[] => {
   if (domain === undefined) {
@@ -1547,74 +1553,95 @@ const domainModelFindings = (domain: DomainModel | undefined): readonly Finding[
         severity: "warning",
         check: "domain model",
         problem:
-          `Could not list the checkout's root, so nothing here knows whether \`${CONTEXT_FILE}\`, ` +
+          `Could not list the checkout's root, so nothing here knows whether \`${GLOSSARY_FILE}\`, ` +
           `the file every runner prompt reads the domain model from, is there.`,
-        fix:
-          `Check by hand that \`${CONTEXT_FILE}\` is at the repository root, and that it has not been ` +
-          `renamed to \`${GLOSSARY_FILES[0]}\`.`,
+        fix: `Check by hand that \`${GLOSSARY_FILE}\` is at the repository root, and not still named \`${CONTEXT_FILE}\`.`,
       },
     ];
   }
-  if (domain.glossaries.length === 0) return [];
-  const named = domain.glossaries.map((file) => `\`${file}\``).join(" and ");
-  if (!domain.context) {
-    return [
-      {
-        severity: "error",
-        check: "domain model",
-        problem:
-          `There is ${named} at the repository root and no \`${CONTEXT_FILE}\`. Every runner prompt ` +
-          `reads the domain model from \`${CONTEXT_FILE}\` by name, and a missing file reads as an ` +
-          `empty one, so every agent runs with no domain model and nothing reports it.`,
-        fix:
-          `\`git mv ${domain.glossaries[0] ?? GLOSSARY_FILES[0]} ${CONTEXT_FILE}\`, and decline the rename ` +
-          `when upstream's setup skill offers it again.`,
-      },
-    ];
+  const findings: Finding[] = [];
+  if (domain.context !== "none" && !domain.glossary) {
+    findings.push({
+      severity: "error",
+      check: "domain model",
+      problem:
+        `There is \`${CONTEXT_FILE}\` at the repository root and no \`${GLOSSARY_FILE}\`. Every runner prompt ` +
+        `reads the domain model from \`${GLOSSARY_FILE}\` by name, and nothing reads \`${CONTEXT_FILE}\`, ` +
+        `so every agent runs with no domain model and nothing reports it.`,
+      fix: `\`git mv ${CONTEXT_FILE} ${GLOSSARY_FILE}\`, in the pull request that moves your pin to a release that reads it.`,
+    });
   }
-  return [
-    {
+  if (domain.context === "file" && domain.glossary) {
+    findings.push({
+      severity: "error",
+      check: "domain model",
+      problem:
+        `There is \`${CONTEXT_FILE}\` at the repository root beside \`${GLOSSARY_FILE}\`, and it is a separate ` +
+        `file. The runner prompts read only \`${GLOSSARY_FILE}\`, so whatever is only in \`${CONTEXT_FILE}\` ` +
+        `is never read by an agent.`,
+      fix: `Move what the agents need into \`${GLOSSARY_FILE}\` and delete \`${CONTEXT_FILE}\`.`,
+    });
+  }
+  if (domain.glossaryMap && !domain.glossary) {
+    findings.push({
       severity: "note",
       check: "domain model",
       problem:
-        `There is ${named} at the repository root beside \`${CONTEXT_FILE}\`. The runner prompts read ` +
-        `only \`${CONTEXT_FILE}\`, so whatever is only in the other is never read by an agent.`,
-      fix:
-        `Nothing to fix if that is what you want. Otherwise move what the agents need into ` +
-        `\`${CONTEXT_FILE}\` and delete the other.`,
-    },
-  ];
+        `There is \`${GLOSSARY_MAP_FILE}\` at the repository root and no \`${GLOSSARY_FILE}\`. The loop reads ` +
+        `only a root \`${GLOSSARY_FILE}\`, not the map or the glossaries it points to.`,
+      fix: `Nothing to fix if the agents need no domain model. Otherwise write what they need into a root \`${GLOSSARY_FILE}\`.`,
+    });
+  }
+  return findings;
 };
 
 /**
  * Read the domain model's files off a checkout's root. Listed rather than
  * tested one by one, so the names are compared exactly, as a case-sensitive
- * runner would open them; `undefined` where the root cannot be listed.
+ * runner would open them; `undefined` where the root cannot be listed. A
+ * `CONTEXT.md` link is the same file as `GLOSSARY.md` where both resolve to
+ * one path.
  */
 export const readDomainModel = (dir: string): DomainModel | undefined => {
-  let entries: ReadonlySet<string>;
+  let entries: ReadonlyMap<string, RootEntry>;
   try {
-    entries = new Set(
+    entries = new Map(
       fs
         .readdirSync(dir, { withFileTypes: true })
-        .filter((entry) => entry.isFile() || entry.isSymbolicLink())
-        .map((entry) => entry.name),
+        .flatMap((entry): [string, RootEntry][] => (entry.isFile() ? [[entry.name, "file"]] : entry.isSymbolicLink() ? [[entry.name, "symlink"]] : [])),
     );
   } catch {
     return undefined;
   }
-  return domainModelOf(entries);
+  const real = (file: string): string | undefined => {
+    try {
+      return fs.realpathSync(path.join(dir, file));
+    } catch {
+      return undefined;
+    }
+  };
+  const contextReal = entries.get(CONTEXT_FILE) === "symlink" ? real(CONTEXT_FILE) : undefined;
+  return domainModelOf(entries, contextReal !== undefined && contextReal === real(GLOSSARY_FILE));
 };
 
+/** How a file sits at a repository's root: a file, or a symbolic link. */
+export type RootEntry = "file" | "symlink";
+
 /**
- * The domain model out of the names of the files at a repository's root,
- * however they were listed: off a checkout by `readDomainModel`, or through
- * the App's API by the service's fleet check (#825), so both rule on one fact.
+ * The domain model out of the files at a repository's root, however they were
+ * listed: off a checkout by `readDomainModel`, or through the App's API by the
+ * service's fleet check (#825), so both rule on one fact. `contextLinksToGlossary`
+ * is whether a linked `CONTEXT.md` resolves to `GLOSSARY.md`, which the
+ * listing alone cannot say.
  */
-export const domainModelOf = (files: ReadonlySet<string>): DomainModel => ({
-  context: files.has(CONTEXT_FILE),
-  glossaries: GLOSSARY_FILES.filter((file) => files.has(file)),
-});
+export const domainModelOf = (entries: ReadonlyMap<string, RootEntry>, contextLinksToGlossary: boolean): DomainModel => {
+  const context = entries.get(CONTEXT_FILE);
+  return {
+    glossary: entries.has(GLOSSARY_FILE),
+    glossaryMap: entries.has(GLOSSARY_MAP_FILE),
+    context: context === undefined ? "none" : context === "symlink" && contextLinksToGlossary ? "link" : "file",
+  };
+};
 
 /**
  * Rule on a repository served by the service orchestrator (#455). Every job

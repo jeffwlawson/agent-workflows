@@ -1,6 +1,6 @@
 # Changing a workflow
 
-1. Decide the part first (CONTEXT.md). A guard belongs in a **command** of the package, run from
+1. Decide the part first (GLOSSARY.md). A guard belongs in a **command** of the package, run from
    the reusable: the reusable keeps only what Actions can do (ADR 0003), an adopter references
    both through the one pin and gets fixes for free, and anything in the caller has to be copied
    by hand.

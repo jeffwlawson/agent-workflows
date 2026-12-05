@@ -564,7 +564,7 @@ describe("liveAppGitHub: what the fleet check reads (#825)", () => {
     world.repository = { AGENT_ORCHESTRATOR: "service" };
     world.organization = { AGENT_SETUP: "npm ci" };
     world.labels = [{ name: "agent:review", color: "0969DA", description: "" }, { name: "bug" }];
-    world.files = { "CONTEXT.md": "# Context\n", ".github/workflows/pr.yml": "on: push\n" };
+    world.files = { "GLOSSARY.md": "# Context\n", ".github/workflows/pr.yml": "on: push\n" };
     const github = liveAppGitHub("1", KEY);
 
     const { token } = await github.mint(REPO, FLEET_PERMISSIONS);
@@ -573,7 +573,7 @@ describe("liveAppGitHub: what the fleet check reads (#825)", () => {
     expect(await github.variableWith(REPO, "AGENT_VERIFY", token)).toBeUndefined();
     expect(await github.labelsWith(REPO, token)).toEqual(["agent:review", "bug"]);
     expect(await github.entriesWith(REPO, "", token)).toEqual([
-      { name: "CONTEXT.md", type: "file" },
+      { name: "GLOSSARY.md", type: "file" },
       { name: ".github", type: "dir" },
     ]);
     expect(await github.entriesWith(REPO, ".github/workflows", token)).toEqual([{ name: "pr.yml", type: "file" }]);

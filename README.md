@@ -125,7 +125,7 @@ runner that changes under a pull request nobody touched.
 The prompts ship inside this package and are deliberately generic. They send the agent to two files
 in the repository being worked on:
 
-- `CONTEXT.md` — the domain model: the concepts, their relationships, and the seams between them.
+- `GLOSSARY.md` — the domain model: the concepts, their relationships, and the seams between them.
 - `CLAUDE.md` — the commands and conventions, above all the **one command that gates everything**.
 
 An agent is only as good as those two files. There is no second copy of anyone's conventions inside

@@ -487,9 +487,9 @@ what it is for, what it is not (a summary of what changed), and that silence is 
 | Shared **feedback fetch** used by more than one workflow | ❌ | ➕ | CVM duplicates fetch logic per workflow |
 | Composite action for the repeated setup steps | ❌ | 📋 | both currently duplicate checkout→node→ci→install |
 | `Dockerfile` + local-loop `main.ts` | ✅ | ❌ | N/A by design: `noSandbox()` on the runner (Decision 2) |
-| Project skills (`.claude/skills/`) | ✅ | ❌ | CVM has 7, checked into the repo so its CI agents can load them. Ours relies on `CLAUDE.md` + `CONTEXT.md`, plus **user-level** skills (`wayfinder`, `grilling`) that are available to a human driving Claude Code locally but *not* to a CI agent. That split is deliberate: planning happens with a human in the loop, execution happens in CI |
+| Project skills (`.claude/skills/`) | ✅ | ❌ | CVM has 7, checked into the repo so its CI agents can load them. Ours relies on `CLAUDE.md` + `GLOSSARY.md`, plus **user-level** skills (`wayfinder`, `grilling`) that are available to a human driving Claude Code locally but *not* to a CI agent. That split is deliberate: planning happens with a human in the loop, execution happens in CI |
 | Platform spec | ✅ | ✅ | ours is [`docs/platform-spec.md`](./platform-spec.md) (PRD #375), outside `docs/agents/`: the runner ⇄ orchestrator contract, with each runner's inputs and outputs tables held to its declaration by `tests/platform-spec.test.ts`, and written for two orchestrators, the Actions one and the service prototyped on #364 |
-| `docs/agents/` backlog + label docs | ✅ | 🟡 | ours has `docs/agents/` since jeffwlawson/winget-manifest-lint#89 and four files in it — `triage-labels.md`, `issue-tracker.md`, `domain.md` (a pointer to `CONTEXT.md`, not a second copy) and `ticket-shape.md` (jeffwlawson/winget-manifest-lint#93). All of it is per-repo config for the **local** skills; no workflow loads any of it, and the one file a workflow depends on the *output* of is `ticket-shape.md` (§2a). Still no backlog: `CONTEXT.md`, `CLAUDE.md`, this file and `friction.md` cover that ground |
+| `docs/agents/` backlog + label docs | ✅ | 🟡 | ours has `docs/agents/` since jeffwlawson/winget-manifest-lint#89 and four files in it — `triage-labels.md`, `issue-tracker.md`, `domain.md` (a pointer to `GLOSSARY.md`, not a second copy) and `ticket-shape.md` (jeffwlawson/winget-manifest-lint#93). All of it is per-repo config for the **local** skills; no workflow loads any of it, and the one file a workflow depends on the *output* of is `ticket-shape.md` (§2a). Still no backlog: `GLOSSARY.md`, `CLAUDE.md`, this file and `friction.md` cover that ground |
 | `CODING_STANDARDS.md` referenced from prompts | ✅ | ✅ | the review reads the root `CODING_STANDARDS.md` from the base branch and may rest a finding on it (#941); implement and fix read it only through the repository's `CLAUDE.md` pointer, as this repository's does (#961) |
 
 ---
@@ -534,7 +534,7 @@ Network egress is not an outcome the spec asks for.
 | Severity-aware corpus gate | Errors fail the build; warnings are reported but do not. Without this, warning-severity rules are structurally impossible |
 | `docs/friction.md` | The actual deliverable of the pilot — every time a human reached into the loop |
 | `init` and `doctor` | The install path, as subcommands of the runner binary (#6). Neither upstream mechanism covers the Actions half: `sandcastle init` sets up the local loop and refuses a re-run, `/setup-matt-pocock-skills` sets up the skills' config, and **neither sets up GitHub Actions** — nor the labels, the two secrets, the repository setting or the version pin. `doctor` has no upstream counterpart at all; it exists because every failure in `docs/ADOPTING.md` §1 is a condition with no runtime symptom |
-| `CONTEXT.md` domain model | CVM has one too; ours is load-bearing for rule-class reasoning |
+| `GLOSSARY.md` domain model | CVM has one too; ours is load-bearing for rule-class reasoning |
 
 ---
 
@@ -1114,7 +1114,7 @@ expensive to rediscover.
   (#616) directly after it, in its place when nothing is open, *Follow-ups* where it always was,
   then *How this was checked*, then a rule and the run. *What changed in this PR* was the last section until #218
   moved the description into the pull request's body. The groups and their order are listed in
-  `CONTEXT.md` (the review body paragraph) and in `docs/ADOPTING.md` (*Reading the review body*);
+  `GLOSSARY.md` (the review body paragraph) and in `docs/ADOPTING.md` (*Reading the review body*);
   `renderBody` in `shared/review-output.ts` is what renders them, and where the prose disagrees
   with it, the code is right.
 

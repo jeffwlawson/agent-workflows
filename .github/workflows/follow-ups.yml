@@ -263,7 +263,7 @@ jobs:
       # (docs/ADOPTING.md §1). Hence the gesture the comment names.
       #
       # A failure before the package can install, the auth step's own, posts
-      # nothing: this is the package. That is why `CONTEXT.md` holds the
+      # nothing: this is the package. That is why `GLOSSARY.md` holds the
       # *Authenticate to GitHub Packages* step toolchain-free: a failure there
       # comes before the runner exists to write `failure_reason.txt`.
       - name: Conclude the run

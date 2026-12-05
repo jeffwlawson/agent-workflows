@@ -46,11 +46,11 @@ interface World {
 
 const ALL_LABELS = SERVICE_LABEL_SPECS.map((label) => label.name);
 
-/** A repository on the service that the check passes: every variable set, every label, `CONTEXT.md`, no caller. */
+/** A repository on the service that the check passes: every variable set, every label, `GLOSSARY.md`, no caller. */
 const CLEAN: FakeRepository = {
   variables: { AGENT_ORCHESTRATOR: "service", AGENT_SETUP: "npm ci", AGENT_VERIFY: "npm run verify" },
   labels: ALL_LABELS,
-  files: { "CONTEXT.md": "# Context\n" },
+  files: { "GLOSSARY.md": "# Context\n" },
 };
 
 const fake = (world: World) => {
@@ -147,7 +147,7 @@ describe("the fleet check lists every repository the dispatcher serves (#825)", 
         broken: {
           variables: { AGENT_ORCHESTRATOR: "service" },
           labels: ALL_LABELS.filter((name) => name !== "agent:setup-check"),
-          files: { "CONTEXT.md": "", ".github/workflows/pr.yml": caller("v0.8.0") },
+          files: { "GLOSSARY.md": "", ".github/workflows/pr.yml": caller("v0.8.0") },
         },
       },
       stranger: { theirs: CLEAN },
@@ -209,7 +209,7 @@ describe("the fleet check's findings are doctor's, for the same facts (#825)", (
     timeoutMinutes: undefined,
     orchestrator: "service",
     agentSetup: "npm ci",
-    domainModel: { context: false, glossaries: ["GLOSSARY.md"] },
+    domainModel: { glossary: false, glossaryMap: false, context: "file" },
     ...known,
   });
 
@@ -253,7 +253,7 @@ describe("the fleet check's notes and findings for the service (#825)", () => {
     timeoutMinutes: undefined,
     orchestrator: "service",
     agentSetup: "npm ci",
-    domainModel: { context: true, glossaries: [] },
+    domainModel: { glossary: true, glossaryMap: false, context: "none" },
   };
 
   it("notes an unset AGENT_SETUP", () => {
@@ -288,7 +288,7 @@ describe("the fleet check's notes and findings for the service (#825)", () => {
   it("reports the setup and verify notes in a repository's lines", async () => {
     const { out } = await run({
       owner: "owner",
-      installations: { owner: { bare: { variables: { AGENT_ORCHESTRATOR: "service" }, labels: ALL_LABELS, files: { "CONTEXT.md": "" } } } },
+      installations: { owner: { bare: { variables: { AGENT_ORCHESTRATOR: "service" }, labels: ALL_LABELS, files: { "GLOSSARY.md": "" } } } },
     });
 
     expect(out).toContain("owner/bare: ok\n");
@@ -341,6 +341,23 @@ describe("the fleet check reads, and reads only (#825)", () => {
     });
 
     expect(calls).toContain("file owner/linked .github/workflows/pr.yml");
+  });
+
+  // `doctor` passes a CONTEXT.md linked to GLOSSARY.md, and fails a separate one (#959).
+  it("passes a CONTEXT.md that links to GLOSSARY.md, read as the same text, and fails a separate CONTEXT.md", async () => {
+    const { code, lines } = await run({
+      owner: "owner",
+      installations: {
+        owner: {
+          bridged: { ...CLEAN, files: { ...CLEAN.files, "CONTEXT.md": "# Context\n" }, symlinks: ["CONTEXT.md"] },
+          separate: { ...CLEAN, files: { ...CLEAN.files, "CONTEXT.md": "# Older\n" } },
+        },
+      },
+    });
+
+    expect(heads(lines)).toEqual(["owner/bridged: ok", expect.stringMatching(/^owner\/separate: /)]);
+    expect(lines.join("\n")).toMatch(/domain model: There is `CONTEXT.md` at the repository root beside `GLOSSARY.md`/);
+    expect(code).toBe(1);
   });
 });
 

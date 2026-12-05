@@ -28,7 +28,7 @@ yet are collected in §8 rather than scattered as caveats.
    credential-safe merges save ~6%, the CI wait ~16%. The agent jobs themselves are **71%** of the
    bill and are irreducible wherever they run on billed compute.
 3. **So the lever is where the agent jobs run**, and only the agent jobs. The five jobs that run a
-   model hold no loop credential by design (`CONTEXT.md` *The agent's own runner*), so they are the
+   model hold no loop credential by design (`GLOSSARY.md` *The agent's own runner*), so they are the
    ones that can move to a machine the adopter owns without carrying the App key with them. Every
    job that holds the key stays on GitHub's runners (§3).
 4. **Recommended interface: one input, `agent-runs-on`**, a runner label applied to the agent jobs
@@ -98,11 +98,11 @@ user can: the environment of its job's processes, and what the runner process le
 With `sudo` it could read the memory of the runner process, which holds **every secret its job
 names from the job's first step**, whether or not a step using it runs (probed 2026-10-02); dropping
 `sudo` closes that read, not every one. And it can **leave something behind** — a hook, a git config entry, a replaced binary, a process watching `/proc` — for a later
-step on the same runner (`.github/workflows/implement.yml:91-111`, `CONTEXT.md` *The agent's own
+step on the same runner (`.github/workflows/implement.yml:91-111`, `GLOSSARY.md` *The agent's own
 runner*). Two consequences:
 
 - **No loop credential in a job that runs the agent.** The App key, every token minted from it, and
-  `AGENT_PAT` are named only in jobs that run no model (`CONTEXT.md` *The loop's identity*, ADOPTING
+  `AGENT_PAT` are named only in jobs that run no model (`GLOSSARY.md` *The loop's identity*, ADOPTING
   §2 and §8). That is what makes the App's Workflows: write acceptable.
 - **No job that writes runs after the agent on the agent's machine.** A publish job runs on a fresh
   runner and takes nothing from the agent's job but a `git bundle`, which it checks against facts
@@ -149,7 +149,7 @@ loop the VM is the sandbox, and bwrap matters only to an adopter who wants a sec
 job, a credential job on the adopter's runner is as clean as one on GitHub's. The rule is about what
 happens when the reset is *not* correct — a misconfigured overlay, a runner registered without
 `--ephemeral`, a VM that shares a bridge with the last one. Then an agent job leaves something
-behind and the next job on that machine holds the App key: the exact path `CONTEXT.md` closes.
+behind and the next job on that machine holds the App key: the exact path `GLOSSARY.md` closes.
 Keeping the key on GitHub's runners makes the adopter's isolation a control for the **model token
 and the adopter's own network**, and never for the loop's write credential. The price is small:
 the credential jobs are 51 actual minutes of 882.

@@ -52,3 +52,5 @@ enforces. A rule a tool can enforce belongs in the tool.
 - **A test that runs a subcommand does it through `tests/cli-inputs.ts`**, and writes `process.env`
   nowhere else.
 ```
+
+**The domain model** is the repository's `GLOSSARY.md` as `main` has it, not this checkout's copy. Read it with `git show refs/remotes/origin/main:GLOSSARY.md`: its `## Glossary` first, then only the sections below it that the change touches; where it has no glossary, read it whole.

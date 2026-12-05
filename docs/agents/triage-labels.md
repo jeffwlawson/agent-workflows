@@ -59,7 +59,7 @@ an issue; an `agent:*` label is a position in a state machine. An issue can sit 
 state, not an unfinished transition.
 
 The workflow-state labels are listed in `docs/ADOPTING.md` §3 and their transitions in
-`CONTEXT.md`; this file does not restate them, because a second copy is a second thing to keep in
+`GLOSSARY.md`; this file does not restate them, because a second copy is a second thing to keep in
 step.
 
 ## The one join: `ready-for-agent` → `agent:implement`, by hand

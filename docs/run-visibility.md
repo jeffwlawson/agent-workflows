@@ -18,7 +18,7 @@ start, that is no longer so: since #790 the scan also runs every `SCAN_INTERVAL_
 
 This is a long-term, low-priority options survey, not a build request. Nothing in it is a decision.
 
-Short forms: `DS` = `docs/deploying-the-service.md`; `CTX` = `CONTEXT.md`. Other paths are written
+Short forms: `DS` = `docs/deploying-the-service.md`; `CTX` = `GLOSSARY.md`. Other paths are written
 out.
 
 ---

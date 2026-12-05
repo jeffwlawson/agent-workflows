@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { callersIn, type InstalledCaller } from "../setup/callers.js";
-import { diagnose, domainModelOf, render, SETUP_VARIABLE, type Finding, type RepoFacts } from "../setup/doctor.js";
+import { CONTEXT_FILE, diagnose, domainModelOf, GLOSSARY_FILE, render, SETUP_VARIABLE, type Finding, type RepoFacts, type RootEntry } from "../setup/doctor.js";
 import { commonWriters } from "../shared/common.js";
 import type { InputValues } from "../shared/env.js";
 import { PACKAGE_NAME } from "../shared/manifest.js";
@@ -169,7 +169,16 @@ const readRepository = async (github: FleetGitHub, repo: string, packageName: st
   const labels = await github.labelsWith(repo, token);
   // An empty repository has no root to list, which is no file at all.
   const root = (await github.entriesWith(repo, "", token)) ?? [];
-  const files = new Set(root.filter((entry) => entry.type === "file" || entry.type === "symlink").map((entry) => entry.name));
+  const files = new Map(
+    root.flatMap((entry): [string, RootEntry][] => (entry.type === "file" || entry.type === "symlink" ? [[entry.name, entry.type]] : [])),
+  );
+  // The listing names no link's target, and the API reads a link to a file as
+  // that file's text: a linked CONTEXT.md reading as GLOSSARY.md reads is the
+  // cutover's bridge (#959), as doctor finds it in a checkout.
+  const contextLinksToGlossary =
+    files.get(CONTEXT_FILE) === "symlink" &&
+    files.has(GLOSSARY_FILE) &&
+    (await github.fileWith(repo, CONTEXT_FILE, token)) === (await github.fileWith(repo, GLOSSARY_FILE, token));
   // The callers as `doctor` finds them in a checkout: every `.yml` and `.yaml` file there, a symlink as the file it names (#842), in filename order.
   const workflows = ((await github.entriesWith(repo, WORKFLOW_DIR, token)) ?? [])
     .filter((entry) => (entry.type === "file" || entry.type === "symlink") && (entry.name.endsWith(".yml") || entry.name.endsWith(".yaml")))
@@ -184,7 +193,7 @@ const readRepository = async (github: FleetGitHub, repo: string, packageName: st
     onService: true,
     callers,
     verify,
-    facts: serviceFacts({ orchestrator, agentSetup, labels, domainModel: domainModelOf(files) }),
+    facts: serviceFacts({ orchestrator, agentSetup, labels, domainModel: domainModelOf(files, contextLinksToGlossary) }),
   };
 };
 

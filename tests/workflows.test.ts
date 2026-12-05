@@ -6571,7 +6571,7 @@ describe("the filing invariant is amended where it is written, not only where it
  * PRD #171 changed what a PRD chain's pull requests are — a **slice PR** per
  * sub-issue, each with its own review round, and one **PRD PR** a human decides
  * to merge — and four docs stated the old shape as a rule: `docs/parity.md` §2a
- * and §10 ("review is once per PR, never once per slice"), `CONTEXT.md` ("review adds a
+ * and §10 ("review is once per PR, never once per slice"), `GLOSSARY.md` ("review adds a
  * trigger label in exactly one case"), `docs/agents/ticket-shape.md` ("one PR
  * per PRD"), and `docs/ADOPTING.md`, which had no word on what a verdict does
  * to a chain.
@@ -6585,7 +6585,7 @@ describe("the filing invariant is amended where it is written, not only where it
  */
 describe("the one-PR-per-PRD rule is amended where it is written, not only where it is obeyed", () => {
   const parity = fs.readFileSync(path.join("docs", "parity.md"), "utf8");
-  const context = fs.readFileSync("CONTEXT.md", "utf8");
+  const context = fs.readFileSync("GLOSSARY.md", "utf8");
   const adopting = fs.readFileSync(path.join("docs", "ADOPTING.md"), "utf8");
   const ticketShape = fs.readFileSync(path.join("docs", "agents", "ticket-shape.md"), "utf8");
 
@@ -6652,7 +6652,7 @@ describe("the one-PR-per-PRD rule is amended where it is written, not only where
    * cycle is said where the first arrow's reasoning is: it lands on the parent,
    * never on a pull request, and is bounded by the number of sub-issues.
    */
-  it("amends CONTEXT.md: review adds a trigger label in two cases, and the table has implement-prd's row", () => {
+  it("amends GLOSSARY.md: review adds a trigger label in two cases, and the table has implement-prd's row", () => {
     expect(context).not.toContain("Review adds a trigger label in exactly one case");
     expect(context).toContain("Review adds a trigger label in two cases.");
 
@@ -6694,7 +6694,7 @@ describe("the one-PR-per-PRD rule is amended where it is written, not only where
    * a contributor read: none of the retired terms is left describing the chain
    * as it is, and the CI requirement on PRD branches is gone with them.
    */
-  it("retires the slice-PR vocabulary from CONTEXT.md and ADOPTING.md", () => {
+  it("retires the slice-PR vocabulary from GLOSSARY.md and ADOPTING.md", () => {
     for (const doc of [context, adopting]) {
       expect(doc).not.toMatch(/slice PRs?\b/i);
       expect(doc).not.toMatch(/slice branch/i);
@@ -7241,7 +7241,7 @@ describe("the adoption doc gives every label a lifecycle, in a column", () => {
    */
   it("offers no retired label as a live one", () => {
     const docs = [
-      "CONTEXT.md",
+      "GLOSSARY.md",
       ADOPTING,
       TRIAGE,
       path.join("docs", "parity.md"),
@@ -7266,7 +7266,7 @@ describe("the adoption doc gives every label a lifecycle, in a column", () => {
    */
   it("offers agent:in-progress as nothing but retired", () => {
     const label = "agent:in-progress";
-    for (const doc of ["CONTEXT.md", ADOPTING, TRIAGE, path.join("docs", "parity.md"), path.join("setup", "SETUP.md")]) {
+    for (const doc of ["GLOSSARY.md", ADOPTING, TRIAGE, path.join("docs", "parity.md"), path.join("setup", "SETUP.md")]) {
       expect(fs.readFileSync(doc, "utf8"), doc).not.toMatch(new RegExp(`gh label create +"${label}"`));
     }
     for (const row of rows()) expect(row).not.toContain(label);
@@ -8514,7 +8514,7 @@ describe("every gh call reaches argv, never a shell", () => {
  * in it may name this repo's toolchain.
  *
  * The seam that replaces both already exists and is load-bearing: every prompt
- * reads `CONTEXT.md` first and already has `CLAUDE.md` in its context (#638),
+ * reads `GLOSSARY.md` first and already has `CLAUDE.md` in its context (#638),
  * so what is specific to a repo lives with the adopter rather than with the
  * template. The prompts point at those two files; the files answer.
  *

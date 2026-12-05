@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { describe, expect, it } from "vitest";
+import { renderBaseRulesForReview } from "../review/base-rules.js";
 import { RUNNERS } from "../shared/contract.js";
 
 const read = (prompt: string): string => fs.readFileSync(prompt, "utf8").replace(/\s+/g, " ");
@@ -57,7 +58,7 @@ it("implement searches a saved test run rather than running the tests again to s
 /**
  * `claude -p` loads `CLAUDE.md` itself (#272), so implement says it is in
  * context rather than asking for a second copy, and keeps the reason it
- * defers to it. `CONTEXT.md` is not loaded, so that read stays.
+ * defers to it. `GLOSSARY.md` is not loaded, so that read stays.
  */
 describe("implement treats CLAUDE.md as already loaded", () => {
   const text = read("implement/prompt.md");
@@ -70,8 +71,8 @@ describe("implement treats CLAUDE.md as already loaded", () => {
     expect(text).toContain("it is the copy that is kept current");
   });
 
-  it("still asks for CONTEXT.md to be read", () => {
-    expect(text).toContain("Read `CONTEXT.md` before changing code");
+  it("still asks for GLOSSARY.md to be read", () => {
+    expect(text).toContain("Read `GLOSSARY.md` before changing code");
   });
 });
 
@@ -79,7 +80,7 @@ describe("implement treats CLAUDE.md as already loaded", () => {
  * The same holds for every runner (#638): each starts `claude -p` in the
  * checkout, which loads `CLAUDE.md` before the prompt is read, so a prompt
  * asking for it again pays for a second copy on every run. Each says it is
- * already loaded, and none asks for it to be read; the `CONTEXT.md` read stays.
+ * already loaded, and none asks for it to be read; the domain model's read stays.
  */
 describe.each(Object.keys(RUNNERS).map((runner) => `${runner}/prompt.md`))("%s does not re-read CLAUDE.md", (prompt) => {
   const text = fs.readFileSync(prompt, "utf8");
@@ -91,24 +92,58 @@ describe.each(Object.keys(RUNNERS).map((runner) => `${runner}/prompt.md`))("%s d
     expect(text).not.toMatch(/^\s*- `CLAUDE\.md`:/m);
   });
 
-  it("says CLAUDE.md is already in context, and still asks for CONTEXT.md", () => {
+  it("says CLAUDE.md is already in context, and still asks for the domain model", () => {
     expect(read(prompt)).toContain("`CLAUDE.md` is already in your context; do not read it again.");
-    expect(read(prompt)).toMatch(/Read `CONTEXT\.md`/);
+    expect(read(prompt)).toMatch(prompt === "review/prompt.md" ? /Read the domain model first/ : /Read `GLOSSARY\.md`/);
   });
 });
 
 /**
- * `CONTEXT.md` is read before any work on every run, and here runs to
- * hundreds of lines (#640). Each runner reads its glossary first and only the
- * sections the change touches, and falls back to the whole file where an
- * adopter's has no glossary, so a repository without one reads what it read
- * before. The sentence names no section and no term: the prompts name no domain.
+ * The domain model, `GLOSSARY.md`, is read before any work on every run, and
+ * here runs to hundreds of lines (#640). Each runner reads its glossary first
+ * and only the sections the change touches, and falls back to the whole file
+ * where an adopter's has no glossary, so a repository without one reads what
+ * it read before. The sentence names no section and no term: the prompts name
+ * no domain. The writers read their checkout's copy; the review reads the base
+ * branch's (#959), so its sentence is in what the workflow renders under
+ * *THE BASE BRANCH'S RULES*.
  */
 const GLOSSARY_READ =
-  "In `CONTEXT.md`, read the `## Glossary` at the top first, then only the sections below it that the change touches; where it has no glossary, read it whole.";
+  "In `GLOSSARY.md`, read the `## Glossary` at the top first, then only the sections below it that the change touches; where it has no glossary, read it whole.";
 
-describe.each(Object.keys(RUNNERS).map((runner) => `${runner}/prompt.md`))("%s reads CONTEXT.md by its glossary", (prompt) => {
+const WRITERS = Object.keys(RUNNERS)
+  .filter((runner) => runner !== "review")
+  .map((runner) => `${runner}/prompt.md`);
+
+describe.each(WRITERS)("%s reads its checkout's GLOSSARY.md by its glossary", (prompt) => {
   it("reads the glossary first, then by section, with the whole-file fallback", () => {
     expect(read(prompt)).toContain(GLOSSARY_READ);
+  });
+});
+
+describe("the review's domain model (#959)", () => {
+  const review = read("review/prompt.md");
+
+  it("is the one THE BASE BRANCH'S RULES names, and is never read from the checkout", () => {
+    expect(review).toContain("Read the domain model *THE BASE BRANCH'S RULES* names");
+    expect(review).toContain("Read the domain model first, as *THE BASE BRANCH'S RULES* says: the base branch's `GLOSSARY.md`, never this checkout's copy");
+    expect(review).toContain("the distinctions the domain model draws");
+    expect(review).not.toMatch(/Read `GLOSSARY\.md`/);
+    expect(review).not.toContain("In `GLOSSARY.md`, read");
+  });
+
+  it("is read by its glossary first, as the base rules render it", () => {
+    const rendered = renderBaseRulesForReview(
+      { kind: "read", reviewMd: undefined, claudeMd: [], codingStandards: undefined, codingStandardsChanged: false, glossary: "GLOSSARY.md", glossaryChanged: false },
+      "main",
+    );
+    expect(rendered).toContain("`git show refs/remotes/origin/main:GLOSSARY.md`: its `## Glossary` first, then only the sections below it that the change touches; where it has no glossary, read it whole.");
+  });
+});
+
+/** The domain model's old name, which nothing in the loop reads since #959. */
+describe.each(Object.keys(RUNNERS).map((runner) => `${runner}/prompt.md`))("%s", (prompt) => {
+  it("names no CONTEXT.md", () => {
+    expect(fs.readFileSync(prompt, "utf8")).not.toContain("CONTEXT.md");
   });
 });

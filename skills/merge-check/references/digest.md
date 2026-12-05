@@ -21,7 +21,7 @@ The reads a digest usually makes are these, all `GET`s through `gh api repos/<ow
 | Loop runs, in progress or stuck | `actions/runs?status=in_progress`, `actions/runs?per_page=30` |
 | Sub-issues and blockers, for the briefs | `issues/<n>/sub_issues`, `issues/<n>/dependencies/blocked_by` |
 | The head, for verify | `git fetch origin main "pull/<n>/head"` |
-| Tags, where the tests or step 1 read a release (`git show v<pin>:…`, `CONTEXT.md` at the pinned tag) | `git fetch --tags origin` |
+| Tags, where the tests or step 1 read a release (`git show v<pin>:…`, `GLOSSARY.md` at the pinned tag) | `git fetch --tags origin` |
 
 So a token with read access to contents, pull requests, issues, commit statuses, checks and actions is enough. The table is not a limit: any other read the check needs (another `GET`, a `git fetch`, `git show` of what was fetched) is made too. The line is at writes: no `POST`, `PUT`, `PATCH` or `DELETE`, no `git push`, whatever the call. A write that is refused is not retried by another route (the MCP file tool, a different token, `git push`): the refusal is the mode working, so leave it and go on.
 

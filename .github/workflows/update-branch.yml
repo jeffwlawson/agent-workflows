@@ -17,7 +17,7 @@ name: Agent Update Branch (reusable)
 # The *runner* half of that is closed structurally since
 # jeffwlawson/winget-manifest-lint#96: the runners are a version pinned in this
 # file, which is base-controlled. What still comes from the PR head is the
-# repo's own `CONTEXT.md` and `CLAUDE.md` — an agent applying superseded
+# repo's own `GLOSSARY.md` and `CLAUDE.md` — an agent applying superseded
 # conventions — and the code under review itself.
 #
 # Most refreshes are a clean merge, which needs no agent at all. The agent is

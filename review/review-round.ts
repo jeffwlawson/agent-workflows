@@ -232,9 +232,9 @@ export const readReviewHistory = (
  * (#202, PRD #200 decision 5), for `deriveVerdict`'s early stop, or `undefined`
  * where this review follows no fix round.
  *
- * **Given** is every finding open when this review started, by id: the fix run
- * is shown every open thread, so what is open now is what it was asked to
- * address. **Closed** is those of them this review closed, whatever closed them:
+ * **Given** is every finding open when this review started, by id, bar a
+ * maintainer-only one (below): the fix run is shown every other open thread,
+ * so what is open now is what it was asked to address. **Closed** is those of them this review closed, whatever closed them:
  * verified fixed, or declined by a maintainer, which is a human moving the pull
  * request on. Matched by the ids the workflow wrote, never by text or by count,
  * so a finding that returns reworded is not progress and a new one this review
@@ -243,6 +243,10 @@ export const readReviewHistory = (
  * A finding whose thread already carries this workflow's closing reply is left
  * out of both. An earlier review verified it and only the resolve failed, so
  * closing it again says nothing about the fix round.
+ *
+ * So is one the review before the round flagged **maintainer-only** (#974):
+ * the fix agent was not handed it, so whatever happened to it says nothing
+ * about the round either.
  */
 export const fixRoundProgress = (
   history: ReviewHistory,
@@ -250,7 +254,7 @@ export const fixRoundProgress = (
   resolved: readonly CarriedFinding[],
 ): FixRoundProgress | undefined => {
   if (!history.afterFixRound) return undefined;
-  const given = new Set(carried.filter((f) => f.closedAs === undefined).map((f) => f.id));
+  const given = new Set(carried.filter((f) => f.closedAs === undefined && f.maintainerOnly !== true).map((f) => f.id));
   const closed = new Set(resolved.map((f) => f.id).filter((id) => given.has(id)));
   return { given: given.size, closed: closed.size };
 };

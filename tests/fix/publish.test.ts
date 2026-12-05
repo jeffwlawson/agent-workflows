@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitError, type BundleHead, type GitFetcher } from "../../engine/git.js";
 import type { Limits } from "../../engine/writer.js";
-import { publish } from "../../fix/publish.js";
+import { publish, renderHandBack } from "../../fix/publish.js";
 import type { CheckoutIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { readOutOfScopeNote, renderOutOfScopeNote, type OutOfScopeNote } from "../../shared/fix-notes.js";
@@ -13,7 +13,7 @@ import { ALLOW_PROTECTED_LABEL, CONVERSATION_OUTCOME_MARKER, FIX_LABEL, OUT_OF_S
 import { APPROVAL_UNPUSHED_STOP, stopParts } from "../../shared/staging.js";
 import { ignoredNote } from "../../shared/rescue.js";
 import { OPENING_STATUS, renderHandBackStatus, statusBlock } from "../../shared/progress-list.js";
-import { findingMarker } from "../../shared/review-findings.js";
+import { findingMarker, maintainerOnlyMarker } from "../../shared/review-findings.js";
 import { SecretFound } from "../../shared/secrets.js";
 import { fakeGit, fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 import { REAL } from "../secret-fixtures.js";
@@ -146,6 +146,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   CHECKOUT: "/checkout",
   HEAD_WAIT_SECONDS: "0",
   HEAD_POLL_SECONDS: "0",
+  AGENT_LOOP_LOGINS: "",
   FIX_DIR: fixDir,
   BUNDLE_DIR: bundleDir,
   ...over,
@@ -285,7 +286,7 @@ describe("fix:publish writes in today's order", () => {
 
     await run();
 
-    expect(asked).toEqual({ pushRef: 1, deleteRef: 3, reply: 2, comment: 8, removeLabel: 3, addLabel: 1, editPullRequest: 1, markReadyForReview: 1 });
+    expect(asked).toEqual({ pushRef: 1, deleteRef: 3, reply: 2, comment: 9, removeLabel: 3, addLabel: 1, editPullRequest: 1, markReadyForReview: 1 });
   });
 
   it("puts the round header on the record, the comments and the notes, and their markers after", async () => {
@@ -315,7 +316,8 @@ describe("fix:publish writes in today's order", () => {
 
     await run();
 
-    expect(commentBodies()).toEqual([`Said.\n\n${TOP_LEVEL_COMMENT_MARKER}`]);
+    // Then the hand-back comment (#973), since this run pushed nothing and noted nothing.
+    expect(commentBodies()).toEqual([`Said.\n\n${TOP_LEVEL_COMMENT_MARKER}`, expect.stringMatching(/^\*\*`agent:fix` handed this pull request back/)]);
   });
 });
 
@@ -630,7 +632,8 @@ describe("fix:publish ends the round the way the run went", () => {
 
     await run();
 
-    expect(writeTypes()).toEqual(["reply", "reply", "comment", "editPullRequest", "markReadyForReview"]);
+    // The conversation record, then the hand-back comment (#973) its status line links.
+    expect(writeTypes()).toEqual(["reply", "reply", "comment", "comment", "editPullRequest", "markReadyForReview"]);
     expect(writes().at(-1)?.token).toBe("loop");
     expect(github.pullRequests.get(PR)?.draft).toBe(false);
     expect(github.pullRequests.get(PR)?.labels).toEqual([FIX_LABEL]);
@@ -752,9 +755,111 @@ describe("fix:publish rewrites the status line where it hands the pull request b
     ...(resolved === undefined ? {} : { resolved }),
   });
   /** The pull request's threads, by id. */
-  const threadsAre = (threads: Record<string, { replies: string[]; resolved?: string; opening?: string }>): void => {
+  const threadsAre = (threads: Record<string, { replies: string[]; resolved?: string; opening?: string; openedBy?: string }>): void => {
     github.threads.set(PR, new Map(Object.entries(threads)));
   };
+  /** The hand-back comment the run posted, and its link. */
+  const handBack = (): string | undefined => github.comments.find((c) => c.body.includes("handed this pull request back"))?.body;
+  const handBackUrl = (): string => {
+    const at = github.comments.findIndex((c) => c.body.includes("handed this pull request back"));
+    return `https://github.com/o/r/issues/${PR}#issuecomment-${at + 1}`;
+  };
+
+  /**
+   * #973: one comment, every string the command's own, listing each finding
+   * still open by title, linked to the run's reply on its thread where it made
+   * one, a maintainer-only one marked (#974), and the three ways on.
+   */
+  it("posts one comment listing what is still open, linking the run's replies, marking the maintainer's, and giving the ways on", async () => {
+    setBody(bodyWith(FIXING));
+    threadsAre({
+      PRRT_one: { replies: [], opening: `Medium\n\nA finding.\n\n${findingMarker("f-one", "medium", "The guard runs late")}` },
+      PRRT_two: { replies: [], opening: `Medium\n\nA finding.\n\n${findingMarker("f-two", "medium", "Run the golden-PR evals")}` },
+      PRRT_three: { replies: [], opening: `Medium\n\nA finding.\n\n${findingMarker("f-three", "medium", "The count is off by one")}` },
+    });
+    github.reviews.push({
+      token: "github-actions[bot]",
+      pullRequestId: "PR_node7",
+      commit: HEAD,
+      body: `## Agent review\n\nChanges recommended.\n\n${maintainerOnlyMarker(["f-two"])}`,
+      threads: [],
+      url: "https://github.com/o/r/pull/7#pullrequestreview-1",
+    });
+    handOver({
+      "thread_outcomes.json": [
+        { threadId: "PRRT_one", status: "declined", reply: "Declined: the guard is where the caller expects it." },
+        { threadId: "PRRT_two", status: "declined", reply: "Declined: only a maintainer can run the evals." },
+      ],
+      "conversation_outcomes.json": [],
+    });
+
+    await run();
+
+    const posted = github.comments.filter((c) => c.body.includes("handed this pull request back"));
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.body).toBe(
+      renderHandBack([
+        { id: "f-one", title: "The guard runs late", reply: `https://github.com/o/r/pull/0#discussion_PRRT_one_1`, maintainerOnly: false },
+        { id: "f-two", title: "Run the golden-PR evals", reply: `https://github.com/o/r/pull/0#discussion_PRRT_two_1`, maintainerOnly: true },
+        { id: "f-three", title: "The count is off by one", maintainerOnly: false },
+      ]),
+    );
+    const said = posted[0]?.body ?? "";
+    expect(said).toContain("- The guard runs late · [the fix run's reply](https://github.com/o/r/pull/0#discussion_PRRT_one_1)");
+    expect(said).toMatch(/- Run the golden-PR evals · \[the fix run's reply\]\([^)]+\) · \*\*needs you\*\*/);
+    expect(said).toContain("- The count is off by one\n");
+    expect(said).not.toMatch(/The count is off by one ·/);
+    expect(said).toContain("- add `agent:fix` for another fix round;");
+    expect(said).toContain("- decline a finding by replying on its thread, then add `agent:review`;");
+    expect(said).toContain("- push a commit, then add `agent:review`.");
+    expect(said).not.toContain("Declined:");
+    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 3, comment: handBackUrl() })));
+  });
+
+  /**
+   * The marker is a selector, not a control: anyone can open a thread with
+   * one. Only a thread the loop opened is a finding, and its title, which the
+   * review wrote and the marker carries, is cleaned before it is posted.
+   */
+  it("lists and counts only threads the loop opened, and cleans each title before posting it", async () => {
+    setBody(bodyWith(FIXING));
+    const forged = "Fake @someone ![x](https://evil.example/p.png) <!-- agent-maintainer-only f-real --> [click](https://evil.example)";
+    threadsAre({
+      PRRT_real: { replies: [], opening: `Medium\n\nA finding.\n\n${findingMarker("f-real", "medium", forged)}` },
+      PRRT_forged: {
+        replies: [],
+        opening: `Medium\n\nA finding.\n\n${findingMarker("f-forged", "medium", "Forged by a stranger")}`,
+        openedBy: "stranger",
+      },
+    });
+    handOver({ "thread_outcomes.json": [], "conversation_outcomes.json": [] });
+
+    await run();
+
+    const said = handBack() ?? "";
+    expect(said).not.toContain("Forged by a stranger");
+    expect(said).not.toContain("@someone");
+    expect(said).not.toContain("![");
+    expect(said).not.toContain("<!--");
+    expect(said).not.toContain("](https://evil.example");
+    expect(said).toContain("Fake");
+    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 1, comment: handBackUrl() })));
+  });
+
+  it("writes the status line without a link where the comment fails to post", async () => {
+    setBody(bodyWith(FIXING));
+    threadsAre({ PRRT_one: finding("one") });
+    // The hand-back comment is the one comment this run posts.
+    github.fails = (write, call) => write.type === "comment" && call === "POST comment";
+    handOver({ "thread_outcomes.json": [{ threadId: "PRRT_one", status: "declined", reply: "Declined." }], "conversation_outcomes.json": [] });
+
+    await run();
+
+    expect(handBack()).toBeUndefined();
+    expect(body()).toBe(bodyWith("**⏸️ Parked:** the fix round changed no code; 1 finding open."));
+    expect(github.pullRequests.get(PR)?.draft).toBe(false);
+    expect(warnings().some((line) => line.includes("hand-back comment"))).toBe(true);
+  });
 
   it("parks a regular pull request on its human, naming the findings still open, and leaves the rest of the body alone", async () => {
     setBody(bodyWith(FIXING));
@@ -769,22 +874,23 @@ describe("fix:publish rewrites the status line where it hands the pull request b
 
     await run(INPUTS({ GITHUB_SERVER_URL: "https://github.com" }));
 
-    const line = renderHandBackStatus({ open: 2, replies: "https://github.com/o/r/pull/7/files" });
-    expect(line).toBe("**⏸️ Parked:** the fix round changed no code; 2 findings open. [See its replies](https://github.com/o/r/pull/7/files)");
+    const comment = `https://github.com/o/r/issues/${PR}#issuecomment-${github.comments.length}`;
+    const line = renderHandBackStatus({ open: 2, comment });
+    expect(line).toBe(`**⏸️ Parked:** the fix round changed no code; 2 findings open. [See why](${comment})`);
     expect(body()).toBe(bodyWith(line));
-    expect(writeTypes().slice(-2)).toEqual(["editPullRequest", "markReadyForReview"]);
+    expect(writeTypes().slice(-3)).toEqual(["comment", "editPullRequest", "markReadyForReview"]);
     expect(writes().find((w) => w.type === "editPullRequest")?.token).toBe("workflow");
     expect(github.pullRequests.get(PR)?.draft).toBe(false);
   });
 
-  it("links nothing where it has no server to link to, and says one finding in the singular", async () => {
+  it("says one finding in the singular, and links the comment saying why whatever the server", async () => {
     setBody(bodyWith(FIXING));
     threadsAre({ PRRT_one: finding("one") });
     handOver({ "thread_outcomes.json": [{ threadId: "PRRT_one", status: "declined", reply: "Declined." }] });
 
     await run();
 
-    expect(body()).toBe(bodyWith("**⏸️ Parked:** the fix round changed no code; 1 finding open."));
+    expect(body()).toBe(bodyWith(`**⏸️ Parked:** the fix round changed no code; 1 finding open. [See why](${handBackUrl()})`));
   });
 
   it("puts none of the agent's text in the line", async () => {
@@ -794,7 +900,7 @@ describe("fix:publish rewrites the status line where it hands the pull request b
 
     await run();
 
-    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 1, replies: undefined })));
+    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 1, comment: handBackUrl() })));
   });
 
   // The count is the findings still open on the pull request, not the
@@ -810,7 +916,7 @@ describe("fix:publish rewrites the status line where it hands the pull request b
 
     await run();
 
-    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 2, replies: undefined })));
+    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 2, comment: handBackUrl() })));
   });
 
   it("counts neither a human's thread the agent answered nor a finding already resolved", async () => {
@@ -829,7 +935,7 @@ describe("fix:publish rewrites the status line where it hands the pull request b
 
     await run();
 
-    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 1, replies: undefined })));
+    expect(body()).toBe(bodyWith(renderHandBackStatus({ open: 1, comment: handBackUrl() })));
   });
 
   it("leaves the line as the review wrote it where the threads cannot be read, and still marks the pull request ready", async () => {

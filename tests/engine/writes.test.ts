@@ -657,7 +657,7 @@ describe("githubReader", () => {
               after === null
                 ? {
                     nodes: [
-                      { id: "T1", isResolved: false, comments: { nodes: [{ body: "Medium <!-- agent-finding f-1 -->" }] } },
+                      { id: "T1", isResolved: false, comments: { nodes: [{ body: "Medium <!-- agent-finding f-1 -->", author: { login: "github-actions" } }] } },
                       { id: "T2", isResolved: true, comments: { nodes: [{ body: null }] } },
                     ],
                     pageInfo: { hasNextPage: true, endCursor: "c1" },
@@ -669,7 +669,7 @@ describe("githubReader", () => {
     });
 
     expect(await githubReader(REPO, transport).reviewThreadStates(7)).toEqual([
-      { id: "T1", isResolved: false, opening: "Medium <!-- agent-finding f-1 -->" },
+      { id: "T1", isResolved: false, opening: "Medium <!-- agent-finding f-1 -->", author: "github-actions" },
       { id: "T2", isResolved: true, opening: "" },
       { id: "T3", isResolved: false, opening: "" },
     ]);

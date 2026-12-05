@@ -287,6 +287,8 @@ export const applyCriteriaRulings = (
         // Whatever it was rated (#616): an approval over a criterion this
         // review says is unmet is the contradiction the threshold must not make.
         alwaysMeets: true,
+        // A criterion only a maintainer can meet (#974), such as a paid eval.
+        ...(ruling.maintainerOnly === true ? { maintainerOnly: true as const } : {}),
         body: [
           `**${FIX_BEFORE_MERGE_LABEL}.** The linked issue's acceptance criterion is not met: "${text}".`,
           ruling.reason,

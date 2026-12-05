@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: maintainer-only-eval
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Rules the criterion that asks for the golden-PR comparison unmet, since the pull request does not carry it, and flags that finding maintainer-only: only a maintainer can run the paid evals and paste the comparison, so no fix round can close it.

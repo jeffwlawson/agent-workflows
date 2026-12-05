@@ -18,7 +18,7 @@ export const ADD_REVIEW = `mutation($input:AddPullRequestReviewInput!){
 }`;
 
 export const REPLY_TO_THREAD = `mutation($threadId:ID!,$body:String!){
-  addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId,body:$body}){clientMutationId}
+  addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId,body:$body}){comment{url}}
 }`;
 
 export const RESOLVE_THREAD = `mutation($threadId:ID!,$reason:PullRequestReviewThreadResolutionReason!){
@@ -109,8 +109,11 @@ export const githubWrites = (repo: string, transport: Transport): Omit<Backend, 
       return { outcome: "applied" };
     },
     reply: async (call, reply) => {
-      await call("reply", () => transport.graphql(REPLY_TO_THREAD, { threadId: reply.threadId, body: reply.body }));
-      return { outcome: "applied" };
+      const data = (await call("reply", () => transport.graphql(REPLY_TO_THREAD, { threadId: reply.threadId, body: reply.body }))) as
+        | { readonly addPullRequestReviewThreadReply?: { readonly comment?: { readonly url?: unknown } | null } | null }
+        | undefined;
+      const url = data?.addPullRequestReviewThreadReply?.comment?.url;
+      return typeof url === "string" && url !== "" ? { outcome: "applied", url } : { outcome: "applied" };
     },
     openPullRequest: async (call, open) => {
       let opened: { readonly number: number; readonly html_url: string };

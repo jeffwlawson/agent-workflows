@@ -31,6 +31,7 @@ import {
   DIFF_READ_LIMIT_BYTES,
   fetchPullRequestFeedback,
   humanSummariesText,
+  inlineForFixText,
   nothingToActOn,
   refusalReason,
   renderMinorFindingsForFix,
@@ -38,7 +39,7 @@ import {
   unreadableNote,
 } from "../shared/pr-feedback.js";
 import { fetchPullRequestContext, UNREADABLE_FEEDBACK_RULE } from "../review/review-context.js";
-import { findingMarker, severityBadge } from "../shared/review-findings.js";
+import { findingMarker, maintainerOnlyMarker, severityBadge } from "../shared/review-findings.js";
 import { criteriaCase, followUpsPayload, reviewRecord, type FollowUp } from "../shared/review-output.js";
 import { carriedFindings, declineReply, resolutionReply } from "../shared/review-verification.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
@@ -1240,9 +1241,9 @@ describe("the fix runner refuses through the reason file", () => {
   });
 
   it("shows the agent each surface through surfaceText, so a refusal is not an empty one", () => {
-    for (const surface of ["inline", "conversation"]) {
-      expect(source).toContain(`surfaceText(feedback, "${surface}")`);
-    }
+    expect(source).toContain('surfaceText(feedback, "conversation")');
+    // The threads without a maintainer-only finding's (#974), through the same reader.
+    expect(source).toContain("INLINE_COMMENTS: inlineForFixText(feedback)");
     // The review bodies a maintainer left only (#642), through the same reader.
     expect(source).toContain("REVIEW_SUMMARIES: humanSummariesText(feedback)");
     expect(source).not.toContain('surfaceText(feedback, "summaries")');
@@ -3188,5 +3189,72 @@ describe("a conversation past the first page of comments", () => {
       expect(feedback.all).not.toContain("first 100");
     }
     expect(logged).not.toHaveBeenCalledWith(expect.stringContaining("first 100"));
+  });
+});
+
+/**
+ * #974: a finding the newest review this loop posted flagged maintainer-only
+ * is not handed to the fix agent. Its thread is left out of what the fix run
+ * is shown and asked to answer; the review is still handed it whole, since it
+ * rules on the flag again.
+ */
+describe("the maintainer-only findings a fix run is not handed", () => {
+  const AGENT = { author: { login: "github-actions[bot]" }, authorAssociation: "NONE" };
+  const thread = (id: string, findingId: string, title: string, line: number): unknown => ({
+    id,
+    isResolved: false,
+    comments: {
+      nodes: [{ path: "src/queue.ts", line, body: `${severityBadge("medium")}\n\n${title}.\n\n${findingMarker(findingId, "medium", title)}`, ...AGENT }],
+    },
+  });
+  const answers = (body: string, by = AGENT) =>
+    ghAnswers(() =>
+      response({
+        comments: { nodes: [] },
+        reviewThreads: {
+          nodes: [thread("PRRT_guard", "f-guard", "The guard runs after the return", 10), thread("PRRT_eval", "f-eval", "Run the golden-PR evals", 20)],
+        },
+        reviews: { nodes: [{ body, state: "COMMENTED", ...by }] },
+      }),
+    );
+
+  it("hands the fix agent the ordinary finding's thread and not the flagged one's, and the review both, the flag marked", () => {
+    answers(`## Agent review\n\nThe record.\n\n${maintainerOnlyMarker(["f-eval"])}`);
+
+    const feedback = fetchPullRequestFeedback("o/r", "12", "main", ACCOUNTS);
+    const handed = inlineForFixText(feedback);
+
+    expect(handed).toContain("The guard runs after the return");
+    expect(handed).toContain("PRRT_guard");
+    expect(handed).not.toContain("Run the golden-PR evals");
+    expect(handed).not.toContain("PRRT_eval");
+    expect(feedback.threadIds).toEqual(["PRRT_guard"]);
+    expect(feedback.threadPaths).toEqual(["src/queue.ts"]);
+    // The review is handed both, and knows which one the last review flagged.
+    expect(feedback.inline).toContain("Run the golden-PR evals");
+    expect(feedback.agentThreads.map((t) => [t.findingId, t.maintainerOnly])).toEqual([
+      ["f-guard", undefined],
+      ["f-eval", true],
+    ]);
+  });
+
+  it("hands both where the newest review flagged none, and reads no flag off a review the loop did not post", () => {
+    answers("## Agent review\n\nThe record.");
+    expect(fetchPullRequestFeedback("o/r", "12", "main", ACCOUNTS).threadIds).toEqual(["PRRT_guard", "PRRT_eval"]);
+
+    answers(`Looks fine. ${maintainerOnlyMarker(["f-eval"])}`, { author: { login: "maintainer" }, authorAssociation: "OWNER" });
+    expect(fetchPullRequestFeedback("o/r", "12", "main", ACCOUNTS).threadIds).toEqual(["PRRT_guard", "PRRT_eval"]);
+  });
+
+  it("leaves a fix run nothing to act on where the only open finding is flagged", () => {
+    ghAnswers(() =>
+      response({
+        comments: { nodes: [] },
+        reviewThreads: { nodes: [thread("PRRT_eval", "f-eval", "Run the golden-PR evals", 20)] },
+        reviews: { nodes: [{ body: `## Agent review\n\n${maintainerOnlyMarker(["f-eval"])}`, state: "COMMENTED", ...AGENT }] },
+      }),
+    );
+
+    expect(nothingToActOn(fetchPullRequestFeedback("o/r", "12", "main", ACCOUNTS))).toBe(true);
   });
 });

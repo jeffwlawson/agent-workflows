@@ -49,6 +49,7 @@ const inputs = (over: Partial<ProgressInputs> & { readonly built?: readonly numb
     ...(over.rounds === undefined ? {} : { rounds: over.rounds }),
     ...(over.open === undefined ? {} : { open: over.open }),
     ...(over.minor === undefined ? {} : { minor: over.minor }),
+    ...(over.maintainerOnly === undefined ? {} : { maintainerOnly: over.maintainerOnly }),
   };
 };
 
@@ -285,6 +286,31 @@ describe("the status line", () => {
       "| Final review | ✅ Approved · 2 minor |",
     );
     expect(renderProgressList(inputs({ ranges, verdict: "approval" }))).toContain("| 2 · #11 | ✅ Approved |");
+  });
+
+  /**
+   * #974: where every open finding is maintainer-only, the line hands them to
+   * the maintainer by title, on a regular pull request and on a PRD PR, with
+   * the link to the review.
+   */
+  it("reads Needs you and names each maintainer-only finding by title, on a regular pull request and a PRD PR", () => {
+    const review = `${PR}#pullrequestreview-4`;
+    const titles = ["Run the golden-PR evals", "Add the label the brief names"];
+    expect(renderPrStatus({ verdict: "changes recommended", startsFixRound: false, open: 2, maintainerOnly: titles, review })).toBe(
+      `**👤 Needs you:** the open findings need a step only you can take: “Run the golden-PR evals”, “Add the label the brief names”. [See it](${review})`,
+    );
+    expect(renderPrdStatus(inputs({ ranges, verdict: "other", open: 2, rounds: ROUNDS, maintainerOnly: titles }))).toBe(
+      `**👤 Needs you:** slice 2 of 3 · #11 · its open findings need a step only you can take: “Run the golden-PR evals”, “Add the label the brief names”. [See it](${review})`,
+    );
+    const rounds: RoundCounts = { ...ROUNDS, final: { reviews: 1, latestReview: `${PR}#pullrequestreview-9`, fixes: 0 } };
+    expect(renderPrdStatus(inputs({ built: [10, 11, 12], finalReview: "requested", verdict: "other", open: 1, rounds, maintainerOnly: [titles[0]!] }))).toBe(
+      `**👤 Needs you:** the final review's open findings need a step only you can take: “Run the golden-PR evals”. [See it](${PR}#pullrequestreview-9)`,
+    );
+    // Only where it parks: a round that starts is fixing, whatever it was handed.
+    expect(renderPrdStatus(inputs({ ranges, running: { kind: "fix" }, open: 2, rounds: ROUNDS, maintainerOnly: titles }))).toMatch(/^\*\*🔧 Fixing/);
+    expect(statusBlock(renderPrStatus({ verdict: "changes recommended", startsFixRound: false, open: 1, maintainerOnly: [titles[0]!], review }))).toContain(
+      "> **👤 Needs you:**",
+    );
   });
 
   it("goes between its own markers, and is replaced only where the body has them", () => {

@@ -7,7 +7,9 @@
 # "nothing here" value suite.yaml fixes it to. One case,
 # verification-fetch-token (#699), replays a verification pass: it reaches
 # WHAT THIS REVIEW FOLLOWS (HISTORY) and FINDINGS AN EARLIER REVIEW LEFT OPEN
-# (OPEN_FINDINGS). Every other case is on the suite's values, and no case
+# (OPEN_FINDINGS). maintainer-only-eval (#974) reaches THE BASE BRANCH'S
+# RULES, since its base carries a CODING_STANDARDS.md. Every other case is on
+# the suite's values, and no case
 # reaches the rest: the settled and noted findings, the carried follow-ups, a
 # failing CI check and a configured red check are never read by any case.
 # `node scripts/eval-prompts.ts review --stage-only ...` prints each case's
@@ -27,6 +29,7 @@ always:
   - WHAT YOU WRITE BESIDE THE FINDINGS
   - THE TITLE AND THE SUMMARY
   - WHEN ANOTHER PASS WILL NOT SETTLE IT
+  - A FINDING NO FIX ROUND CAN CLOSE
   - WHERE A FINDING IS POSTED
   - SUGGESTED CHANGES
   - BOUNDARIES

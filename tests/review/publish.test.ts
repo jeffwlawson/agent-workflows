@@ -29,6 +29,7 @@ import {
 import {
   findingsHandOver,
   lastFindingMarker,
+  maintainerOnlyIds,
   severityBadge,
   SUGGESTION_FENCE_LIMIT,
   threadFindingBody,
@@ -37,6 +38,7 @@ import {
 import {
   CLOSER_LOOK,
   deriveVerdict,
+  MAINTAINER_ONLY,
   parseFollowUpsBlock,
   placeByThreshold,
   readCriteriaChanges,
@@ -1133,7 +1135,7 @@ describe("review:publish's writes are its own", () => {
     await publish(INPUTS(), io);
 
     expect(asked).toBe(1);
-    expect(limits).toEqual({ replyAndResolve: 200, postReview: 1, addLabel: 1, removeLabel: 1, editPullRequest: 2, setCommitStatus: 2 });
+    expect(limits).toEqual({ replyAndResolve: 200, reply: 200, postReview: 1, addLabel: 1, removeLabel: 1, editPullRequest: 2, setCommitStatus: 2 });
     expect(log?.entries.map((e) => e.type)).toEqual([
       "replyAndResolve",
       "replyAndResolve",
@@ -1868,5 +1870,86 @@ describe("review:publish over a review whose open findings are all below the thr
 
     await expect(run()).rejects.toThrow(/lists a minor finding among the out-of-scope follow-ups/);
     expect(writes()).toEqual([]);
+  });
+});
+
+/**
+ * #974: an earlier finding ruled `open` and said changed keeps its id and its
+ * thread: publish replies there with what changed, and the *Open* list marks
+ * it *updated*. One ruled `open` and not changed gets nothing posted. Where
+ * every open finding is maintainer-only, the status line hands them to the
+ * maintainer by title, and the verdict's line asks for `agent:review`.
+ */
+describe("review:publish says a finding changed, and hands a maintainer-only review to the maintainer", () => {
+  const ruled = (verified: Parameters<typeof verifyCarried>[1]) => {
+    const { resolutions, stillOpen, resolved } = verifyCarried(CARRIED.slice(0, 2), verified);
+    return {
+      resolutions,
+      decisions: {
+        verdict: VERDICTS["changes recommended"],
+        output: output(),
+        placed: [],
+        movedToFollowUps: 0,
+        stillOpen,
+        resolved,
+        followUps: [],
+        droppedFollowUps: 0,
+      } satisfies ReviewDecisions,
+    };
+  };
+
+  it("replies on a changed finding's thread and marks it updated in Open, and posts nothing on one not changed", async () => {
+    handOver(
+      ruled([
+        { id: "f-1", status: "open", note: "The prompt was edited again, so the eval must cover the new wording.", changed: true },
+        { id: "f-2", status: "open", note: "Still there." },
+      ]),
+    );
+
+    await run();
+
+    expect(github.threads.get(PR)?.get("PRRT_one")?.replies).toEqual([
+      "**Updated, still open.** The prompt was edited again, so the eval must cover the new wording.\n\n_The finding keeps this thread; the review agent marks it updated in its record._",
+    ]);
+    expect(github.threads.get(PR)?.get("PRRT_two")?.replies).toEqual([]);
+    expect(github.threads.get(PR)?.get("PRRT_one")?.resolved).toBeUndefined();
+    const open = group(posted()?.body ?? "", "Open");
+    expect(open.find((line) => line.includes("The guard runs after the return"))).toMatch(/\*updated\*$/);
+    expect(open.find((line) => line.includes("The cache key omits the tenant"))).not.toContain("*updated*");
+    expect(writeTypes().filter((type) => type === "reply")).toHaveLength(1);
+  });
+
+  it("writes the Needs you status line, the maintainer-only guidance and the marker where every open finding is flagged", async () => {
+    setPr({ body: `> ${statusBlock("**🔍 In review:** waiting for its first review.")}\n\nMine.` });
+    const decided = ruled([
+      { id: "f-1", status: "open", maintainerOnly: true },
+      { id: "f-2", status: "open", maintainerOnly: true },
+    ]);
+    const verdict = deriveVerdict(decided.decisions.output, {
+      ci: "green",
+      fixRoundProgress: undefined,
+      stillOpen: 2,
+      movedToFollowUps: 0,
+      maintainerOnly: 2,
+      autoFix: true,
+    });
+    const decisions = { ...decided.decisions, verdict };
+    handOver({ ...decided, decisions });
+    put("verdict.json", { ...verdictOf(decisions), maintainerOnly: ["The guard runs after the return", "The cache key omits the tenant"] });
+
+    await run();
+
+    const review = posted()?.body ?? "";
+    expect(review).toContain(`_${MAINTAINER_ONLY.nextStep}_`);
+    expect(review).not.toContain("add the `agent:fix` label");
+    expect(maintainerOnlyIds(review)).toEqual(new Set(["f-1", "f-2"]));
+    expect(body()).toContain(
+      "> **👤 Needs you:** the open findings need a step only you can take: “The guard runs after the return”, “The cache key omits the tenant”. [See it](",
+    );
+    const status = statuses().find((s) => s.context === VERDICT_CONTEXT);
+    expect(status?.description).toBe(MAINTAINER_ONLY.description);
+    expect(statuses().some((s) => s.context === FIX_ROUND_STATUS.context)).toBe(false);
+    // So `review:conclude` posts no note offering `agent:fix` beside it.
+    expect(files.get("published.json")).toMatchObject({ maintainerOnly: true });
   });
 });

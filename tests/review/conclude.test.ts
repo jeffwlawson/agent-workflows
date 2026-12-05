@@ -945,6 +945,26 @@ describe("review:conclude says on the pull request when a review stops without a
     expect(github.comments).toEqual([]);
   });
 
+  /**
+   * #974: where every open finding is maintainer-only, no round could close
+   * them and the review's own line asks for the step and `agent:review`, so
+   * no note offers `agent:fix`, whether the count was read or not.
+   */
+  it.each([
+    ["the count was read", { FIX_ROUNDS_SPENT: "1", FIX_ROUND_BUDGET: "3" }],
+    ["the count could not be read", { FIX_ROUNDS_SPENT: "", FIX_ROUND_BUDGET: "3" }],
+  ] as const)("says nothing where every open finding is maintainer-only and %s", async (_case, over) => {
+    fs.writeFileSync(
+      path.join(dir, "published.json"),
+      JSON.stringify({ reviewUrl: REVIEW_URL, header: { scope: { kind: "regular" }, number: 4 }, maintainerOnly: true }),
+    );
+
+    await run(INPUTS({ ...CHANGES, ...over }));
+
+    expect(github.comments).toEqual([]);
+    expect(labels()).toEqual([]);
+  });
+
   it("says nothing on a review that did not finish", async () => {
     await run(INPUTS(reviewEnded("failure", { STOP: "budget spent", FIX_ROUNDS_SPENT: "3" })));
 

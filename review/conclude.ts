@@ -6,7 +6,7 @@ import type { CommandIo } from "../shared/command-io.js";
 import { workflowRunUrl } from "../shared/common.js";
 import { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
-import { json, matching, object, optional, readDirectory, text } from "../shared/hand-over.js";
+import { choice, json, matching, object, optional, readDirectory, text } from "../shared/hand-over.js";
 import { isWorkflowBot, loopAccounts, type LoopAccounts } from "../shared/loop-accounts.js";
 import {
   BLOCKED_LABEL,
@@ -72,7 +72,7 @@ export const conclude = async (
   // what publish left: its URL where it posted, and its reason where it stopped.
   const accounts = loopAccounts(inputs.AGENT_LOOP_LOGINS);
   const published = readDirectory(COMMANDS["review:conclude"].inputs.PUBLISH_DIR, inputs.PUBLISH_DIR, {
-    "published.json": json(object({ reviewUrl: LINK, header: optional(roundHeaderData) })),
+    "published.json": json(object({ reviewUrl: LINK, header: optional(roundHeaderData), maintainerOnly: optional(choice([true])) })),
     "failure_reason.txt": text,
   }, { server: inputs.GITHUB_SERVER_URL });
   const ending = endingOf(inputs, published["failure_reason.txt"]);
@@ -135,7 +135,12 @@ export const conclude = async (
   await tolerated(undefined, () => workflow.removeLabel(pr, BLOCKED_LABEL));
   await markReady(inputs, pr, loop);
   const header = published["published.json"]?.header;
-  await sayStopped(inputs, say, header === undefined ? undefined : roundHeader(header.scope, "review", header.number));
+  // Not where every open finding is maintainer-only (#974): no round could
+  // close them, the review's own line already asks for the step and
+  // `agent:review`, and a note offering `agent:fix` would say the opposite.
+  if (published["published.json"]?.maintainerOnly !== true) {
+    await sayStopped(inputs, say, header === undefined ? undefined : roundHeader(header.scope, "review", header.number));
+  }
   await removeTrigger(say);
 
   const live = await readLive(io, pr);
@@ -352,7 +357,9 @@ const notReadyWhy = (inputs: Inputs): string =>
  *
  * Not on a budget of 0, nor with neither the App nor `AGENT_PAT` set and no
  * stop: neither is a stop, since no automatic round was ever possible, and
- * the verdict line already asks for the label. Written before `agent:review`
+ * the verdict line already asks for the label. Nor where every open finding
+ * is maintainer-only (#974), which the caller checks: no round could close
+ * them, and the verdict line asks for the step instead. Written before `agent:review`
  * comes off, as a result, so it is said whether or not the head moved: this
  * review started no round either way.
  */

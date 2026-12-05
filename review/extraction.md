@@ -149,6 +149,20 @@ unclear, or a check fails and the diff does not explain why. Omit the field enti
 other review; it is not a severity dial, and a review that sets it for a finding another pass
 would settle spends the one signal that says a human is needed.
 
+## A finding no fix round can close: `maintainerOnly`
+
+`maintainerOnly: true` on a finding, an unmet criterion or an `open` ruling in `verified`, where
+closing it needs a step only a maintainer can take: running a paid evaluation by hand, editing the pull
+request body, adding a label, a check on a real host. It starts no fix round on that finding and
+hands it to the maintainer; a round still starts on the others. Leave it out on every other
+finding, which is nearly all of them: anything a commit can change is a fix round's. It is not
+`needsYou`, which is about the whole review.
+
+On an `open` ruling, also `changed: true` where what closes the finding is now different from what
+its thread says (a round edited the prompt again, so the eval must cover the new wording), with
+`note` saying what changed: it is posted on the finding's thread. The finding keeps its identifier;
+never rule it `landed` as outdated and raise it again in `findings`.
+
 ## Out-of-scope findings: `followUps`
 
 A third channel, beside the findings, for a real problem this pull request does not own: a defect in a function the diff only calls, a missing test for behaviour it did not change, a
@@ -230,7 +244,8 @@ given (`C1`, `C2`, …). An id you were not given is dropped. Empty where you we
 - `unmet`: it does not, and nothing says why. Carries a one-line `reason` saying what is missing, a
   `severity`, and the `path` and `line` it is anchored at, by the same rule as a finding's. The
   workflow raises it as a fix-before-merge finding there, so ruling it `unmet` is the whole of
-  reporting it.
+  reporting it. Add `maintainerOnly: true` where only a maintainer can meet it (a paid eval run by
+  hand, an edit to the pull request body).
 
 A criterion you omit is listed as not checked.
 
@@ -271,6 +286,7 @@ so, and never reads it as no run. It changes no verdict.
   "verified": [
     { "id": "f-1a2b3c4d", "status": "landed", "note": "The guard now runs before `apply()`, and a test covers the malformed input." },
     { "id": "f-5e6f7a8b", "status": "open", "note": "Still returns early on an empty list, so the count is unchanged." },
+    { "id": "f-3a4b5c6d", "status": "open", "maintainerOnly": true, "changed": true, "note": "The prompt was edited again, so the eval comparison must cover the new wording." },
     { "id": "f-9c0d1e2f", "status": "declined", "note": "The maintainer replied that the duplicate write is intended." }
   ],
   "needsYou": "Omit this field unless another pass cannot settle it; one line naming which of the three cases it is.",
@@ -293,7 +309,8 @@ so, and never reads it as no run. It changes no verdict.
   "criteria": [
     { "id": "C1", "status": "met" },
     { "id": "C2", "status": "changed", "reason": "The service answers before the work exists, so the change returns its tracking id instead." },
-    { "id": "C3", "status": "unmet", "reason": "The body does not say which tests cover the failure path.", "severity": "low", "path": "src/example.ts", "line": 42 }
+    { "id": "C3", "status": "unmet", "reason": "The body does not say which tests cover the failure path.", "severity": "low", "path": "src/example.ts", "line": 42 },
+    { "id": "C4", "status": "unmet", "reason": "The paid evaluation the issue asks for has not been run; only a maintainer can run it.", "severity": "medium", "path": "src/prompt.md", "line": 12, "maintainerOnly": true }
   ],
   "sinceBrief": "None of the listed commits changes what a criterion means: they move code the criteria do not name.",
   "notChecked": {

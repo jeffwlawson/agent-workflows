@@ -363,6 +363,8 @@ export const renderPrdSummary = (inputs: PrdSummaryInputs): string => {
  *   but the review carries no round header the budget could count it by, so
  *   it started none (#442).
  * - `needs a closer look`: the review asks for a human.
+ * - `needs you`: changes were recommended, and every open finding is one only
+ *   a maintainer can close (#974), so no fix round starts.
  * - `failed`: the review did not finish, or its verdict was never posted.
  * - `post failed`: the review finished and its verdict was posted, but a later
  *   step of the posting job failed, so the chain cannot move on from it.
@@ -373,6 +375,7 @@ export type ParkReason =
   | "no progress"
   | "unnumbered"
   | "needs a closer look"
+  | "needs you"
   | "failed"
   | "post failed";
 
@@ -383,6 +386,8 @@ export interface ParkFinding {
   readonly anchor?: string;
   /** Its thread, or the review that raised it. */
   readonly url?: string;
+  /** Whether the review flagged it maintainer-only (#974): marked as needing the maintainer. */
+  readonly maintainerOnly?: true;
 }
 
 /**
@@ -411,9 +416,11 @@ export const parkReasonOf = (verdict: {
   readonly stop?: "budget spent" | "no progress";
   readonly withheld?: "unnumbered";
   readonly startsFixRound?: true;
+  readonly maintainerOnly?: true;
 }): Exclude<ParkReason, "failed" | "post failed"> | undefined => {
   if (verdict.verdict === "needs a closer look") return "needs a closer look";
   if (verdict.startsFixRound === true) return undefined;
+  if (verdict.maintainerOnly === true) return "needs you";
   if (verdict.verdict === "changes recommended") return verdict.stop ?? verdict.withheld ?? "changes recommended";
   return undefined;
 };
@@ -425,10 +432,15 @@ const REASONS: Readonly<Record<Exclude<ParkReason, "budget spent">, string>> = {
   unnumbered:
     "the review recommended changes, and no automatic fix round started: the PRD PR's earlier rounds could not be read, so the review carries no round number, and the fix-round budget could not have counted a round it started",
   "needs a closer look": "the review needs a closer look",
+  "needs you":
+    "needs you: every open finding needs a step only a maintainer can take, so no automatic fix round starts",
   failed: "the review didn't finish, or its verdict was never posted, so there is no verdict",
   "post failed":
     "the review finished and its verdict was posted, but a later step of posting it failed, so the chain cannot move on from it",
 };
+
+/** Beside a finding only a maintainer can close (#974), in the park comment and the hand-back comment. */
+export const NEEDS_THE_MAINTAINER = " · **needs you**: a step only a maintainer can take";
 
 /**
  * The comment `review:advance` posts on the PRD's parent when a round ends
@@ -453,7 +465,7 @@ export const renderParkComment = (inputs: ParkInputs): string => {
   }`;
   const listed = inputs.findings.map((f) => {
     const title = f.url === undefined ? f.title : `[${f.title}](${f.url})`;
-    return `- ${title}${f.anchor === undefined ? "" : ` (\`${f.anchor}\`)`}`;
+    return `- ${title}${f.anchor === undefined ? "" : ` (\`${f.anchor}\`)`}${f.maintainerOnly === true ? NEEDS_THE_MAINTAINER : ""}`;
   });
   const findings =
     listed.length === 0
@@ -463,7 +475,10 @@ export const renderParkComment = (inputs: ParkInputs): string => {
     ...(reason === "failed" || reason === "post failed"
       ? [`- add \`agent:review\` to PRD PR #${prNumber} to run the review again;`]
       : []),
-    `- add \`agent:fix\` to PRD PR #${prNumber} for another fix round;`,
+    // No round can close these (#974): the step is the maintainer's.
+    ...(reason === "needs you"
+      ? [`- do the step each finding marked as needing you names, then add \`agent:review\` to PRD PR #${prNumber};`]
+      : [`- add \`agent:fix\` to PRD PR #${prNumber} for another fix round;`]),
     "- decline a finding by replying to it, then add `agent:review` there;",
     "- push a commit, then add `agent:review` there.",
   ];

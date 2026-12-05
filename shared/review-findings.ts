@@ -3,7 +3,7 @@ import { fitted, type Cleaned, type Code } from "./clean.js";
 import { asRecord, asString } from "./common.js";
 import { unquotePath } from "./diff-lines.js";
 import { PACKAGE_NAME, VERSION } from "./manifest.js";
-import { FINDING_MARKER, RESOLUTION_MARKER } from "./record.js";
+import { FINDING_MARKER, MAINTAINER_ONLY_MARKER, RESOLUTION_MARKER } from "./record.js";
 
 /**
  * How bad a finding is: for display and ordering, and for **one decision
@@ -256,6 +256,15 @@ export interface Finding {
    * read from a model's answer.
    */
   readonly alwaysMeets?: true;
+  /**
+   * The review's judgement that **no fix round can close this finding** (#974):
+   * closing it needs a step only a maintainer can take, such as running a paid
+   * eval, editing the pull request body, adding a label or a check on a real
+   * host. A *maintainer-only finding* starts no automatic round, is not handed
+   * to the fix agent and is not judged by the early stop; it is otherwise a
+   * finding. Absent on nearly every finding.
+   */
+  readonly maintainerOnly?: true;
 }
 
 /**
@@ -616,6 +625,31 @@ const EVERY_MARKER = new RegExp(MARKER.source, "g");
 const EVERY_RESOLUTION_MARKER = new RegExp(`<!--\\s*${RESOLUTION_MARKER}\\b[^>]*-->`, "g");
 
 /**
+ * Every **maintainer-only** marker (#974), by name and whatever follows it,
+ * for the resolution marker's reason: a model that copied one into a string
+ * the body carries would hand the next fix run a finding to skip.
+ */
+const EVERY_MAINTAINER_ONLY_MARKER = new RegExp(`<!--\\s*${MAINTAINER_ONLY_MARKER}\\b[^>]*-->`, "g");
+
+/**
+ * The marker a review body records its maintainer-only findings in (#974):
+ * their ids, space-separated. Written by `review:publish` after every string
+ * a model wrote, and only where there is one to record.
+ */
+export const maintainerOnlyMarker = (ids: readonly string[]): string =>
+  `<!-- ${MAINTAINER_ONLY_MARKER} ${ids.join(" ")} -->`;
+
+/**
+ * The ids a review body records as maintainer-only (#974), read off its last
+ * such marker, which is the one the workflow wrote; empty where it has none.
+ * The caller checks the body is this loop's newest review.
+ */
+export const maintainerOnlyIds = (body: string): ReadonlySet<string> => {
+  const found = [...body.matchAll(new RegExp(`<!--\\s*${MAINTAINER_ONLY_MARKER}\\s+([A-Za-z0-9._:\\s-]*?)\\s*-->`, "g"))].at(-1);
+  return new Set((found?.[1] ?? "").split(/\s+/).filter(Boolean));
+};
+
+/**
  * A string with every marker this loop writes taken out of it.
  *
  * The prompt tells the model to write no identifier of any kind, and this is
@@ -637,6 +671,7 @@ const withoutMarkers = (text: string): string =>
   text
     .replace(EVERY_MARKER, "")
     .replace(EVERY_RESOLUTION_MARKER, "")
+    .replace(EVERY_MAINTAINER_ONLY_MARKER, "")
     .replace(/[^\S\n]+$/gm, "");
 
 /**
@@ -814,8 +849,18 @@ export const parseFinding = (value: unknown): Finding => {
     // No rating to read is not a `medium` one: it meets every threshold, so a
     // rating the model left out can never turn a finding into a minor one.
     ...(isRated(record["severity"]) ? {} : { alwaysMeets: true as const }),
+    ...(maintainerOnlyIn(record) ? { maintainerOnly: true as const } : {}),
   };
 };
+
+/**
+ * Whether a finding or a ruling the model wrote is flagged maintainer-only
+ * (#974): `true` in either spelling, and nothing else. A string or a number is
+ * no flag, which leaves the finding to a fix round: the reading a round can
+ * still correct.
+ */
+export const maintainerOnlyIn = (record: Readonly<Record<string, unknown>>): boolean =>
+  (record["maintainerOnly"] ?? record["maintainer_only"]) === true;
 
 /**
  * The findings split by whether this pull request gives them anywhere to hang.

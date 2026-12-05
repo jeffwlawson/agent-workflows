@@ -127,6 +127,7 @@ const writeProgress = async (
     review,
     open: handed.open,
     ...(handed.minor === undefined ? {} : { minor: handed.minor }),
+    ...(handed.maintainerOnly === undefined ? {} : { maintainerOnly: handed.maintainerOnly }),
     prUrl,
   })[ending];
   let half = false;
@@ -263,7 +264,7 @@ const park = async (
   const chosen = (): string | undefined => {
     if (ended) {
       if (review?.reason === undefined) return undefined;
-      return comment(review.reason, review, { detail: verdictRow(review.verdict, review.cause).nextStep });
+      return comment(review.reason, review, { detail: verdictRow(review.verdict, review.cause, review.reason === "needs you").nextStep });
     }
     if (inputs.REVIEW_RESULT === "success" && reviewUrl !== "") {
       if (review === undefined) return undefined;

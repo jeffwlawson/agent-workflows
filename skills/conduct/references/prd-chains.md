@@ -17,7 +17,7 @@ All of them are part of checkpoint 1's question for this PRD ("build #P, held af
 1. **The hold issue.** Create one plain issue, `Hold #<P> after slice 1 for a merge-check`, with a body of one line saying what closes it. No labels: it is not work for the loop.
 2. **Start the chain**: `agent:implement` on the parent, alone, and see slice 1's run start on the first sub-issue (github.md).
 3. **Then add the edge**, the parent blocked by the hold issue, by the hold issue's database id (`issue-tracker.md`'s *Native relations*). Not before: the gate reads the parent's blockers before slice 1 too, and would refuse it.
-4. **Watch** the parent for `agent:blocked` with the gate's "It's blocked by #<H>" comment, and the PRD PR for its slice round's verdict. A slice round that parks the chain instead (a budget spent, no progress) is a parked task: brief it as one.
+4. **Watch** the parent for `agent:blocked` with the gate's "It's blocked by #<H>" comment, and the PRD PR for its slice round's verdict. A slice round that parks the chain instead (a budget spent, no progress, "needs you" where every open finding is one only a maintainer can close) is a parked task: brief it as one.
 5. **Check slice 1**: `merge-check` on the PRD PR, graded against slice 1's sub-issue only, on slice 1's commits (the slice range: from the PRD branch's first commit to the last commit before slice 2's, which has not been built). Choose its model as *Hand-backs* says.
 6. **Ask**: let the chain run on, or post the findings and add `agent:fix` on the PRD PR. On run on: close the hold issue, remove `agent:blocked` from the parent, then add `agent:implement` again, alone. The edge is left; a closed blocker is not counted.
 

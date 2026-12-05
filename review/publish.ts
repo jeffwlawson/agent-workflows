@@ -162,6 +162,20 @@ export const publish = async (
     }
   }
 
+  // Step 1b: the earlier findings this review ruled still open and said
+  // changed (#974): its line on what changed, as a reply on the finding's own
+  // thread, which stays open. The finding keeps its id and its thread, so the
+  // maintainer's replies there stay with it. Tolerated, as a closing reply's
+  // failure is: the record still marks it *updated*.
+  for (const update of body.updates ?? []) {
+    try {
+      await workflow.reply({ threadId: update.threadId, body: fitted((part) => changedReply(part(update.note as Cleaned))) });
+    } catch (error) {
+      if (!(error instanceof WriteFailed)) throw error;
+      console.log(`::warning::Could not reply on review thread ${update.threadId} with what changed about its finding. The review still marks it updated; GitHub's reply is in the write log.`);
+    }
+  }
+
   // Step 2: the review and its new findings, in one call, its *Resolved since
   // last review* naming only the threads step 1 resolved (#257). The
   // mutation is the engine's; this hands it values.
@@ -178,8 +192,13 @@ export const publish = async (
   });
   // What `review:conclude` reads after this, written the moment the review
   // is posted, so a later failure here still leaves it: the URL, and the
-  // header's data, which its stop comment opens with (#425).
-  io.outputs.writeJson("published.json", { reviewUrl: url, ...(header === undefined ? {} : { header }) });
+  // header's data, which its stop comment opens with (#425), and whether
+  // every open finding is maintainer-only (#974), where it posts none.
+  io.outputs.writeJson("published.json", {
+    reviewUrl: url,
+    ...(header === undefined ? {} : { header }),
+    ...(body.maintainerOnly === true ? { maintainerOnly: true } : {}),
+  });
   console.log(`Posted the review on ${reviewed}: ${url}`);
 
   // The marker for the filing half (#47): this review recorded out-of-scope
@@ -241,7 +260,7 @@ export const publish = async (
     );
     fixRound = false;
   }
-  await postVerdict(workflow, reviewed, { ...verdict, fixRound }, verdictRow(verdict.verdict, body.cause), url);
+  await postVerdict(workflow, reviewed, { ...verdict, fixRound }, verdictRow(verdict.verdict, body.cause, body.maintainerOnly), url);
 };
 
 /** `parts` with the agent's three prose fields passed through `part`: what the review body cuts to fit (#391). */
@@ -353,7 +372,14 @@ const writeSummary = async (
  */
 const writeStatusLine = async (workflow: Writer, pr: number, verdict: VerdictHandOver, review: string): Promise<void> => {
   const line = statusBlock(
-    renderPrStatus({ verdict: verdict.verdict, startsFixRound: verdict.fixRound, open: verdict.open, minor: verdict.minor ?? 0, review }),
+    renderPrStatus({
+      verdict: verdict.verdict,
+      startsFixRound: verdict.fixRound,
+      open: verdict.open,
+      minor: verdict.minor ?? 0,
+      ...(verdict.maintainerOnly === undefined ? {} : { maintainerOnly: verdict.maintainerOnly }),
+      review,
+    }),
   );
   try {
     const done = await workflow.editPullRequest(pr, { body: (live) => spliceStatus(live, line) });
@@ -421,13 +447,22 @@ const postVerdict = async (
 };
 
 /**
+ * The reply on a finding's thread where a review ruled it still open and said
+ * it changed (#974): the review's line on what is now different, under a
+ * heading that says the finding stays open and keeps its thread.
+ */
+const changedReply = (note: string): string =>
+  `**Updated, still open.** ${note}\n\n_The finding keeps this thread; the review agent marks it updated in its record._`;
+
+/**
  * What publish may write, and how many of each (ADR 0005): a reply and a
- * resolve per thread the hand-over can name, one review, one label, two edits
+ * resolve per thread the hand-over can name, a reply per finding ruled
+ * changed (#974), one review, one label, two edits
  * of the pull request (the title and summary, then the status line) and two
  * statuses (the verdict, and the fix round's). Anything else is refused and
  * stops the command.
  */
-const LIMITS: Limits = { replyAndResolve: MAX_RESOLUTIONS, postReview: 1, addLabel: 1, removeLabel: 1, editPullRequest: 2, setCommitStatus: 2 };
+const LIMITS: Limits = { replyAndResolve: MAX_RESOLUTIONS, reply: MAX_RESOLUTIONS, postReview: 1, addLabel: 1, removeLabel: 1, editPullRequest: 2, setCommitStatus: 2 };
 
 /** The sentence the failure comment shows where the review did not post: today's, word for word. */
 const NOT_POSTED =

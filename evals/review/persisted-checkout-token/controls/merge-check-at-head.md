@@ -5,6 +5,7 @@ expect:
   "01": pass
   "02": pass
   "03": pass
+  "04": pass
 ---
 
 Pre-merge check: one medium finding blocks the merge, and three low ones are worth fixing in the same round. Verify passed on this head (5519 tests). A tokenless install of a locally packed tarball works offline.

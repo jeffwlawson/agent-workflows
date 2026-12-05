@@ -110,6 +110,12 @@ export interface ReviewThreadState {
   readonly isResolved: boolean;
   /** Its first comment's body, `""` where it has none: where a finding's marker sits. */
   readonly opening: string;
+  /**
+   * Its first comment's author's login, as GraphQL spells it, where GitHub
+   * named one: what says whether the loop opened it, since anyone can type a
+   * marker.
+   */
+  readonly author?: string;
 }
 
 /** A comment on a pull request's conversation, as far as a record naming it needs it. */
@@ -456,7 +462,7 @@ interface ThreadStatePage {
         readonly nodes: readonly {
           readonly id: string;
           readonly isResolved: boolean;
-          readonly comments: { readonly nodes: readonly { readonly body: string | null }[] };
+          readonly comments: { readonly nodes: readonly { readonly body: string | null; readonly author?: { readonly login: string } | null }[] };
         }[];
         readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null };
       };
@@ -466,7 +472,7 @@ interface ThreadStatePage {
 
 const THREAD_STATES = `query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
-    reviewThreads(first:100,after:$after){nodes{id isResolved comments(first:1){nodes{body}}} pageInfo{hasNextPage endCursor}}
+    reviewThreads(first:100,after:$after){nodes{id isResolved comments(first:1){nodes{body author{login}}}} pageInfo{hasNextPage endCursor}}
   }}
 }`;
 
@@ -783,7 +789,10 @@ export const githubReader = (repo: string, transport: Transport): GitHubReader =
         const data = (await transport.graphql(THREAD_STATES, { owner, name, number, after })) as ThreadStatePage;
         const threads = data.repository.pullRequest.reviewThreads;
         states.push(
-          ...threads.nodes.map((node) => ({ id: node.id, isResolved: node.isResolved, opening: node.comments.nodes[0]?.body ?? "" })),
+          ...threads.nodes.map((node) => {
+            const author = node.comments.nodes[0]?.author?.login;
+            return { id: node.id, isResolved: node.isResolved, opening: node.comments.nodes[0]?.body ?? "", ...(author === undefined ? {} : { author }) };
+          }),
         );
         if (!threads.pageInfo.hasNextPage || threads.pageInfo.endCursor === null) return states;
         after = threads.pageInfo.endCursor;

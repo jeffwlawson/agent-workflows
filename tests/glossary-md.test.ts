@@ -119,15 +119,15 @@ describe("docs/agents/domain.md describes the glossary", () => {
 });
 
 /**
- * This repository bridges the rename (#959): the loop it runs is the last
- * release (ADR 0010), which reads `CONTEXT.md`, until its callers' pin moves.
- * So `GLOSSARY.md` is the file, and `CONTEXT.md` a link to it, which #983
- * deletes once the pin moves.
+ * This repository bridged the rename (#959) with `CONTEXT.md` a link to
+ * `GLOSSARY.md`, while the last release it runs (ADR 0010) still read the old
+ * name. Once its callers' pin and the box moved to a release that reads
+ * `GLOSSARY.md`, nothing read the link, so #983 deleted it: a `CONTEXT.md`
+ * back at the root is one `doctor` reports.
  */
 describe("the domain model's cutover", () => {
-  it("has GLOSSARY.md as a file and CONTEXT.md as a link to it", () => {
+  it("has GLOSSARY.md as a file and no CONTEXT.md", () => {
     expect(fs.lstatSync("GLOSSARY.md").isFile()).toBe(true);
-    expect(fs.lstatSync("CONTEXT.md").isSymbolicLink()).toBe(true);
-    expect(fs.readlinkSync("CONTEXT.md")).toBe("GLOSSARY.md");
+    expect(fs.readdirSync(".")).not.toContain("CONTEXT.md");
   });
 });

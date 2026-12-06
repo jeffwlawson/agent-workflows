@@ -1016,9 +1016,16 @@ jobs:
           AGENT_REVIEW_SKEPTIC: ${{ vars.AGENT_REVIEW_SKEPTIC }}
           AGENT_MODEL_REVIEW_SKEPTIC: ${{ vars.AGENT_MODEL_REVIEW_SKEPTIC }}
           AGENT_EFFORT_REVIEW_SKEPTIC: ${{ vars.AGENT_EFFORT_REVIEW_SKEPTIC }}
-          # The review's own time, which the time-limit job counts twice where
-          # the skeptic pass is on: the runner ends a skeptic call at what is
-          # left of the two, so the pass fails safe before the job times out.
+          # The job's clock, for the skeptic pass (#863): the runner ends a
+          # skeptic call at what is left of this job's `timeout-minutes`,
+          # counted from *Start the clock*, less a margin for the steps after
+          # it, so the pass fails safe and posts every candidate before the job
+          # times out and posts nothing. `JOB_STARTED` is that step's, named
+          # here so the runner's input is not left to `GITHUB_ENV` alone.
+          JOB_STARTED: ${{ env.JOB_STARTED }}
+          JOB_TIMEOUT_MINUTES: ${{ needs.time-limit.outputs.minutes }}
+          # The review's own time: the fallback for the skeptic's limit where
+          # the job's clock is not handed over.
           AGENT_REVIEW_TIMEOUT_MINUTES: ${{ vars.AGENT_REVIEW_TIMEOUT_MINUTES }}
           OUTPUT_DIR: ${{ runner.temp }}
           CI_STATUS_FILE: ${{ runner.temp }}/collect-checks/ci_status.md

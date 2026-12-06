@@ -1308,6 +1308,8 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   // the review timed out, so a hung agent neither holds the queue nor leaves
   // the pull request without an ending.
   const minutes = reviewTimeLimit(job.variables.AGENT_REVIEW_TIMEOUT_MINUTES, job.variables.AGENT_REVIEW_SKEPTIC);
+  /** When that limit started, in epoch seconds, as `review.yml`'s clock writes `JOB_STARTED`: the runner counts the skeptic pass's limit from it (#863). Rounded down, so the runner's deadline is never later than this one. */
+  const reviewStarted = String(Math.floor(Date.now() / 1000));
   const reviewLimit = limit(minutes);
 
   // 1. The gate, with the pull request as the label's event saw it, and the
@@ -1440,6 +1442,10 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
         FIX_ROUNDS_SPENT: budget["spent"],
         FIX_ROUND_BUDGET: budget["budget"],
         FIX_MIN_SEVERITY: gate["threshold"],
+        // The review limit's clock, which the skeptic pass ends its call
+        // inside of (#863), as review.yml hands over its job's.
+        JOB_STARTED: reviewStarted,
+        JOB_TIMEOUT_MINUTES: String(minutes),
       },
       checkout,
       reviewLimit.signal,

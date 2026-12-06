@@ -1101,7 +1101,9 @@ not run.
 
 **What it costs**: a second agent call in each review round that has a candidate, and none in a
 round with none. Its time is allowed for: with the pass on, the review's time limit adds
-`AGENT_REVIEW_TIMEOUT_MINUTES` a second time. `AGENT_MODEL_REVIEW_SKEPTIC` and
+`AGENT_REVIEW_TIMEOUT_MINUTES` a second time, and a call still running two minutes before
+the job's limit is ended, so its candidates are posted as if the pass had not run rather than the
+job timing out with nothing posted. `AGENT_MODEL_REVIEW_SKEPTIC` and
 `AGENT_EFFORT_REVIEW_SKEPTIC` choose its model and effort, each over the review's own (§2b).
 
 The `auto-fix` input this replaced has been **removed** (#366), after a deprecation that ran from

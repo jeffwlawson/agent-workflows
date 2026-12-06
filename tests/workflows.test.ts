@@ -8885,6 +8885,23 @@ describe("a run that times out or is cancelled says so, as a failure does", () =
       expect(summed({})).toBe(20);
     });
 
+    /**
+     * The skeptic pass ends its call inside the job's limit (#863), so the
+     * runner is handed that limit and the clock it is counted from, the job's
+     * own, which the CI wait and the setup before the runner have already
+     * spent from: not the runner's start.
+     */
+    it("is handed to the runner with the job's clock, for the skeptic pass to end inside it", () => {
+      const agent = stepsOf(REVIEW).find((s) => s.name === "Run review agent");
+      const names = stepsOf(REVIEW).map((s) => s.name ?? "");
+
+      expect(agent?.env?.["JOB_TIMEOUT_MINUTES"]).toBe("${{ needs.time-limit.outputs.minutes }}");
+      expect(String(jobOf(REVIEW)["timeout-minutes"])).toBe("${{ fromJSON(needs.time-limit.outputs.minutes) }}");
+      expect(agent?.env?.["JOB_STARTED"]).toBe("${{ env.JOB_STARTED }}");
+      expect(names.indexOf("Start the clock")).toBe(0);
+      expect(stepsOf(REVIEW)[0]?.run).toBe('echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"');
+    });
+
     it("is 20 minutes, today's, where the variable is unset", () => {
       expect(sum().env?.["REVIEW_MINUTES"]).toBe("${{ vars.AGENT_REVIEW_TIMEOUT_MINUTES }}");
       expect(sum().run ?? "").toContain('own="${REVIEW_MINUTES:-5}"');

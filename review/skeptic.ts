@@ -162,17 +162,47 @@ export interface SkepticResult {
 const MINUTE_MS = 60_000;
 
 /**
- * The skeptic's time limit, in milliseconds: what is left, `elapsedMs` after
- * the runner started, of the two allowances of the review's own time
- * (`AGENT_REVIEW_TIMEOUT_MINUTES`, as `variable`) that the review's time limit
- * holds where the pass is on (`review.yml`'s `time-limit`, `reviewTimeLimit`).
- * So the review and its skeptic together end inside the job's limit, and a
- * stalled skeptic is ended by the pass, which posts every candidate, rather
- * than by the job, which would post nothing. Never below nothing: a review
- * that used both allowances leaves the skeptic none, and it does not run.
+ * What the skeptic leaves before the job's limit: the runner's own work after
+ * the call (placing and recording the findings) and the hand-over steps after
+ * the runner on Actions (redacting and uploading the transcript and the
+ * hand-over), so a skeptic ended at its limit still has its candidates posted.
  */
-export const skepticTimeLimitMs = (variable: string, elapsedMs: number): number =>
-  Math.max(0, 2 * reviewMinutes(variable) * MINUTE_MS - elapsedMs);
+export const SKEPTIC_HAND_OVER_MS = 2 * MINUTE_MS;
+
+/** A whole number above nothing, as a clock's value is written, or none. */
+const positiveWhole = (value: string): number | undefined => (/^[1-9][0-9]*$/.test(value) ? Number(value) : undefined);
+
+/**
+ * The skeptic's time limit, in milliseconds, at `now`: what is left of the
+ * job's own limit, less `SKEPTIC_HAND_OVER_MS`. **Counted from the job's
+ * start** (`jobStarted`, epoch seconds, as `review.yml`'s clock writes
+ * `JOB_STARTED`; `jobMinutes`, its `timeout-minutes`; the worker hands over
+ * its review limit's the same way), since the gate, the checkout, the setup
+ * and the CI wait come before the runner and are already spent from that
+ * limit. So a stalled skeptic is ended by the pass, which posts every
+ * candidate, rather than by the job, which would post nothing. Never below
+ * nothing: a job with no time left leaves the skeptic none, and it does not run.
+ *
+ * Where the job's clock is not handed over (an older caller, a local run),
+ * it falls back to what is left, since `runnerStarted`, of the two allowances
+ * of the review's own time (`AGENT_REVIEW_TIMEOUT_MINUTES`, as `variable`)
+ * that the review's limit holds where the pass is on.
+ */
+export const skepticTimeLimitMs = (clock: {
+  readonly now: number;
+  readonly runnerStarted: number;
+  readonly jobStarted: string;
+  readonly jobMinutes: string;
+  readonly variable: string;
+}): number => {
+  const started = positiveWhole(clock.jobStarted);
+  const minutes = positiveWhole(clock.jobMinutes);
+  const deadline =
+    started === undefined || minutes === undefined
+      ? clock.runnerStarted + 2 * reviewMinutes(clock.variable) * MINUTE_MS
+      : started * 1000 + minutes * MINUTE_MS - SKEPTIC_HAND_OVER_MS;
+  return Math.max(0, deadline - clock.now);
+};
 
 /** `ms` as the log says it: whole minutes, rounded up, at least one. */
 const minutesOf = (ms: number): string => {

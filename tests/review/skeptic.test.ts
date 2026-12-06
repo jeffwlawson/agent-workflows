@@ -7,6 +7,7 @@ import {
   skepticOutputSchema,
   skepticPass,
   skepticTimeLimitMs,
+  SKEPTIC_HAND_OVER_MS,
   type SkepticContext,
   type SkepticOutput,
 } from "../../review/skeptic.js";
@@ -306,11 +307,33 @@ describe("the skeptic pass, on", () => {
     expect(decide(output, result).body).toContain(SKEPTIC_NOT_RUN);
   });
 
-  it("is given what is left of the review's two allowances, from when the runner started, and never less than nothing", () => {
-    expect(skepticTimeLimitMs("", MINUTE)).toBe(9 * MINUTE);
-    expect(skepticTimeLimitMs("12", 0)).toBe(24 * MINUTE);
-    expect(skepticTimeLimitMs("not a number", 0)).toBe(10 * MINUTE);
-    expect(skepticTimeLimitMs("5", 11 * MINUTE)).toBe(0);
+  describe("its time limit", () => {
+    const NOW = 1_800_000_000_000;
+    const at = (minutesAgo: number): string => String(Math.floor((NOW - minutesAgo * MINUTE) / 1000));
+
+    it("is counted from the job's start, not the runner's, so the setup and CI wait before the runner are not given again", () => {
+      // The finding's case: own time 5, so a 25-minute job; 3 minutes of
+      // setup and the full 15-minute CI wait before the runner, which started
+      // 18 minutes into the job. Its review call returned at once.
+      const limit = skepticTimeLimitMs({ now: NOW, runnerStarted: NOW, jobStarted: at(18), jobMinutes: "25", variable: "5" });
+      expect(NOW + limit).toBe(NOW + (25 - 18) * MINUTE - SKEPTIC_HAND_OVER_MS);
+      expect(NOW + limit).toBeLessThan(NOW + 7 * MINUTE);
+    });
+
+    it("leaves the hand-over its margin, and is never less than nothing", () => {
+      expect(skepticTimeLimitMs({ now: NOW, runnerStarted: NOW, jobStarted: at(10), jobMinutes: "20", variable: "" })).toBe(10 * MINUTE - SKEPTIC_HAND_OVER_MS);
+      expect(skepticTimeLimitMs({ now: NOW, runnerStarted: NOW, jobStarted: at(24), jobMinutes: "25", variable: "5" })).toBe(0);
+      expect(skepticTimeLimitMs({ now: NOW, runnerStarted: NOW, jobStarted: at(40), jobMinutes: "25", variable: "5" })).toBe(0);
+    });
+
+    it("falls back to the review's two allowances from the runner's start where the job's clock is not handed over", () => {
+      for (const [jobStarted, jobMinutes] of [["", "25"], [at(1), ""], ["soon", "25"], [at(1), "0"], [at(1), "1.5"]] as const) {
+        expect(skepticTimeLimitMs({ now: NOW, runnerStarted: NOW - MINUTE, jobStarted, jobMinutes, variable: "" })).toBe(9 * MINUTE);
+      }
+      expect(skepticTimeLimitMs({ now: NOW, runnerStarted: NOW, jobStarted: "", jobMinutes: "", variable: "12" })).toBe(24 * MINUTE);
+      expect(skepticTimeLimitMs({ now: NOW, runnerStarted: NOW, jobStarted: "", jobMinutes: "", variable: "not a number" })).toBe(10 * MINUTE);
+      expect(skepticTimeLimitMs({ now: NOW, runnerStarted: NOW - 11 * MINUTE, jobStarted: "", jobMinutes: "", variable: "5" })).toBe(0);
+    });
   });
 
   it("refuses output that is not one ruling list, so the pass fails safe", () => {

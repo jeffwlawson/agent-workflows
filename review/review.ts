@@ -103,7 +103,7 @@ import type {
   VerdictHandOver,
 } from "./hand-over.js";
 
-/** When the runner started, from which the skeptic pass's time limit is counted (#863). */
+/** When the runner started, from which the skeptic pass's time limit is counted where the job's clock is not handed over (#863). */
 const STARTED = Date.now();
 const INPUTS = readInputs(RUNNERS["review"].inputs);
 /** Chosen at start, so a sandbox that cannot run the agent stops the run before any of its work. */
@@ -563,10 +563,17 @@ try {
   // dropped one is gone before anything below reads the findings, so it is
   // not posted, not counted and not recorded, and the body lists it. A call
   // that fails changes nothing, and the body says the pass did not run; so
-  // does one still running at what is left of the time the job's limit gave
-  // the review and its skeptic, which the pass ends before the job ends both.
+  // does one still running at what is left of the job's limit, counted from
+  // the job's start, less a margin for the hand-over, which the pass ends
+  // before the job ends both.
   const skeptic = await skepticPass({
-    timeLimitMs: skepticTimeLimitMs(INPUTS.AGENT_REVIEW_TIMEOUT_MINUTES, Date.now() - STARTED),
+    timeLimitMs: skepticTimeLimitMs({
+      now: Date.now(),
+      runnerStarted: STARTED,
+      jobStarted: INPUTS.JOB_STARTED,
+      jobMinutes: INPUTS.JOB_TIMEOUT_MINUTES,
+      variable: INPUTS.AGENT_REVIEW_TIMEOUT_MINUTES,
+    }),
     enabled: INPUTS.AGENT_REVIEW_SKEPTIC === "true",
     findings: result.output.findings,
     threshold: THRESHOLD,

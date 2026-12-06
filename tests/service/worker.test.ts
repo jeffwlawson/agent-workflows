@@ -517,6 +517,18 @@ describe("the worker's job, on an ordinary pull request", () => {
     expect(s.env("review")).toMatchObject(skeptic);
   });
 
+  it("hands the runner its review limit's clock (#863), counted from before the gate, as review.yml hands over its job's", async () => {
+    const s = setup();
+    const before = Math.floor(Date.now() / 1000);
+    await runJob({ ...JOB, variables: { ...JOB.variables, AGENT_REVIEW_TIMEOUT_MINUTES: "5", AGENT_REVIEW_SKEPTIC: "true" } }, s.edges);
+    const after = Math.floor(Date.now() / 1000);
+
+    const handed = s.env("review");
+    expect(handed["JOB_TIMEOUT_MINUTES"]).toBe(String(CI_WAIT_SECONDS / 60 + 2 * 5));
+    expect(Number(handed["JOB_STARTED"])).toBeGreaterThanOrEqual(before);
+    expect(Number(handed["JOB_STARTED"])).toBeLessThanOrEqual(after);
+  });
+
   it("hands the runner the fix threshold the gate settled from AGENT_FIX_MIN_SEVERITY, as review.yml does", async () => {
     const s = setup();
     await runJob(JOB, s.edges);

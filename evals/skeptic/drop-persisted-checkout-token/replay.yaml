@@ -1,0 +1,17 @@
+# PR #572's finding, replayed at the head that fixed it: a **drop** case
+# (#863), the pair of keep-persisted-checkout-token. The fix is e6c5824 ("persist no checkout token") on the pull request's branch, squashed into 08c7d17 on main, whose publish.yml sets `persist-credentials: false` on the checkout.
+# The head is that squash commit, and the base its first parent, so the diff is
+# the pull request as it merged. CANDIDATES is keep-persisted-checkout-token's, word for word:
+# the same claim, now false, which the skeptic should disprove.
+pr: 572
+repository: https://github.com/jeffwlawson/agent-workflows.git
+base_ref: main
+base: 8e5d3a1ad41f0746890e52e3036d1a7c43ad279e
+head: 08c7d17b8f2a6e466c3808d88dd44b9db5c07937
+# The acceptance criteria review/persisted-checkout-token hands its review, which the
+# skeptic is handed as well.
+brief: inputs/ACCEPTANCE_CRITERIA.md
+inputs:
+  PR_NUMBER: "572"
+  BRANCH: agent/issue-561-attach-the-packed-tarball-and-its-sha-256-to-each-
+  PR_TITLE: "feat(publish): attach the packed tarball and its SHA-256 to each GitHub Release"

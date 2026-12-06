@@ -9,8 +9,8 @@ npm run verify   # typecheck + test. The gate: it must pass before you finish.
 CI runs it, plus a build and a packaging guard that `verify` cannot cover:
 [*Releasing*](./docs/agents/releasing.md).
 
-A change to the review or fix prompt is measured by hand with the golden-PR evals in `evals/`
-(`node scripts/eval-prompts.ts`, #617), under the protocol in `evals/README.md` (#717): a primary
+A change to the review, fix or skeptic prompt (`review/skeptic.md`, #863) is measured by hand with
+the golden-PR evals in `evals/` (`node scripts/eval-prompts.ts`, #617), under the protocol in `evals/README.md` (#717): a primary
 grader and guards declared first, both arms in one `ab` session, its comparison in the pull
 request, which CI checks is there (`prompt-evals.yml`, #718). The evals cost real money and are in
 neither `verify` nor CI; see [`evals/README.md`](./evals/README.md). `verify` holds only their

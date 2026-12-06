@@ -48,6 +48,7 @@ import {
   MAX_NOT_CHECKED,
   MAX_SINCE_COMMITS,
   type ReviewBodyHandOver,
+  type SkepticRecord,
   type SinceBrief,
   type TestSketch,
   type Verdict,
@@ -259,6 +260,21 @@ const entry = {
   maintainerOnly: optional(choice([true])),
   updated: optional(choice([true])),
 };
+
+/**
+ * What the skeptic pass did (#863): `ran`, with what it disproved, or
+ * `failed`, with nothing beside it.
+ */
+const skeptic = refine(
+  object({
+    kind: choice(["ran", "failed"]),
+    disproved: optional(list(object({ severity: SEVERITY, title: text, location: text, reason: text }), { max: MAX_ENTRIES })),
+  }),
+  ({ kind, disproved }, wrong): SkepticRecord => {
+    if (kind === "failed") return disproved === undefined ? { kind } : wrong("says the skeptic pass did not run, and lists what it disproved");
+    return disproved === undefined ? wrong("says the skeptic pass ran, and lists nothing it disproved") : { kind, disproved };
+  },
+);
 
 /** A follow-up, out of scope or, with its `kind`, a minor finding (#616). */
 const followUp = object({ title: text, location: text, body: text, severity: SEVERITY, id: optional(ID), kind: optional(choice(["minor"])) });
@@ -591,6 +607,7 @@ export const handOverParsers = (known: Known) => {
           ),
           resolvedFollowUpIds: optional(list(ID, { max: FOLLOW_UPS_LIST_LIMIT })),
           droppedNotes: list(object({ title: text, reason: text, url: optional(LINK) }), { max: MAX_ENTRIES }),
+          skeptic: optional(skeptic),
           criteria: list(
             object({ id: CRITERION_ID, text, status: choice(["met", "changed", "unmet", "unchecked"]), reason: optional(text) }),
             { max: MAX_ENTRIES },

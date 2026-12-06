@@ -48,6 +48,7 @@ import { baseRulesLogLine, readBaseRules, renderBaseRulesForReview } from "./bas
 import { fetchPullRequestContext } from "./review-context.js";
 import { readPromptDiff, renderDiffScope, scopedSize } from "./review-diff.js";
 import { checkSinceBrief, renderSinceBriefForReview } from "./since-brief.js";
+import { skepticOutputSchema, skepticPass } from "./skeptic.js";
 import {
   findingsHandOver,
   isPreviouslyMissed,
@@ -552,6 +553,53 @@ try {
     extractionPrompt: fs.readFileSync(path.join(import.meta.dirname, "extraction.md"), "utf8"),
   });
 
+  // **The skeptic pass** (#863), where `AGENT_REVIEW_SKEPTIC` is `true` and
+  // the review raised a candidate: a second call, in a fresh session, handed
+  // the candidates and what they could rest on (the diff, the checkout, the
+  // CI results, the criteria and the base rules as the review had them) and
+  // none of the review's own prose. It keeps or drops each candidate; a
+  // dropped one is gone before anything below reads the findings, so it is
+  // not posted, not counted and not recorded, and the body lists it. A call
+  // that fails changes nothing, and the body says the pass did not run.
+  const skeptic = await skepticPass({
+    enabled: INPUTS.AGENT_REVIEW_SKEPTIC === "true",
+    findings: result.output.findings,
+    threshold: THRESHOLD,
+    template: fs.readFileSync(path.join(import.meta.dirname, "skeptic.md"), "utf8"),
+    context: {
+      PR_NUMBER,
+      BRANCH,
+      PR_TITLE: context.prTitle,
+      BASE_RULES: renderBaseRulesForReview(baseRules, BASE_REF),
+      ACCEPTANCE_CRITERIA: renderCriteriaForReview(criteria, context.prBody),
+      CI_STATUS: readCiStatus(),
+      PR_DIFF: context.diff,
+    },
+    run: async (prompt) =>
+      (
+        await runWithExtraction({
+          name: `review-pr-${PR_NUMBER}-skeptic`,
+          agent: claudeAgent("review-skeptic", INPUTS, "review"),
+          usage: USAGE,
+          passes: ["skeptic", "skeptic extract"],
+          ...SANDBOX,
+          logging: { type: "stdout" },
+          prompt,
+          output: sandcastle.Output.object({ tag: "output", schema: skepticOutputSchema }),
+          extractionPrompt: fs.readFileSync(path.join(import.meta.dirname, "skeptic-extraction.md"), "utf8"),
+        })
+      ).output,
+  });
+  console.log(
+    INPUTS.AGENT_REVIEW_SKEPTIC !== "true"
+      ? "Skeptic pass: off, since AGENT_REVIEW_SKEPTIC is not `true`."
+      : skeptic.candidates === 0
+        ? `Skeptic pass: not run, since no new finding is at or above the fix threshold of ${THRESHOLD} and not maintainer-only.`
+        : skeptic.record?.kind === "failed"
+          ? `::warning::Skeptic pass: did not run, so all ${skeptic.candidates} candidates are posted: ${skeptic.failure ?? "no reason given"}`
+          : `Skeptic pass: ${skeptic.candidates} candidates handed over, ${skeptic.record?.kind === "ran" ? skeptic.record.disproved.length : 0} disproved and dropped.`,
+  );
+
   // Where each finding goes, decided here from the diff rather than by the
   // agent (#110). The guard that kept an unresolvable line anchor out of the
   // payload is still the guard it was — one such anchor makes GitHub reject the
@@ -571,10 +619,13 @@ try {
   // fix-before-merge finding at the anchor the review gave it. Added to the
   // output here, before anything reads it, so placement, the count and the
   // record all see one set.
+  //
+  // The findings are the ones the skeptic pass left (#863), the review's
+  // whole list where it did not run.
   const criteriaRulings = applyCriteriaRulings(criteria, result.output.criteria ?? []);
   const reviewed = {
     ...result.output,
-    findings: [...result.output.findings, ...criteriaRulings.findings],
+    findings: [...skeptic.findings, ...criteriaRulings.findings],
   };
   const { placed: allPlaced, unanchored } = placeFindings(reviewed.findings, context.diffLines);
 
@@ -749,6 +800,7 @@ try {
       resolvedFollowUps,
       resolvedFollowUpIds,
       droppedNotes: notes.dropped,
+      ...(skeptic.record === undefined ? {} : { skeptic: skeptic.record }),
       criteria: criteriaRulings.results,
       // The final review skips criteria on purpose, and says nothing about it.
       ...(round?.kind === "final" ? {} : { linkedIssue: context.issueRead, criteriaSources: context.criteriaSources }),

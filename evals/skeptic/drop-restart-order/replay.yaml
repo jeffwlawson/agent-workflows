@@ -1,0 +1,17 @@
+# PR #577's finding, replayed at the head that fixed it: a **drop** case
+# (#863), the pair of keep-restart-order. The fix is 58a8c32 on the pull request's branch, squashed into 4896b68 on main, whose upgrade.sh stops before the dispatcher's restart where the worker's failed and prints the commands that finish each side.
+# The head is that squash commit, and the base its first parent, so the diff is
+# the pull request as it merged. CANDIDATES is keep-restart-order's, word for word:
+# the same claim, now false, which the skeptic should disprove.
+pr: 577
+repository: https://github.com/jeffwlawson/agent-workflows.git
+base_ref: main
+base: 796962a7433b0eaed5ac64a0f0396ee5285a2498
+head: 4896b680b0dde36bb287037178e46abf9b7f796e
+# The acceptance criteria review/restart-order hands its review, which the
+# skeptic is handed as well.
+brief: inputs/ACCEPTANCE_CRITERIA.md
+inputs:
+  PR_NUMBER: "577"
+  BRANCH: agent/issue-575-one-command-upgrades-both-machines-of-the-unraid-d
+  PR_TITLE: "feat(deploy): one command upgrades both Unraid machines from the release tarball, with no token"

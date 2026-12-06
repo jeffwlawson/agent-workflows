@@ -74,21 +74,33 @@ interface ResolvedModel {
 }
 
 /**
+ * The per-workflow names a call's overrides are read under, most specific
+ * first: a pass run `within` another workflow (#863's skeptic pass, within
+ * `review`) reads its own override, then that workflow's, and otherwise falls
+ * back exactly as that workflow would.
+ */
+const chainOf = (workflow: string, within: string | undefined): readonly string[] =>
+  within === undefined ? [workflow] : [workflow, within];
+
+/**
  * The ordering lives here **once**. It previously existed twice — once to pick
  * the model and once to name the winner for the log — which meant reordering
  * one and not the other would have the log confidently report the wrong source.
  * A log that lies about provenance is worse than no log, and nothing would have
  * caught it: the naming half was unexported and untestable.
  */
-const resolveModel = (workflow: string, inputs: ModelInputs): ResolvedModel => {
-  const perWorkflowOverride = inputs[overrideVar(workflow)];
-  if (perWorkflowOverride) return { model: perWorkflowOverride, source: overrideVar(workflow) };
+const resolveModel = (workflow: string, inputs: ModelInputs, within?: string): ResolvedModel => {
+  for (const name of chainOf(workflow, within)) {
+    const perWorkflowOverride = inputs[overrideVar(name)];
+    if (perWorkflowOverride) return { model: perWorkflowOverride, source: overrideVar(name) };
+  }
 
   const globalOverride = inputs["AGENT_MODEL"];
   if (globalOverride) return { model: globalOverride, source: "AGENT_MODEL" };
 
-  const perWorkflowDefault = WORKFLOW_MODELS[workflow];
-  if (perWorkflowDefault) return { model: perWorkflowDefault, source: `${workflow} default` };
+  const base = within ?? workflow;
+  const perWorkflowDefault = WORKFLOW_MODELS[base];
+  if (perWorkflowDefault) return { model: perWorkflowDefault, source: `${base} default` };
 
   return { model: DEFAULT_MODEL, source: "default" };
 };
@@ -100,7 +112,8 @@ const resolveModel = (workflow: string, inputs: ModelInputs): ResolvedModel => {
  */
 export type ModelInputs = Readonly<Record<string, string>>;
 
-export const agentModel = (workflow: string, inputs: ModelInputs): string => resolveModel(workflow, inputs).model;
+export const agentModel = (workflow: string, inputs: ModelInputs, within?: string): string =>
+  resolveModel(workflow, inputs, within).model;
 
 /** Workflow name → the env var that overrides its effort. `update-branch` → `AGENT_EFFORT_UPDATE_BRANCH`. */
 export const effortVar = (workflow: string): string =>
@@ -117,9 +130,15 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
  * The values are the ones the contract lets through, so the cast is a
  * narrowing `readInputs` already made.
  */
-const resolveEffort = (workflow: string, inputs: ModelInputs): { readonly effort?: Effort; readonly source: string } => {
-  const perWorkflow = inputs[effortVar(workflow)];
-  if (perWorkflow) return { effort: perWorkflow as Effort, source: effortVar(workflow) };
+const resolveEffort = (
+  workflow: string,
+  inputs: ModelInputs,
+  within?: string,
+): { readonly effort?: Effort; readonly source: string } => {
+  for (const name of chainOf(workflow, within)) {
+    const perWorkflow = inputs[effortVar(name)];
+    if (perWorkflow) return { effort: perWorkflow as Effort, source: effortVar(name) };
+  }
   const global = inputs["AGENT_EFFORT"];
   if (global) return { effort: global as Effort, source: "AGENT_EFFORT" };
   return { source: "default" };
@@ -132,6 +151,9 @@ const resolveEffort = (workflow: string, inputs: ModelInputs): { readonly effort
  * @param inputs The runner's inputs, as `readInputs` read them: the model
  *   token, the model's two overrides, the effort's two and the prompt cache's
  *   TTL.
+ * @param within The workflow this call is a pass of, where it has overrides
+ *   of its own (`review-skeptic`, within `review`): its own override wins,
+ *   then that workflow's chain, whole. The log names the setting that won.
  */
 export const claudeAgent = (
   workflow: string,
@@ -141,13 +163,14 @@ export const claudeAgent = (
     readonly AGENT_PROMPT_CACHE_TTL: string;
     readonly CLAUDE_CODE_OAUTH_TOKEN: string;
   },
+  within?: string,
 ) => {
-  const { model, source } = resolveModel(workflow, inputs);
+  const { model, source } = resolveModel(workflow, inputs, within);
   // Echoed so a run is self-documenting — "which model produced this?" is the
   // first question asked of any output that looks off, and the answer should
   // not require knowing what a repository variable was set to that week.
   console.log(`Agent model: ${model} (${source})`);
-  const { effort, source: effortSource } = resolveEffort(workflow, inputs);
+  const { effort, source: effortSource } = resolveEffort(workflow, inputs, within);
   console.log(effort === undefined ? "Agent effort: default" : `Agent effort: ${effort} (${effortSource})`);
   // The TTL reaches the agent only where it is set: unset, Claude Code keeps
   // its own, and no default is chosen here (#638), since a verify step that
@@ -413,6 +436,8 @@ export interface RunWithExtractionOptions<T> extends Omit<RunOptions, "output"> 
    * and feeds the error back so the agent can re-emit a corrected tag.
    */
   readonly maxRetries?: number;
+  /** What the ledger calls the two passes: `work` and `extract`, unless a second run in the same runner names its own. */
+  readonly passes?: readonly [Pass, Pass];
 }
 
 /**
@@ -425,8 +450,8 @@ export interface RunWithExtractionOptions<T> extends Omit<RunOptions, "output"> 
 export async function runWithExtraction<T>(
   options: RunWithExtractionOptions<T>,
 ): Promise<RunResult & { output: T }> {
-  const { output, extractionPrompt, maxRetries = 2, usage, ...produceOptions } = options;
-  const produce = await usage.pass("work", produceOptions.agent, (agent) => sandcastle.run({ ...produceOptions, agent }));
+  const { output, extractionPrompt, maxRetries = 2, usage, passes = ["work", "extract"], ...produceOptions } = options;
+  const produce = await usage.pass(passes[0], produceOptions.agent, (agent) => sandcastle.run({ ...produceOptions, agent }));
   const sessionId = produce.iterations.at(-1)?.sessionId;
 
   if (!sessionId) {
@@ -438,7 +463,7 @@ export async function runWithExtraction<T>(
   // assigning `undefined` to an optional property, so they must be omitted.
   const { promptArgs: _promptArgs, promptFile: _promptFile, name: _name, ...extractionOptions } =
     produceOptions;
-  const extraction = await usage.pass("extract", extractionOptions.agent, (agent) =>
+  const extraction = await usage.pass(passes[1], extractionOptions.agent, (agent) =>
     sandcastle.run({
       ...extractionOptions,
       agent,

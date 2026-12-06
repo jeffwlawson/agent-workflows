@@ -13,6 +13,7 @@ import {
   controlRows,
   fisher,
   placeholders,
+  promptFile,
   reach,
   readCase,
   readSections,
@@ -87,7 +88,7 @@ const frontmatter = (text: string): Record<string, unknown> => {
 describe.each(PROMPTS)("the %s evals", (prompt) => {
   const suite = readSuite(ROOT, prompt);
   const dirs = caseDirs(ROOT, prompt);
-  const template = fs.readFileSync(path.join(prompt, "prompt.md"), "utf8");
+  const template = fs.readFileSync(promptFile(prompt), "utf8");
 
   it("have cases", () => {
     expect(dirs.length).toBeGreaterThan(0);
@@ -171,7 +172,7 @@ describe.each(PROMPTS)("the %s evals", (prompt) => {
       expect(files.filter((file) => path.basename(file) === "prompt.md")).toEqual([]);
       // Nor a prompt's text under another name: no line of either runner's
       // prompt long enough to be its own prose.
-      const prose = PROMPTS.flatMap((p) => fs.readFileSync(path.join(p, "prompt.md"), "utf8").split("\n"))
+      const prose = PROMPTS.flatMap((p) => fs.readFileSync(promptFile(p), "utf8").split("\n"))
         .map((line) => line.trim())
         .filter((line) => line.length >= 80);
       for (const file of files) {
@@ -215,6 +216,42 @@ describe("the review evals' cases", () => {
     const restart = cases.find((c) => c.name === "restart-order");
 
     expect(restart?.graders.map((grader) => body(restart, grader)).filter((text) => text.includes("curl -L"))).toEqual([]);
+  });
+});
+
+/**
+ * The skeptic pass's suite (#863): each keep case a real finding at the head it
+ * was raised on, and for each a drop case, the same finding word for word at
+ * the head that fixed it. Its primary is that every keep case's finding is
+ * kept, its guard the drop rate on the drop cases.
+ */
+describe("the skeptic evals' cases", () => {
+  const cases = caseDirs(ROOT, "skeptic").map(readCase);
+  const keep = cases.filter((c) => c.name.startsWith("keep-"));
+
+  it("are keep and drop cases alone, at least three keep cases, each with its drop case", () => {
+    expect(cases.every((c) => /^(keep|drop)-/.test(c.name))).toBe(true);
+    expect(keep.length).toBeGreaterThanOrEqual(3);
+    expect(cases.length).toBe(2 * keep.length);
+  });
+
+  describe.each(keep.map((c) => [c.name.slice("keep-".length), c] as const))("%s", (name, kept) => {
+    const dropped = cases.find((c) => c.name === `drop-${name}`);
+
+    it("replays the same finding, word for word, of the same pull request, at another head", () => {
+      expect(dropped).toBeDefined();
+      expect(dropped?.inputs["CANDIDATES"]).toBe(kept.inputs["CANDIDATES"]);
+      expect(kept.inputs["CANDIDATES"]).toMatch(/^## `c1`: (high|medium|low), at `[^`]+`\n\n\*\*.+\*\*\n\n/);
+      expect(dropped?.pr).toBe(kept.pr);
+      expect(dropped?.head).not.toBe(kept.head);
+    });
+
+    it("grades a keep on the keep case and a drop on the drop case", () => {
+      const pattern = (c: typeof kept): string =>
+        String(frontmatter(fs.readFileSync(path.join(c.dir, "graders", "01.md"), "utf8"))["pattern"]);
+      expect(pattern(kept)).toContain('"ruling"\\s*:\\s*"keep"');
+      expect(dropped === undefined ? "" : pattern(dropped)).toContain('"ruling"\\s*:\\s*"drop"');
+    });
   });
 });
 
@@ -380,9 +417,10 @@ describe("the inputs the suites fix", () => {
   const inSource = (literal: string) => () => expect(reviewSource.includes(literal), `review/review.ts holds ${literal}`).toBe(true);
   const review = readSuite(ROOT, "review").inputs;
   const fix = readSuite(ROOT, "fix").inputs;
+  const skeptic = readSuite(ROOT, "skeptic").inputs;
   const EVAL_REPLAY = "this is an eval replay, which does not read the base branch's history since the brief";
 
-  const renderers: Record<"review" | "fix", Record<string, () => void>> = {
+  const renderers: Record<(typeof PROMPTS)[number], Record<string, () => void>> = {
     review: {
       PULL_REQUEST_KIND: inSource(`\`${(review["PULL_REQUEST_KIND"] ?? "").replace("`main`", "\\`${BASE_REF}\\`")}\``),
       BASE_RULES: () =>
@@ -411,6 +449,11 @@ describe("the inputs the suites fix", () => {
         expect(fix["CONVERSATION"]).toBe(surfaceText({ conversation: "", unreadable: [] } as unknown as PullRequestFeedback, "conversation")),
       MINOR_FINDINGS: () => expect(fix["MINOR_FINDINGS"]).toBe(renderMinorFindingsForFix([])),
       DIFF_SCOPE: () => expect(fix["DIFF_SCOPE"]).toBe(renderFixDiffScope({ kind: "whole", diff: "" }, "main")),
+    },
+    // The skeptic pass (#863) is handed what the review was, rendered once.
+    skeptic: {
+      BASE_RULES: () => expect(skeptic["BASE_RULES"]).toBe(review["BASE_RULES"]),
+      CI_STATUS: () => expect(skeptic["CI_STATUS"]).toBe(review["CI_STATUS"]),
     },
   };
 
@@ -794,7 +837,7 @@ describe("a two-arm stage's before arm", { timeout: 8 * SUBPROCESS_TIMEOUT }, ()
  * reaches a gated one only where it sets that input other than as the suite does.
  */
 describe.each(PROMPTS)("the %s prompt's section map", (prompt) => {
-  const template = fs.readFileSync(path.join(prompt, "prompt.md"), "utf8");
+  const template = fs.readFileSync(promptFile(prompt), "utf8");
   const map = readSections(ROOT, prompt);
   const suite = readSuite(ROOT, prompt);
 
@@ -882,6 +925,14 @@ describe("a prompt change's comparison", () => {
     });
     const check = steps.find((step) => step.run === "node scripts/eval-prompts.ts check-comparison");
     expect(Object.keys(check?.env ?? {}).sort()).toEqual(["BASE_SHA", "GH_REPO", "GH_TOKEN", "HEAD_SHA", "PR_NUMBER"]);
+  });
+
+  it("is owed by a change to the skeptic's prompt (#863), which names its own file", () => {
+    const skepticChange = { prompt: "skeptic" as const, before: "6".repeat(40), after: "7".repeat(40) };
+
+    expect(comparisonProblems([skepticChange], "No comparison here.", [])).toEqual([expect.stringMatching(/^review\/skeptic\.md changed .*none is in its body or comments/)]);
+    expect(comparisonProblems([skepticChange], comparison(skepticChange.before, skepticChange.after, "skeptic"), [])).toEqual([]);
+    expect(promptFile("skeptic")).toBe("review/skeptic.md");
   });
 
   it("asks for each changed prompt's own", () => {

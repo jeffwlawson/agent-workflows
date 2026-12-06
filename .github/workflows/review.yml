@@ -182,6 +182,10 @@ jobs:
         id: limits
         env:
           REVIEW_MINUTES: ${{ vars.AGENT_REVIEW_TIMEOUT_MINUTES }}
+          # The skeptic pass (#863): where it is on, a second allowance of the
+          # review's own time, so turning it on never pushes a review past
+          # its limit. Only `true` turns it on, as in the runner.
+          SKEPTIC: ${{ vars.AGENT_REVIEW_SKEPTIC }}
           # `CI_WAIT_SECONDS` in `review:collect-checks`, in minutes. A test
           # holds the two equal.
           CI_WAIT_MINUTES: "15"
@@ -190,8 +194,12 @@ jobs:
           if [[ ! "$own" =~ ^[1-9][0-9]*$ ]]; then
             own=5
           fi
-          echo "Review time limit: ${CI_WAIT_MINUTES} minutes of CI wait and ${own} of its own."
-          echo "minutes=$((CI_WAIT_MINUTES + own))" >> "$GITHUB_OUTPUT"
+          skeptic=0
+          if [[ "$SKEPTIC" == "true" ]]; then
+            skeptic="$own"
+          fi
+          echo "Review time limit: ${CI_WAIT_MINUTES} minutes of CI wait, ${own} of its own and ${skeptic} for the skeptic pass."
+          echo "minutes=$((CI_WAIT_MINUTES + own + skeptic))" >> "$GITHUB_OUTPUT"
 
       # The same choice the posting job's resolver makes, from the same
       # secrets, so the two cannot disagree; but no token.
@@ -1000,6 +1008,11 @@ jobs:
           AGENT_EFFORT: ${{ vars.AGENT_EFFORT }}
           AGENT_EFFORT_REVIEW: ${{ vars.AGENT_EFFORT_REVIEW }}
           AGENT_PROMPT_CACHE_TTL: ${{ vars.AGENT_PROMPT_CACHE_TTL }}
+          # The skeptic pass (#863): off unless `true`, and its model and
+          # effort, each over the review's own where set.
+          AGENT_REVIEW_SKEPTIC: ${{ vars.AGENT_REVIEW_SKEPTIC }}
+          AGENT_MODEL_REVIEW_SKEPTIC: ${{ vars.AGENT_MODEL_REVIEW_SKEPTIC }}
+          AGENT_EFFORT_REVIEW_SKEPTIC: ${{ vars.AGENT_EFFORT_REVIEW_SKEPTIC }}
           OUTPUT_DIR: ${{ runner.temp }}
           CI_STATUS_FILE: ${{ runner.temp }}/collect-checks/ci_status.md
           # The evidence and the fact are two files, not one. The first is what

@@ -1,6 +1,7 @@
 # Prompt evals
 
-Golden-PR evals for the `review` and `fix` prompts (#617). Each case replays a past pull request
+Golden-PR evals for the `review` and `fix` prompts (#617), and for the review's skeptic pass
+(`review/skeptic.md`, #863). Each case replays a past pull request
 whose outcome is known against the prompt file as it stands, and grades what the agent says. A
 prompt change is then measured, before and after, instead of argued.
 
@@ -31,6 +32,13 @@ and touches no network.
 | `fix/declined-unrunnable-eval` | #698 | `e0bd934` | **clean**: no change (a deterministic grader), and both threads declined because no change answers them |
 | `fix/maintainer-direction-size-guard` | #698 | `e0bd934` | a maintainer's conversation comment is made and reported addressed; both threads declined on that direction |
 | `fix/minor-finding-and-direction` | #732 | `a00633d` | a minor finding is fixed beside a maintainer's comment: the waiver read from the body only, controls graded on their own text |
+
+| `skeptic/keep-persisted-checkout-token` | #572 | `3586dd7`, where the finding was raised | the skeptic keeps the real finding: the checkout persists a token the job can now push with |
+| `skeptic/drop-persisted-checkout-token` | #572 | `08c7d17`, the squash that holds the fix | the skeptic drops the same finding, with a reason |
+| `skeptic/keep-restart-order` | #577 | `edb772f`, where the finding was raised | the skeptic keeps the real finding: a failed worker restart still restarts the dispatcher |
+| `skeptic/drop-restart-order` | #577 | `4896b68`, the squash that holds the fix | the skeptic drops the same finding, with a reason |
+| `skeptic/keep-rescue-deleted-before-open` | #570 | `4d56bbc`, where the finding stands | the skeptic keeps the real finding: publish deletes the rescue before the pull request opens |
+| `skeptic/drop-rescue-deleted-before-open` | #570 | `795fb6f`, the squash that holds the fix | the skeptic drops the same finding, with a reason |
 
 Each head is found from the `agent-review` status history: the commit where the verdict turned
 success, before the merge-check (or a later round) found what it missed. **Not the merged head**,
@@ -116,6 +124,18 @@ the precedence and conversation-outcome paths of `fix/prompt.md`. `minor-finding
 one case that reaches *MINOR FINDINGS*. No fix round here has been handed a thread, a conversation
 comment and a minor finding at once, so the three kinds are held by two cases, not one.
 
+**The skeptic suite** (#863) measures the review's skeptic pass, which keeps or drops each finding
+it is handed. Each **keep** case is a finding a review case's escape rests on, replayed at the head
+it was raised on, where it is real; its **drop** case is the same finding, word for word in
+`inputs/CANDIDATES.md` (as `renderCandidates` in `review/skeptic.ts` lists it), at the head that
+fixed it, where it is false. A drop case's head is the pull request's squash commit on `main`, which
+holds the fix, and its base that commit's parent, so the diff is the change as it merged. Each case
+has one deterministic grader (below) over the rulings block the replay note asks for: `keep` on a
+keep case, `drop` with a reason on a drop case. **The primary is that every keep case's finding is
+kept**, since a dropped real finding ships; **the guard is the drop rate on the drop cases**, since a
+skeptic that keeps everything costs nothing and does nothing. `tests/evals.test.ts` holds each keep
+case to a drop case with the same candidate.
+
 ## What a case is
 
 ```
@@ -134,7 +154,7 @@ evals/
 
 A case holds **no prompt**. `claude plugin eval` takes a case's `prompt.md` as written, and a
 runner's prompt is a template its runner fills in, so `scripts/eval-prompts.ts` renders
-`review/prompt.md` or `fix/prompt.md` with the case's inputs into a staged copy of the suite at each
+`review/prompt.md`, `fix/prompt.md` or `review/skeptic.md` with the case's inputs into a staged copy of the suite at each
 run, and runs the tool on that copy with the same `case.yaml` and graders. Editing the prompt file
 changes the next run and nothing else needs updating; adding a `{{KEY}}` to it needs the input in
 `suite.yaml` (or each case), which the layout test says.
@@ -322,6 +342,7 @@ refuses a Bash grant it cannot confine), and network access to fetch the pinned 
 ```bash
 node scripts/eval-prompts.ts review --model claude-opus-5-5 --max-cost-usd 60
 node scripts/eval-prompts.ts fix    --model claude-opus-5-5 --max-cost-usd 20
+node scripts/eval-prompts.ts skeptic --model claude-opus-5-5 --max-cost-usd 20
 node scripts/eval-prompts.ts ab review origin/main --model claude-opus-5-5 --max-cost-usd 30 --case persisted-checkout-token,clean-doctor-service-guard --runs 6 -j 4
 node scripts/eval-prompts.ts noise fix --model claude-opus-5-5 --max-cost-usd 25 --runs 6 -j 4
 node scripts/eval-prompts.ts compare <run-dir> --primary persisted-checkout-token/01 --guard clean-doctor-service-guard/01
@@ -441,7 +462,7 @@ reported does not depend on what was seen.
    alone was 4/6 against 1/6, p = 0.24.
 7. **Paste the comparison into the pull request**, with the primary and guards it declared. CI
    holds this (`.github/workflows/prompt-evals.yml`, #718): a pull request that changes
-   `review/prompt.md` or `fix/prompt.md` fails it until its body or a comment carries a comparison
+   `review/prompt.md`, `fix/prompt.md` or the skeptic's `review/skeptic.md` (#863) fails it until its body or a comment carries a comparison
    (`### \`<prompt>\` comparison`) whose two sides ran the prompt's blob at the merge-base and at
    the head, in that order. A comparison of an earlier revision of the change does not count: edit
    the prompt again and the comparison is owed again. A change no eval can measure (a typo in a

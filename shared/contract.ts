@@ -357,6 +357,11 @@ export const RUNNERS = {
       ...LOOP_ACCOUNTS,
       AGENT_MODEL_REVIEW: EMPTY,
       AGENT_EFFORT_REVIEW: EFFORT,
+      // The skeptic pass (#863): off unless `true`, and its model and effort,
+      // each over the review's own chain (`claudeAgent`'s `within`).
+      AGENT_REVIEW_SKEPTIC: { required: false, default: "false", accepts: ["true", "false"] },
+      AGENT_MODEL_REVIEW_SKEPTIC: EMPTY,
+      AGENT_EFFORT_REVIEW_SKEPTIC: EFFORT,
       PR_NUMBER: REQUIRED,
       BRANCH: REQUIRED,
       BASE_REF: REQUIRED,

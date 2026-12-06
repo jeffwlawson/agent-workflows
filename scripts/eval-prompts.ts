@@ -7,15 +7,16 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
 /**
- * Golden-PR evals for the `review` and `fix` prompts (#617): past pull requests
+ * Golden-PR evals for the `review` and `fix` prompts (#617), and the review's
+ * skeptic pass's (#863, `review/skeptic.md`): past pull requests
  * with known outcomes, replayed against the prompt file as it stands, graded by
  * `claude plugin eval`, and reported as a catch rate per case.
  *
  * `claude plugin eval` reads a case's prompt from a `prompt.md` it takes as
  * written, and a runner's prompt is a template the runner renders with its
  * inputs. So a case under `evals/` holds the inputs and no prompt, and this
- * stages a copy of the suite where each case's `prompt.md` is `review/prompt.md`
- * or `fix/prompt.md` rendered with them, then runs the tool on that copy. An
+ * stages a copy of the suite where each case's `prompt.md` is `review/prompt.md`,
+ * `fix/prompt.md` or `review/skeptic.md` rendered with them, then runs the tool on that copy. An
  * edit to the prompt file is the next run's prompt, with nothing to regenerate.
  *
  * Run by hand, never by the verify command or CI: each run is a full agent
@@ -27,9 +28,19 @@ import { parse, stringify } from "yaml";
  * `tsconfig.build.json` excludes it, and nothing built imports it.
  */
 
-/** The prompts with cases, each the folder of its runner and of its cases under `evals/`. */
-export const PROMPTS = ["review", "fix"] as const;
+/**
+ * The prompts with cases, each the name of its cases' folder under `evals/`:
+ * a runner's own prompt, and the review's skeptic pass's (#863).
+ */
+export const PROMPTS = ["review", "fix", "skeptic"] as const;
 export type PromptName = (typeof PROMPTS)[number];
+
+/**
+ * Each prompt's file, from the repository's root: a runner's `prompt.md`, and
+ * the skeptic pass's beside the review's, since it is the review runner's
+ * second call and no runner of its own.
+ */
+export const promptFile = (prompt: PromptName): string => (prompt === "skeptic" ? "review/skeptic.md" : `${prompt}/prompt.md`);
 
 /** A placeholder as sandcastle substitutes it into a runner's prompt file. */
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
@@ -488,7 +499,7 @@ export interface PromptRevision {
 }
 
 const promptRevision = (root: string, prompt: PromptName): PromptRevision => {
-  const file = `${prompt}/prompt.md`;
+  const file = promptFile(prompt);
   return {
     file,
     head: git(root, ["rev-parse", "HEAD"]).trim(),
@@ -503,7 +514,7 @@ const promptRevision = (root: string, prompt: PromptName): PromptRevision => {
  * hands the stage, so it is never uncommitted.
  */
 const revisionAt = (root: string, prompt: PromptName, ref: string): PromptRevision => {
-  const file = `${prompt}/prompt.md`;
+  const file = promptFile(prompt);
   const head = git(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
   return {
     file,
@@ -628,7 +639,7 @@ export const stage = (
 ): StageMeta => {
   const suite = readSuite(root, prompt);
   const revision = promptRevision(root, prompt);
-  const armList = arms ?? [{ name: "", template: fs.readFileSync(path.join(root, prompt, "prompt.md"), "utf8"), revision }];
+  const armList = arms ?? [{ name: "", template: fs.readFileSync(path.join(root, promptFile(prompt)), "utf8"), revision }];
   const cases = caseDirs(root, prompt)
     .map(readCase)
     .filter((c) => only === undefined || only(c.name));
@@ -648,7 +659,7 @@ export const stage = (
       }.`,
     );
     for (const arm of armList) {
-      const what = arm.name === "" ? `${prompt}/prompt.md` : `${prompt}/prompt.md (${arm.name})`;
+      const what = arm.name === "" ? promptFile(prompt) : `${promptFile(prompt)} (${arm.name})`;
       const own = arm.ref === undefined ? { suite, case: c } : inputsAt(root, prompt, arm.ref, suite, c);
       const armInputs = arm.ref === undefined ? inputs : { ...caseInputs(own.suite, own.case), ...diffInputs };
       const unused = Object.keys(own.case.inputs).filter((key) => !placeholders(arm.template).includes(key) && !placeholders(suite.note).includes(key));
@@ -1269,7 +1280,7 @@ export const comparisonProblems = (
     if (found.some(([before, after]) => before === want[0] && after === want[1])) return [];
     const seen = found.length === 0 ? "none is in its body or comments" : `the one(s) there ran ${found.map((pair) => pair.join(" against ")).join("; ")}`;
     return [
-      `${change.prompt}/prompt.md changed (blob ${want[0]} at the merge-base, ${want[1]} at the head), and no comparison of those two blobs is posted: ${seen}. Run \`node scripts/eval-prompts.ts ab ${change.prompt} ${mergeBase}\` under the protocol in evals/README.md and paste its comparison into the pull request, or add a line \`Eval-Waiver: <why no eval can measure this change>\` to its body.`,
+      `${promptFile(change.prompt)} changed (blob ${want[0]} at the merge-base, ${want[1]} at the head), and no comparison of those two blobs is posted: ${seen}. Run \`node scripts/eval-prompts.ts ab ${change.prompt} ${mergeBase}\` under the protocol in evals/README.md and paste its comparison into the pull request, or add a line \`Eval-Waiver: <why no eval can measure this change>\` to its body.`,
     ];
   });
 };
@@ -1298,7 +1309,7 @@ const checkComparison = (root: string): never => {
       return "";
     }
   };
-  const changes = PROMPTS.map((prompt) => ({ prompt, before: blobAt(mergeBase, `${prompt}/prompt.md`), after: blobAt(head, `${prompt}/prompt.md`) })).filter(
+  const changes = PROMPTS.map((prompt) => ({ prompt, before: blobAt(mergeBase, promptFile(prompt)), after: blobAt(head, promptFile(prompt)) })).filter(
     (c) => c.before !== c.after && c.after !== "",
   );
   if (changes.length === 0) {
@@ -1317,10 +1328,10 @@ const checkComparison = (root: string): never => {
 
 const USAGE = [
   "Usage:",
-  "  node scripts/eval-prompts.ts <review|fix> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
-  "  node scripts/eval-prompts.ts ab <review|fix> <ref> --model <model> --max-cost-usd <usd> [same options]",
-  "  node scripts/eval-prompts.ts noise <review|fix> --model <model> --max-cost-usd <usd> [same options]",
-  "  node scripts/eval-prompts.ts controls <review|fix> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
+  "  node scripts/eval-prompts.ts <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
+  "  node scripts/eval-prompts.ts ab <review|fix|skeptic> <ref> --model <model> --max-cost-usd <usd> [same options]",
+  "  node scripts/eval-prompts.ts noise <review|fix|skeptic> --model <model> --max-cost-usd <usd> [same options]",
+  "  node scripts/eval-prompts.ts controls <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
   "  node scripts/eval-prompts.ts check-comparison   (CI: GH_REPO, PR_NUMBER, BASE_SHA and HEAD_SHA from the environment)",
   "  node scripts/eval-prompts.ts report <run-dir>",
   "  node scripts/eval-prompts.ts compare <ab-or-noise-run-dir> [--primary <case>/<grader>]... [--guard <case>/<grader>]...",
@@ -1649,17 +1660,17 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       const before = revisionAt(root, prompt, ref as string);
       arms = [
         { name: "before", template: git(root, ["show", `${before.head}:${before.file}`]), revision: before, ref: before.head },
-        { name: "after", template: fs.readFileSync(path.join(root, prompt, "prompt.md"), "utf8"), revision: promptRevision(root, prompt) },
+        { name: "after", template: fs.readFileSync(path.join(root, promptFile(prompt)), "utf8"), revision: promptRevision(root, prompt) },
       ];
     } catch (error) {
-      refuse(`Cannot read ${prompt}/prompt.md at ${ref}: ${error instanceof Error ? error.message : String(error)}`);
+      refuse(`Cannot read ${promptFile(prompt)} at ${ref}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (arms[0]?.revision.blob === arms[1]?.revision.blob) console.log(`::warning::${prompt}/prompt.md is the same at ${ref} and in the working tree: this is a noise run.`);
+    if (arms[0]?.revision.blob === arms[1]?.revision.blob) console.log(`::warning::${promptFile(prompt)} is the same at ${ref} and in the working tree: this is a noise run.`);
     runCases(root, prompt, "ab", parseRunOptions(rest.slice(2)), arms);
   }
   if (first === "noise") {
     const prompt = promptArg(rest[0]);
-    const template = fs.readFileSync(path.join(root, prompt, "prompt.md"), "utf8");
+    const template = fs.readFileSync(path.join(root, promptFile(prompt)), "utf8");
     const revision = promptRevision(root, prompt);
     runCases(root, prompt, "noise", parseRunOptions(rest.slice(1)), [
       { name: "a", template, revision },

@@ -20,8 +20,12 @@
  * The cost is an estimate, not a bill.
  */
 
-/** A runner's two kinds of pass: the work, and `runWithExtraction`'s format-only one. */
-export type Pass = "work" | "extract";
+/**
+ * A runner's kinds of pass: the work, and `runWithExtraction`'s format-only
+ * one; and the review's skeptic pass (#863), a second `runWithExtraction` in a
+ * fresh session, with its own two.
+ */
+export type Pass = "work" | "extract" | "skeptic" | "skeptic extract";
 
 /** What a pass's transcript gives. */
 export interface TranscriptTotals {

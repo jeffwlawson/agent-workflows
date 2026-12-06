@@ -245,6 +245,27 @@ export interface TestSketch {
   readonly sketch: string;
 }
 
+/**
+ * A finding the skeptic pass disproved (#863), as the body lists it under
+ * *Disproved by the skeptic*: its severity, its title, its anchor and the
+ * skeptic's reason. Not posted, not counted, and not recorded as open.
+ */
+export interface DisprovedFinding {
+  readonly severity: Severity;
+  readonly title: string;
+  readonly location: string;
+  readonly reason: string;
+}
+
+/**
+ * What the skeptic pass did (#863), where the body has anything to say about
+ * it: `ran`, with the findings it disproved, or `failed`, where the call did
+ * not come back with rulings and every candidate was posted.
+ */
+export type SkepticRecord =
+  | { readonly kind: "ran"; readonly disproved: readonly DisprovedFinding[] }
+  | { readonly kind: "failed" };
+
 /** A note the review dropped, as the body lists it. */
 export interface DroppedNote {
   readonly title: string;
@@ -1603,6 +1624,12 @@ export interface ReviewBodyHandOver {
    * `followUps` above and are not repeated here.
    */
   readonly droppedNotes: readonly DroppedNote[];
+  /**
+   * What the skeptic pass did (#863): the findings it disproved, or that it
+   * did not run. Absent where the setting is off, there was no candidate, or
+   * it ran and disproved nothing, so the body says nothing.
+   */
+  readonly skeptic?: SkepticRecord | undefined;
   /** The linked issue's acceptance criteria and what this review said about each (#214), from `applyCriteriaRulings`. */
   readonly criteria: readonly CriterionResult[];
   /**
@@ -1775,6 +1802,8 @@ export interface ReviewDecisions {
   readonly resolvedFollowUps?: readonly ResolvedFollowUp[] | undefined;
   readonly resolvedFollowUpIds?: readonly string[] | undefined;
   readonly droppedNotes?: readonly DroppedNote[] | undefined;
+  /** What the skeptic pass did (#863), from `skepticPass`. */
+  readonly skeptic?: SkepticRecord | undefined;
   readonly criteria?: readonly CriterionResult[] | undefined;
   /**
    * The linked issue as the runner read it, which with `criteria` decides the
@@ -1843,6 +1872,11 @@ export const reviewBodyHandOver = (decisions: ReviewDecisions): ReviewBodyHandOv
       ? {}
       : { resolvedFollowUpIds: decisions.resolvedFollowUpIds }),
     droppedNotes: decisions.droppedNotes ?? [],
+    // Only where there is something to say, so a review with the pass off
+    // hands over what it always did.
+    ...(decisions.skeptic === undefined || (decisions.skeptic.kind === "ran" && decisions.skeptic.disproved.length === 0)
+      ? {}
+      : { skeptic: decisions.skeptic }),
     criteria: decisions.criteria ?? [],
     ...(decisions.linkedIssue === undefined
       ? {}
@@ -2011,6 +2045,7 @@ const renderBody = (
       renderNotChecked(parts.notChecked, shed.titles),
       renderFollowUpsGroup(followUps, parts.droppedFollowUps, !shed.followUpTitles, parts.followUpsCap, parts.followUpsCarried),
       renderDroppedNotesGroup(parts.droppedNotes),
+      renderSkepticGroup(parts.skeptic),
       renderHowChecked(parts.howChecked, parts.fixRoundWithheld, parts.resolvedFollowUps),
       // The only rule in the body, and it is here rather than between the groups
       // because this is the only place the subject changes: everything above is
@@ -3314,6 +3349,33 @@ export const renderDroppedNotesGroup = (dropped: readonly DroppedNote[]): string
   return [
     "<details>",
     `<summary><b>Notes from <code>agent:fix</code> not filed</b> (${dropped.length}) · out of scope, and judged not worth an issue</summary>`,
+    "",
+    ...items,
+    "",
+    "</details>",
+  ].join("\n");
+};
+
+/** The line a body carries where the skeptic pass did not run (#863). */
+export const SKEPTIC_NOT_RUN =
+  "_The skeptic pass did not run, so every finding above is posted as the review raised it._";
+
+/**
+ * What the skeptic pass did (#863): where it disproved any finding, each one
+ * with its severity, title, anchor and the skeptic's reason, collapsed like
+ * the dropped notes beside it, since none of them counts; where it failed, a
+ * line saying so. Nothing where it is off, had no candidate, or dropped none.
+ */
+export const renderSkepticGroup = (skeptic: SkepticRecord | undefined): string | undefined => {
+  if (skeptic === undefined) return undefined;
+  if (skeptic.kind === "failed") return SKEPTIC_NOT_RUN;
+  if (skeptic.disproved.length === 0) return undefined;
+  const items = skeptic.disproved.map(
+    (finding) => `- **${finding.severity}** · **${oneLine(finding.title)}** · \`${oneLine(finding.location)}\`: ${oneLine(finding.reason)}`,
+  );
+  return [
+    "<details>",
+    `<summary><b>Disproved by the skeptic</b> (${skeptic.disproved.length}) · not posted and not counted</summary>`,
     "",
     ...items,
     "",

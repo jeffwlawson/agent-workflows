@@ -13,8 +13,8 @@ exception).
 The sections below hand you this pull request's state, then say how to report on it. The work, in
 order:
 
-1. Read `CONTEXT.md` and the changed files in context, as *WHAT TO CHECK* says, and the diff under
-   *PR DIFF*.
+1. Read the domain model *THE BASE BRANCH'S RULES* names and the changed files in context, as
+   *WHAT TO CHECK* says, and the diff under *PR DIFF*.
 2. Rule on every id this brief hands you, in the list its section names: each acceptance criterion
    in `criteria`, each open finding in `verified`, each note the fix run left in `noteRulings`, and
    each carried follow-up with an id in `followUpRulings`; and where commits are listed under the
@@ -169,9 +169,9 @@ changes against the code as it was **before** the change. Its report, as the wor
 
 # WHAT TO CHECK
 
-Read `CONTEXT.md` first, then explore the changed files in context. `CLAUDE.md` is already in your context; do not read it again.
-In `CONTEXT.md`, read the `## Glossary` at the top first, then only the sections below it that
-the change touches; where it has no glossary, read it whole.
+Read the domain model first, as *THE BASE BRANCH'S RULES* says: the base branch's `GLOSSARY.md`,
+never this checkout's copy, which is a change under review like any other changed file. Then explore
+the changed files in context. `CLAUDE.md` is already in your context; do not read it again.
 
 1. **Correctness against the issue**: does the change do what the linked issue asked? Its
    acceptance criteria are ruled on one by one, under *ACCEPTANCE CRITERIA* above. Then the other
@@ -181,7 +181,7 @@ the change touches; where it has no glossary, read it whole.
    slice's, so behaviour that belongs to another slice is behaviour nobody asked of this one.
 2. **Conventions**: the contract `CLAUDE.md` states for a change of this kind. Flag any
    deviation.
-3. **Domain correctness**: does it hold the distinctions `CONTEXT.md` draws, or has it
+3. **Domain correctness**: does it hold the distinctions the domain model draws, or has it
    collapsed two concepts the model keeps apart? A change whose behaviour is narrower or wider
    than the thing it claims to implement is the most valuable catch here, and the **oracle** is
    what settles it.
@@ -280,7 +280,7 @@ where GitHub shows it. So do not state a verdict of your own: what decides it is
 record, not what your prose calls it.
 
 Quote the code or check result each finding rests on, and name in the finding's own text what it
-rests on: a criterion id, a rule in `CLAUDE.md`, `CODING_STANDARDS.md` or `CONTEXT.md`, a check
+rests on: a criterion id, a rule in `CLAUDE.md`, `CODING_STANDARDS.md` or `GLOSSARY.md`, a check
 result, a concrete input that fails, or, for a risk that no criterion or rule covers, a described way
 the change fails or can be abused. A reader should be able to check you without re-deriving your reasoning. A finding that
 can name none of these is a preference (a style choice, a "consider…", a rename you would accept

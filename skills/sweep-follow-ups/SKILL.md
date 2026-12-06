@@ -11,10 +11,10 @@ The loop files a follow-up issue for each merged pull request's minor and out-of
 Words, used throughout:
 
 - **Follow-up issue:** an open issue labelled `pr-follow-up`, or titled *Minor findings from #…*. A *Minor findings* issue holds several findings; an out-of-scope stub holds one.
-- **Finding:** one problem a follow-up issue records (the loop's `CONTEXT.md`: *Minor finding*, *Follow-up*). Say "finding", never "item".
+- **Finding:** one problem a follow-up issue records (the loop's `GLOSSARY.md`: *Minor finding*, *Follow-up*). Say "finding", never "item".
 - **Verdict:** what the check rules on one finding: fixed, obsolete, still real, needs a person, or not worth fixing.
 - **Batch:** batchable findings of one kind and one area, filed as one `ready-for-agent` brief.
-- **Area:** the files a reviewer would read together, usually one top-level folder or a part the repository's `CLAUDE.md` or `CONTEXT.md` names. Derive areas from the paths of the findings you batch; name none in advance.
+- **Area:** the files a reviewer would read together, usually one top-level folder or a part the repository's `CLAUDE.md` or `GLOSSARY.md` names. Derive areas from the paths of the findings you batch; name none in advance.
 - **Sweep record:** a new issue this sweep opens, titled *Follow-up sweep, <date>, at <sha>*: its body is the proposal, its comments the decisions.
 - **Marker:** `<!-- sweep-follow-ups: <sha> -->`, carried by every write, with the SHA the sweep checked at.
 

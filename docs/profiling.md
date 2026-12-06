@@ -133,7 +133,7 @@ With the run's size (§3), its token usage, and its Claude Code version beside i
 
 - **estimated saving**: in minutes, and which bucket it comes out of;
 - **risk**: what could break, and what would show it;
-- **effort**: roughly how big the change is, and in which part (`CONTEXT.md`, *three parts*).
+- **effort**: roughly how big the change is, and in which part (`GLOSSARY.md`, *three parts*).
 
 Ranked by saving against risk and effort. A candidate is a proposal for a ticket, not a change made
 from the profile.

@@ -3464,7 +3464,7 @@ describe("doctor names the failures that otherwise look like something else", ()
     // Unset, which is no setup on the service.
     agentSetup: null,
     // The domain model where every runner prompt reads it, and no glossary beside it.
-    domainModel: { context: true, glossaries: [] },
+    domainModel: { glossary: true, glossaryMap: false, context: "none" },
   });
 
   /** The installed caller file holding a job, repo-relative as `doctor` names it. */
@@ -5887,56 +5887,58 @@ describe("doctor names the failures that otherwise look like something else", ()
   });
 
   /**
-   * The domain model's name (#611). Every runner prompt reads `CONTEXT.md` by
-   * name and a missing file reads as an empty one, so a checkout that accepted
-   * upstream's rename to `GLOSSARY.md` runs every agent on nothing, silently.
-   * Ruled through the fact, for each state, on either orchestrator.
+   * The domain model's name (#611, #959). Every runner prompt reads
+   * `GLOSSARY.md` by name and nothing reads `CONTEXT.md`, so a checkout still
+   * on the old name runs every agent on nothing, silently. Ruled through the
+   * fact, for each state, on either orchestrator.
    */
   describe("the domain model", () => {
     /** At least the `gh` calls one `gatherFacts` makes where no Actions policy is listed (ten today). */
     const GATHER_SPAWNS = 12;
     const domain = (findings: readonly Finding[]): readonly Finding[] =>
       findings.filter((finding) => finding.check === "domain model");
+    const NONE = { glossary: false, glossaryMap: false, context: "none" } as const;
 
-    it.each([
-      ["GLOSSARY.md", ["GLOSSARY.md"]],
-      ["GLOSSARY-MAP.md", ["GLOSSARY-MAP.md"]],
-    ] as const)("fails a checkout with %s and no CONTEXT.md, with the git mv that fixes it", async (file, glossaries) => {
-      const { code, err } = await check(await installed(), {
-        ...healthy(),
-        domainModel: { context: false, glossaries },
-      });
+    it("fails a checkout with CONTEXT.md and no GLOSSARY.md, with the git mv that fixes it", async () => {
+      const { code, err } = await check(await installed(), { ...healthy(), domainModel: { ...NONE, context: "file" } });
 
       expect(code).toBe(1);
       expect(err).toContain("FAIL  domain model:");
-      expect(err).toContain(`\`${file}\``);
-      expect(err).toContain("`CONTEXT.md`");
-      expect(err).toContain(`\`git mv ${file} CONTEXT.md\``);
+      expect(err).toContain("no `GLOSSARY.md`");
+      expect(err).toContain("`git mv CONTEXT.md GLOSSARY.md`");
     });
 
     it("fails it on the service orchestrator too, where the same prompts read it", () => {
       const findings = domain(
-        diagnose([], { ...healthy(), orchestrator: record.SERVICE_ORCHESTRATOR, domainModel: { context: false, glossaries: ["GLOSSARY.md"] } }),
+        diagnose([], { ...healthy(), orchestrator: record.SERVICE_ORCHESTRATOR, domainModel: { ...NONE, context: "file" } }),
       );
       expect(findings.map((finding) => finding.severity)).toEqual(["error"]);
     });
 
-    it("notes a checkout with both files, and still passes it", async () => {
-      const { code, out, err } = await check(await installed(), {
-        ...healthy(),
-        domainModel: { context: true, glossaries: ["GLOSSARY.md"] },
-      });
+    it("fails a checkout with CONTEXT.md a separate file beside GLOSSARY.md, since only GLOSSARY.md is read", async () => {
+      const { code, err } = await check(await installed(), { ...healthy(), domainModel: { ...NONE, glossary: true, context: "file" } });
+
+      expect(code).toBe(1);
+      expect(err).toContain("FAIL  domain model:");
+      expect(err).toMatch(/read only `GLOSSARY\.md`/);
+      expect(err).toContain("delete `CONTEXT.md`");
+    });
+
+    it("notes GLOSSARY-MAP.md with no root GLOSSARY.md, and still passes it", async () => {
+      const { code, out, err } = await check(await installed(), { ...healthy(), domainModel: { ...NONE, glossaryMap: true } });
 
       expect(code).toBe(0);
       expect(err).toBe("");
       expect(out).toContain("note  domain model:");
-      expect(out).toMatch(/read only `CONTEXT\.md`/);
+      expect(out).toMatch(/reads only a root `GLOSSARY\.md`/);
     });
 
     it.each([
-      ["only CONTEXT.md", { context: true, glossaries: [] }],
-      ["neither file", { context: false, glossaries: [] }],
-    ] as const)("passes a checkout with %s quietly, as before", async (_what, domainModel) => {
+      ["only GLOSSARY.md", { ...NONE, glossary: true }],
+      ["CONTEXT.md a link to GLOSSARY.md", { ...NONE, glossary: true, context: "link" }],
+      ["GLOSSARY.md beside GLOSSARY-MAP.md", { ...NONE, glossary: true, glossaryMap: true }],
+      ["neither file", NONE],
+    ] as const)("passes a checkout with %s quietly", async (_what, domainModel) => {
       const findings = domain(diagnose(readInstalledCallers(await installed(), manifest.name), { ...healthy(), domainModel }));
       expect(findings).toEqual([]);
     });
@@ -5951,25 +5953,28 @@ describe("doctor names the failures that otherwise look like something else", ()
     });
 
     /** Gathered from the checkout, by exact name, for the files present. */
-    it("reads the files present at the checkout's root", async () => {
-      const read = async (files: readonly string[]): Promise<RepoFacts["domainModel"]> => {
+    it("reads the files present at the checkout's root, and whether CONTEXT.md links to GLOSSARY.md", async () => {
+      const read = async (files: readonly string[], links: Readonly<Record<string, string>> = {}): Promise<RepoFacts["domainModel"]> => {
         const root = await installed();
         for (const file of files) fs.writeFileSync(path.join(root, file), "# Domain\n");
+        for (const [file, target] of Object.entries(links)) fs.symlinkSync(target, path.join(root, file));
         return readDomainModel(root);
       };
 
-      expect(await read([])).toEqual({ context: false, glossaries: [] });
-      expect(await read(["CONTEXT.md"])).toEqual({ context: true, glossaries: [] });
-      expect(await read(["GLOSSARY.md"])).toEqual({ context: false, glossaries: ["GLOSSARY.md"] });
-      expect(await read(["CONTEXT.md", "GLOSSARY-MAP.md", "GLOSSARY.md"])).toEqual({
-        context: true,
-        glossaries: ["GLOSSARY.md", "GLOSSARY-MAP.md"],
-      });
+      expect(await read([])).toEqual(NONE);
+      expect(await read(["CONTEXT.md"])).toEqual({ ...NONE, context: "file" });
+      expect(await read(["GLOSSARY.md"])).toEqual({ ...NONE, glossary: true });
+      expect(await read(["CONTEXT.md", "GLOSSARY-MAP.md", "GLOSSARY.md"])).toEqual({ glossary: true, glossaryMap: true, context: "file" });
+      if (process.platform !== "win32") {
+        expect(await read(["GLOSSARY.md"], { "CONTEXT.md": "GLOSSARY.md" })).toEqual({ ...NONE, glossary: true, context: "link" });
+        // A link elsewhere is a separate file, as far as the loop reads it.
+        expect(await read(["GLOSSARY.md", "other.md"], { "CONTEXT.md": "other.md" })).toEqual({ ...NONE, glossary: true, context: "file" });
+      }
 
       // A directory of the name is not the file a prompt opens.
       const root = await installed();
-      fs.mkdirSync(path.join(root, "CONTEXT.md"));
-      expect(readDomainModel(root)).toEqual({ context: false, glossaries: [] });
+      fs.mkdirSync(path.join(root, "GLOSSARY.md"));
+      expect(readDomainModel(root)).toEqual(NONE);
 
       // A root that cannot be listed is unknown, never "neither file".
       expect(readDomainModel(path.join(root, "no-such-checkout"))).toBeUndefined();
@@ -5983,7 +5988,7 @@ describe("doctor names the failures that otherwise look like something else", ()
       const root = await installed();
       fs.writeFileSync(path.join(root, "GLOSSARY.md"), "# Domain\n");
       const { result } = await replayed({}, () => gatherFacts(root));
-      expect(result.domainModel).toEqual({ context: false, glossaries: ["GLOSSARY.md"] });
+      expect(result.domainModel).toEqual({ glossary: true, glossaryMap: false, context: "none" });
     }, GATHER_SPAWNS * SUBPROCESS_TIMEOUT);
   });
 

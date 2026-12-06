@@ -48,7 +48,7 @@ import { baseRulesLogLine, readBaseRules, renderBaseRulesForReview } from "./bas
 import { fetchPullRequestContext } from "./review-context.js";
 import { readPromptDiff, renderDiffScope, scopedSize } from "./review-diff.js";
 import { checkSinceBrief, renderSinceBriefForReview } from "./since-brief.js";
-import { skepticOutputSchema, skepticPass } from "./skeptic.js";
+import { skepticOutputSchema, skepticPass, skepticTimeLimitMs } from "./skeptic.js";
 import {
   findingsHandOver,
   isPreviouslyMissed,
@@ -103,6 +103,8 @@ import type {
   VerdictHandOver,
 } from "./hand-over.js";
 
+/** When the runner started, from which the skeptic pass's time limit is counted (#863). */
+const STARTED = Date.now();
 const INPUTS = readInputs(RUNNERS["review"].inputs);
 /** Chosen at start, so a sandbox that cannot run the agent stops the run before any of its work. */
 const SANDBOX = agentSandbox(INPUTS);
@@ -560,8 +562,11 @@ try {
   // none of the review's own prose. It keeps or drops each candidate; a
   // dropped one is gone before anything below reads the findings, so it is
   // not posted, not counted and not recorded, and the body lists it. A call
-  // that fails changes nothing, and the body says the pass did not run.
+  // that fails changes nothing, and the body says the pass did not run; so
+  // does one still running at what is left of the time the job's limit gave
+  // the review and its skeptic, which the pass ends before the job ends both.
   const skeptic = await skepticPass({
+    timeLimitMs: skepticTimeLimitMs(INPUTS.AGENT_REVIEW_TIMEOUT_MINUTES, Date.now() - STARTED),
     enabled: INPUTS.AGENT_REVIEW_SKEPTIC === "true",
     findings: result.output.findings,
     threshold: THRESHOLD,
@@ -575,10 +580,11 @@ try {
       CI_STATUS: readCiStatus(),
       PR_DIFF: context.diff,
     },
-    run: async (prompt) =>
+    run: async (prompt, signal) =>
       (
         await runWithExtraction({
           name: `review-pr-${PR_NUMBER}-skeptic`,
+          signal,
           agent: claudeAgent("review-skeptic", INPUTS, "review"),
           usage: USAGE,
           passes: ["skeptic", "skeptic extract"],

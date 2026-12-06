@@ -8862,6 +8862,7 @@ describe("a run that times out or is cancelled says so, as a failure does", () =
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "time-limit-"));
       const out = path.join(dir, "output");
       execFileSync("bash", ["-e", "-c", sum().run ?? "exit 1"], {
+        timeout: SUBPROCESS_TIMEOUT,
         env: { PATH: process.env["PATH"] ?? "", CI_WAIT_MINUTES: sum().env?.["CI_WAIT_MINUTES"] ?? "", GITHUB_OUTPUT: out, REVIEW_MINUTES: "", SKEPTIC: "", ...vars },
         stdio: "ignore",
       });

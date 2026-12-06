@@ -5,7 +5,9 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  ABSENT_BLOB,
   PROMPTS,
+  abArms,
   caseDirs,
   caseInputs,
   compare,
@@ -832,6 +834,71 @@ describe("a two-arm stage's before arm", { timeout: 8 * SUBPROCESS_TIMEOUT }, ()
 });
 
 /**
+ * `ab` against a ref that has no skeptic prompt (#863), as a pull request that
+ * adds one must run it against its merge-base: the before arm is the skeptic
+ * off, which keeps every candidate, and it stages beside the after arm.
+ */
+describe("a two-arm run against a ref that lacks the prompt", { timeout: 8 * SUBPROCESS_TIMEOUT }, () => {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgSign=false", ...args], {
+      cwd,
+      encoding: "utf8",
+      timeout: SUBPROCESS_TIMEOUT,
+    }).trim();
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+
+  it("runs the skeptic's off arm before, and refuses a prompt with no off arm", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ab-absent-"));
+    try {
+      const root = path.join(scratch, "repo");
+      fs.mkdirSync(root);
+      git(root, "init", "--quiet", "--initial-branch=main");
+      write(path.join(root, "code.ts"), "export const x = 1;\n");
+      git(root, "add", ".");
+      git(root, "commit", "--quiet", "-m", "base");
+      const base = git(root, "rev-parse", "HEAD");
+      write(path.join(root, "code.ts"), "export const x = 2;\n");
+      const dir = path.join(root, "evals", "skeptic", "keep-it");
+      write(path.join(dir, "case.yaml"), "name: keep-it\n");
+      write(path.join(dir, "brief.md"), "The brief.\n");
+      write(path.join(dir, "graders", "01.md"), "---\ntype: llm\nfocus: last_message\n---\n\nIt keeps c1.\n");
+      write(path.join(dir, "replay.yaml"), `pr: 1\nrepository: ${root}\nbase_ref: main\nbase: ${base}\nhead: ${base}\nbrief: brief.md\ninputs:\n  PR_NUMBER: "1"\n`);
+      write(path.join(dir, "inputs", "CANDIDATES.md"), "## `c1`: high, at `code.ts:1`\n");
+      write(path.join(root, "evals", "skeptic", "suite.yaml"), "execution: { max_turns: 1, timeout_seconds: 60, allowed_tools: [Read] }\ninputs: {}\nnote: \"At {{HEAD}}.\"\n");
+      write(path.join(root, "evals", "skeptic", "sections.yaml"), "always: [TASK, CANDIDATES]\n");
+      fs.mkdirSync(path.join(root, "evals"), { recursive: true });
+      fs.copyFileSync(path.join("evals", "checkout.sh"), path.join(root, "evals", "checkout.sh"));
+      write(path.join(root, "review", "skeptic.md"), "# TASK\n\nDisprove each.\n\n# CANDIDATES\n\n{{CANDIDATES}} {{PR_NUMBER}}\n");
+      write(path.join(root, "review", "prompt.md"), "# OPEN\n");
+      git(root, "add", ".");
+      git(root, "commit", "--quiet", "-m", "the pull request");
+
+      const arms = abArms(root, "skeptic", base);
+      expect(arms.map((arm) => arm.name)).toEqual(["before", "after"]);
+      expect(arms[0]?.revision.blob).toBe(ABSENT_BLOB);
+      expect(arms[0]?.revision.head).toBe(base);
+      expect(arms[1]?.revision.blob).toMatch(/^[0-9a-f]{40}$/);
+      expect(() => abArms(root, "review", base)).toThrow(/review\/prompt\.md is absent at/);
+
+      const out = path.join(scratch, "stage");
+      const meta = stage(root, "skeptic", out, undefined, arms);
+      const read = (name: string): string => fs.readFileSync(path.join(out, "evals", name, "prompt.md"), "utf8");
+
+      expect(read("keep-it.before")).toMatch(/rule `keep` on every candidate/);
+      expect(read("keep-it.before")).toContain("## `c1`: high, at `code.ts:1`");
+      expect(read("keep-it.before")).not.toContain("Disprove each.");
+      expect(read("keep-it.after")).toContain("Disprove each.");
+      expect(meta.arms?.["before"]?.blob).toBe(ABSENT_BLOB);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
  * Which sections of each prompt a case reaches (#718): `sections.yaml` names
  * every heading as reached by every case or gated by one input, and a case
  * reaches a gated one only where it sets that input other than as the suite does.
@@ -933,6 +1000,21 @@ describe("a prompt change's comparison", () => {
     expect(comparisonProblems([skepticChange], "No comparison here.", [])).toEqual([expect.stringMatching(/^review\/skeptic\.md changed .*none is in its body or comments/)]);
     expect(comparisonProblems([skepticChange], comparison(skepticChange.before, skepticChange.after, "skeptic"), [])).toEqual([]);
     expect(promptFile("skeptic")).toBe("review/skeptic.md");
+  });
+
+  /**
+   * A prompt the pull request adds is absent at the merge-base, so its before
+   * blob is empty (#863): its comparison's before side is the off arm `ab`
+   * runs there, blob `absent`, and nothing else stands for it.
+   */
+  it("is satisfiable for a prompt the pull request adds, by a comparison against its off arm", () => {
+    const added = { prompt: "skeptic" as const, before: "", after: "7".repeat(40) };
+    const [owed] = comparisonProblems([added], "No comparison here.", []);
+
+    expect(owed).toMatch(/^review\/skeptic\.md is new \(absent at the merge-base.*blob absent.*777777777777 at the head\)/);
+    expect(owed).toContain("eval-prompts.ts ab skeptic <merge-base>");
+    expect(comparisonProblems([added], comparison(ABSENT_BLOB, added.after, "skeptic"), [])).toEqual([]);
+    expect(comparisonProblems([added], comparison("6".repeat(40), added.after, "skeptic"), [])).toHaveLength(1);
   });
 
   it("asks for each changed prompt's own", () => {

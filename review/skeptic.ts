@@ -1,6 +1,6 @@
 import { asRecord, standardSchema } from "../shared/common.js";
 import { meetsThreshold, type Finding, type Severity } from "../shared/review-findings.js";
-import type { DisprovedFinding, SkepticRecord } from "../shared/review-output.js";
+import { reviewMinutes, type DisprovedFinding, type SkepticRecord } from "../shared/review-output.js";
 
 /**
  * **The skeptic pass** (#863): a second agent call in the review job, with a
@@ -159,12 +159,38 @@ export interface SkepticResult {
   readonly failure?: string;
 }
 
+const MINUTE_MS = 60_000;
+
+/**
+ * The skeptic's time limit, in milliseconds: what is left, `elapsedMs` after
+ * the runner started, of the two allowances of the review's own time
+ * (`AGENT_REVIEW_TIMEOUT_MINUTES`, as `variable`) that the review's time limit
+ * holds where the pass is on (`review.yml`'s `time-limit`, `reviewTimeLimit`).
+ * So the review and its skeptic together end inside the job's limit, and a
+ * stalled skeptic is ended by the pass, which posts every candidate, rather
+ * than by the job, which would post nothing. Never below nothing: a review
+ * that used both allowances leaves the skeptic none, and it does not run.
+ */
+export const skepticTimeLimitMs = (variable: string, elapsedMs: number): number =>
+  Math.max(0, 2 * reviewMinutes(variable) * MINUTE_MS - elapsedMs);
+
+/** `ms` as the log says it: whole minutes, rounded up, at least one. */
+const minutesOf = (ms: number): string => {
+  const minutes = Math.max(1, Math.ceil(ms / MINUTE_MS));
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+};
+
 /**
  * The pass, from the review's extracted findings: with the setting off, or no
  * candidate, it makes no call and changes nothing. Otherwise it renders the
  * prompt, makes the one call through `run`, and applies what comes back; a
- * call that throws, which is how a failure, a timeout and output that does not
- * parse all reach here, changes nothing either, and is recorded as not run.
+ * call that throws, which is how a failure and output that does not parse
+ * reach here, changes nothing either, and is recorded as not run.
+ *
+ * **A call past `timeLimitMs` is one that failed.** `run` is handed a signal
+ * the limit aborts, for the agent's run to end on; and the pass stops waiting
+ * at the limit whether or not the call has ended, so a call that does not
+ * honour the signal cannot hold the review past it either.
  */
 export const skepticPass = async (pass: {
   readonly enabled: boolean;
@@ -172,14 +198,24 @@ export const skepticPass = async (pass: {
   readonly threshold: Severity;
   readonly template: string;
   readonly context: SkepticContext;
-  readonly run: (prompt: string) => Promise<SkepticOutput>;
+  /** How long the call may take (`skepticTimeLimitMs`). */
+  readonly timeLimitMs: number;
+  readonly run: (prompt: string, signal: AbortSignal) => Promise<SkepticOutput>;
 }): Promise<SkepticResult> => {
   if (!pass.enabled) return { findings: pass.findings, candidates: 0 };
   const candidates = skepticCandidates(pass.findings, pass.threshold);
   if (candidates.length === 0) return { findings: pass.findings, candidates: 0 };
   let output: SkepticOutput;
+  const limit = new AbortController();
+  const timer = setTimeout(
+    () => limit.abort(new Error(`The skeptic pass ran past its time limit of ${minutesOf(pass.timeLimitMs)}, and was ended.`)),
+    pass.timeLimitMs,
+  );
+  const ended = new Promise<never>((_resolve, reject) => {
+    limit.signal.addEventListener("abort", () => reject(limit.signal.reason), { once: true });
+  });
   try {
-    output = await pass.run(renderSkepticPrompt(pass.template, candidates, pass.context));
+    output = await Promise.race([pass.run(renderSkepticPrompt(pass.template, candidates, pass.context), limit.signal), ended]);
   } catch (error) {
     return {
       findings: pass.findings,
@@ -187,6 +223,8 @@ export const skepticPass = async (pass: {
       record: { kind: "failed" },
       failure: error instanceof Error ? error.message : String(error),
     };
+  } finally {
+    clearTimeout(timer);
   }
   const applied = applySkepticRulings(pass.findings, candidates, output.rulings);
   return {

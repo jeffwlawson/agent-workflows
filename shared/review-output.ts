@@ -975,6 +975,20 @@ export const reviewRecord = (parts: {
 export const DEFAULT_FIX_MIN_SEVERITY: Severity = "medium";
 
 /**
+ * Review's own time where `AGENT_REVIEW_TIMEOUT_MINUTES` is unset or not a
+ * positive integer: the figure `review.yml`'s `time-limit` job uses, which
+ * `review:gate` names when it refuses the variable.
+ */
+export const DEFAULT_REVIEW_MINUTES = 5;
+
+/**
+ * Review's own time, in minutes, from the variable as the job carries it: the
+ * service's time limit reads it, and the review runner's skeptic pass (#863).
+ */
+export const reviewMinutes = (variable: string): number =>
+  /^[1-9][0-9]*$/.test(variable) ? Number(variable) : DEFAULT_REVIEW_MINUTES;
+
+/**
  * Where a review's open findings go, decided **once per review** by the
  * repository's threshold (#616): after verification, before the record is
  * written, and handed over so publish writes what was decided (ADR 0007).

@@ -6,6 +6,7 @@ import {
   skepticCandidates,
   skepticOutputSchema,
   skepticPass,
+  skepticTimeLimitMs,
   type SkepticContext,
   type SkepticOutput,
 } from "../../review/skeptic.js";
@@ -57,6 +58,9 @@ function DIFF_FOR(paths: readonly string[]): string {
     .join("\n");
 }
 
+/** A minute, in milliseconds. */
+const MINUTE = 60 * 1000;
+
 /** A `run` that records each prompt it is handed and answers `output`, or throws `error`. */
 const agent = (answer: SkepticOutput | Error) => {
   const prompts: string[] = [];
@@ -69,7 +73,7 @@ const agent = (answer: SkepticOutput | Error) => {
 };
 
 const pass = (findings: readonly Finding[], run: (prompt: string) => Promise<SkepticOutput>, enabled = true, threshold: Severity = "medium") =>
-  skepticPass({ enabled, findings, threshold, template: TEMPLATE, context: CONTEXT, run });
+  skepticPass({ enabled, findings, threshold, template: TEMPLATE, context: CONTEXT, timeLimitMs: 10 * MINUTE, run });
 
 /**
  * The review's decision step, as the runner takes it after the pass: the
@@ -274,6 +278,39 @@ describe("the skeptic pass, on", () => {
     expect(decided.placed).toHaveLength(2);
     expect(decided.body).toContain(SKEPTIC_NOT_RUN);
     expect(decided.body).not.toContain("Disproved by the skeptic");
+  });
+
+  /**
+   * A call that stalls or runs long must end before the job's own time limit
+   * does, which would post nothing at all: the pass hands the call a signal
+   * its time limit aborts, and stops waiting there whether or not the call
+   * honours it.
+   */
+  it.each([
+    ["rejects with the signal's reason, as sandcastle's run does", true],
+    ["never settles", false],
+  ])("posts every candidate where a call past its time limit %s", async (_, honours) => {
+    const output = OUTPUT([finding(), finding({ title: "second", severity: "high", path: "src/b.ts" })]);
+    let handed: AbortSignal | undefined;
+    const hangs = (_prompt: string, signal: AbortSignal): Promise<SkepticOutput> => {
+      handed = signal;
+      return new Promise((_resolve, reject) => {
+        if (honours) signal.addEventListener("abort", () => reject(signal.reason));
+      });
+    };
+    const result = await skepticPass({ enabled: true, findings: output.findings, threshold: "medium", template: TEMPLATE, context: CONTEXT, timeLimitMs: 20, run: hangs });
+    expect(handed?.aborted).toBe(true);
+    expect(result.findings).toEqual(output.findings);
+    expect(result.record).toEqual({ kind: "failed" });
+    expect(result.failure).toMatch(/time limit of 1 minute|timed out|aborted/i);
+    expect(decide(output, result).body).toContain(SKEPTIC_NOT_RUN);
+  });
+
+  it("is given what is left of the review's two allowances, from when the runner started, and never less than nothing", () => {
+    expect(skepticTimeLimitMs("", MINUTE)).toBe(9 * MINUTE);
+    expect(skepticTimeLimitMs("12", 0)).toBe(24 * MINUTE);
+    expect(skepticTimeLimitMs("not a number", 0)).toBe(10 * MINUTE);
+    expect(skepticTimeLimitMs("5", 11 * MINUTE)).toBe(0);
   });
 
   it("refuses output that is not one ruling list, so the pass fails safe", () => {

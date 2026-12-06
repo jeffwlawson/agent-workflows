@@ -144,13 +144,16 @@ jobs:
   # The review's time limit (#220): its CI wait plus its own time, so a slow CI
   # no longer eats the review. Its own time is the repository variable
   # `AGENT_REVIEW_TIMEOUT_MINUTES`, 5 where it is unset, which with the 15
-  # minutes of the wait is the 20 this job had before it was a sum.
+  # minutes of the wait is the 20 this job had before it was a sum. Where
+  # `AGENT_REVIEW_SKEPTIC` is `true`, its own time is counted twice, a second
+  # allowance for the skeptic pass (#863), which the runner ends at what is
+  # left of the two.
   #
   # **A job, because an expression cannot add.** `timeout-minutes` may read
   # `vars` and `needs` and nothing a step computes, and GitHub's expression
   # language has no arithmetic, so the sum is done here and handed across as an
   # output. It runs where the review does, the same two guards, and holds no
-  # permission at all: it reads one variable and writes one number, and the
+  # permission at all: it reads two variables and writes one number, and the
   # token source below.
   #
   # **And which token the posting job will write with** (#316, #320), which the
@@ -1013,6 +1016,10 @@ jobs:
           AGENT_REVIEW_SKEPTIC: ${{ vars.AGENT_REVIEW_SKEPTIC }}
           AGENT_MODEL_REVIEW_SKEPTIC: ${{ vars.AGENT_MODEL_REVIEW_SKEPTIC }}
           AGENT_EFFORT_REVIEW_SKEPTIC: ${{ vars.AGENT_EFFORT_REVIEW_SKEPTIC }}
+          # The review's own time, which the time-limit job counts twice where
+          # the skeptic pass is on: the runner ends a skeptic call at what is
+          # left of the two, so the pass fails safe before the job times out.
+          AGENT_REVIEW_TIMEOUT_MINUTES: ${{ vars.AGENT_REVIEW_TIMEOUT_MINUTES }}
           OUTPUT_DIR: ${{ runner.temp }}
           CI_STATUS_FILE: ${{ runner.temp }}/collect-checks/ci_status.md
           # The evidence and the fact are two files, not one. The first is what

@@ -362,6 +362,9 @@ export const RUNNERS = {
       AGENT_REVIEW_SKEPTIC: { required: false, default: "false", accepts: ["true", "false"] },
       AGENT_MODEL_REVIEW_SKEPTIC: EMPTY,
       AGENT_EFFORT_REVIEW_SKEPTIC: EFFORT,
+      // The review's own time, which bounds the skeptic pass's call: what is
+      // left of two allowances of it once the review's call has ended.
+      AGENT_REVIEW_TIMEOUT_MINUTES: EMPTY,
       PR_NUMBER: REQUIRED,
       BRANCH: REQUIRED,
       BASE_REF: REQUIRED,

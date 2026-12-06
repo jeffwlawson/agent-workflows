@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { CI_WAIT_SECONDS } from "../review/collect-checks.js";
+import { DEFAULT_REVIEW_MINUTES, reviewMinutes } from "../shared/review-output.js";
 
 /**
  * What the service orchestrator's two processes say to each other (#456): the
@@ -62,16 +63,7 @@ export const REPOSITORY_VARIABLES = [
 
 export type RepositoryVariable = (typeof REPOSITORY_VARIABLES)[number];
 
-/**
- * Review's own time where `AGENT_REVIEW_TIMEOUT_MINUTES` is unset or not a
- * positive integer: the figure `review.yml`'s `time-limit` job uses, which
- * `review:gate` names when it refuses the variable.
- */
-export const DEFAULT_REVIEW_MINUTES = 5;
-
-/** Review's own time, in minutes, from the variable as the job carries it. */
-export const reviewMinutes = (variable: string): number =>
-  /^[1-9][0-9]*$/.test(variable) ? Number(variable) : DEFAULT_REVIEW_MINUTES;
+export { DEFAULT_REVIEW_MINUTES, reviewMinutes };
 
 /**
  * Review's time limit, in minutes: its CI wait plus its own time, the sum

@@ -373,6 +373,10 @@ working tree's, against the same cases and graders, and the tool runs them toget
 inputs are the ones its prompt was written for: the before arm reads `suite.yaml`'s `inputs` and each
 case's `replay.yaml` `inputs` and `inputs/*.md` at `<ref>` too, so an input reshaped alongside the
 prompt is not rendered under the old prompt; a case `<ref>` does not have takes the working tree's.
+Where the prompt file itself is absent at `<ref>`, as `review/skeptic.md` is before #863, the before
+arm is the prompt's **off arm**: the loop as it behaves with no such prompt, which for the skeptic is
+the pass turned off, a skeptic that keeps every candidate. Its blob is reported as `absent`. Only a
+prompt a setting turns off has one; `ab` refuses the others at a ref that lacks them.
 The pins, the diff and the note are the working tree's in both arms. **So the note names no field a
 change under test introduces**: it asks for every field the brief has the review return, in general
 words, and the prompt under test is then the only thing that can teach a new one. A note that names
@@ -464,7 +468,8 @@ reported does not depend on what was seen.
    holds this (`.github/workflows/prompt-evals.yml`, #718): a pull request that changes
    `review/prompt.md`, `fix/prompt.md` or the skeptic's `review/skeptic.md` (#863) fails it until its body or a comment carries a comparison
    (`### \`<prompt>\` comparison`) whose two sides ran the prompt's blob at the merge-base and at
-   the head, in that order. A comparison of an earlier revision of the change does not count: edit
+   the head, in that order; for a prompt the merge-base lacks, its off arm's `absent` and the
+   head's blob. A comparison of an earlier revision of the change does not count: edit
    the prompt again and the comparison is owed again. A change no eval can measure (a typo in a
    heading no case reads) says so with a line `Eval-Waiver: <the reason>` in the body; one in a
    comment waives nothing, since anyone who can comment could post it. The job

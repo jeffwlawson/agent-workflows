@@ -225,7 +225,7 @@ jobs:
           # `GITHUB_TOKEN`, carrying the `packages: read` the caller granted:
           # there is no anonymous install.
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm install --prefix "$RUNNER_TEMP" --no-save @jeffwlawson/agent-workflows@0.9.25
+        run: npm install --prefix "$RUNNER_TEMP" --no-save @jeffwlawson/agent-workflows@0.9.26
 
       # The loop's token (#928), minted here for one read: who added
       # `agent:allow-protected` where a conflict resolution is staged, and
@@ -236,7 +236,7 @@ jobs:
       - name: Resolve the loop's token
         id: token
         continue-on-error: true
-        uses: jeffwlawson/agent-workflows/.github/actions/loop-token@v0.9.25
+        uses: jeffwlawson/agent-workflows/.github/actions/loop-token@v0.9.26
         with:
           app-id: ${{ secrets.AGENT_APP_ID }}
           private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
@@ -263,7 +263,7 @@ jobs:
         # `npm exec --prefix` rather than a bare `npx`: see the long note on
         # the runner step below. From the install above, so it asks the
         # registry nothing.
-        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.25 -- agent-workflows update-branch:gate
+        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.26 -- agent-workflows update-branch:gate
 
       # Glue only Actions can do (ADR 0003): the gate's decision, copied into
       # the step output `proceed`, which the job's `refused` and every later
@@ -323,7 +323,7 @@ jobs:
         env:
           OUTPUT_DIR: ${{ runner.temp }}/merge
           CHECKOUT: ${{ github.workspace }}
-        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.25 -- agent-workflows update-branch:merge
+        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.26 -- agent-workflows update-branch:merge
 
       # Glue only Actions can do (ADR 0003): what the merge came to, copied
       # into the step outputs the job's `status`, `base` and `conflicts`
@@ -447,7 +447,7 @@ jobs:
         env:
           NPM_CONFIG_USERCONFIG: ${{ steps.npmrc.outputs.userconfig }}
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm install --prefix "$RUNNER_TEMP" --no-save @jeffwlawson/agent-workflows@0.9.25
+        run: npm install --prefix "$RUNNER_TEMP" --no-save @jeffwlawson/agent-workflows@0.9.26
 
       # The gate's merge, made again (#482), so the agent starts from the
       # conflicted tree the gate found: `update-branch:prepare` fetches
@@ -469,7 +469,7 @@ jobs:
           NPM_CONFIG_USERCONFIG: ${{ steps.npmrc.outputs.userconfig }}
           OUTPUT_DIR: ${{ runner.temp }}/prepare
           CHECKOUT: ${{ github.workspace }}
-        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.25 -- agent-workflows update-branch:prepare
+        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.26 -- agent-workflows update-branch:prepare
 
       # The adopter's toolchain from their `mise.toml` (ADR 0012, layer 2), the
       # same file and the same mise the service installs from (#822, #836):
@@ -722,7 +722,7 @@ jobs:
           OUTPUT_DIR: ${{ runner.temp }}/bundle
           CHECKOUT: ${{ github.workspace }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.25 -- agent-workflows update-branch:bundle
+        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.26 -- agent-workflows update-branch:bundle
 
       # The bundle, the comment the runner wrote and the reason file on a
       # failure: the runner's at `runner.temp`, `update-branch:prepare`'s
@@ -835,7 +835,7 @@ jobs:
       - name: Resolve the loop's token
         id: token
         if: always()
-        uses: jeffwlawson/agent-workflows/.github/actions/loop-token@v0.9.25
+        uses: jeffwlawson/agent-workflows/.github/actions/loop-token@v0.9.26
         with:
           app-id: ${{ secrets.AGENT_APP_ID }}
           private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
@@ -935,7 +935,7 @@ jobs:
           AGENT_RESULT: ${{ needs.update-branch.result }}
           ALLOW_PROTECTED: ${{ needs.gate.outputs.allow-protected }}
           APPROVED: ${{ needs.gate.outputs.approved }}
-        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.25 -- agent-workflows update-branch:publish
+        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.26 -- agent-workflows update-branch:publish
 
       # Every other ending, and the label however the run ended (#485): the
       # failure comment with the reason and the retry the ending calls for
@@ -985,7 +985,7 @@ jobs:
           DOWNLOAD_OUTCOME: ${{ steps.fetch.outcome }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
           APPROVED: ${{ needs.gate.outputs.approved }}
-        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.25 -- agent-workflows update-branch:conclude
+        run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.26 -- agent-workflows update-branch:conclude
 
       # Every write the two commands made, one line each as it landed, and a
       # last line for how each ended (ADR 0005), kept for whoever audits the

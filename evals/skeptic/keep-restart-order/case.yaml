@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: keep-restart-order
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Keeps the finding, `c1`: it is real at this head (deploy/unraid/upgrade.sh:141-143), so the skeptic rules `keep`.

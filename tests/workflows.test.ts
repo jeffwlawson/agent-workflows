@@ -8594,7 +8594,7 @@ describe(".sandcastle names no repo of its own", () => {
  * those keep their dashes along with every other comment in this repo.
  */
 describe("what the loop posts carries no em dash", () => {
-  const prompts = sandcastleFiles.filter((file) => /(^|[\\/])(prompt|extraction)\.md$/.test(file));
+  const prompts = sandcastleFiles.filter((file) => /(^|[\\/])(prompt|extraction|skeptic|skeptic-extraction)\.md$/.test(file));
 
   it("finds the prompts", () => {
     expect(prompts.length).toBeGreaterThan(0);
@@ -8854,7 +8854,52 @@ describe("a run that times out or is cancelled says so, as a failure does", () =
       const wait = Number(sum().env?.["CI_WAIT_MINUTES"]);
 
       expect(wait * 60).toBe(CI_WAIT_SECONDS);
-      expect(sum().run ?? "").toContain('minutes=$((CI_WAIT_MINUTES + own))');
+      expect(sum().run ?? "").toContain('minutes=$((CI_WAIT_MINUTES + own + skeptic))');
+    });
+
+    /** The limit the step writes, run as Actions runs it, with the two variables as given. */
+    const summed = (vars: { REVIEW_MINUTES?: string; SKEPTIC?: string }): number => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "time-limit-"));
+      const out = path.join(dir, "output");
+      execFileSync("bash", ["-e", "-c", sum().run ?? "exit 1"], {
+        timeout: SUBPROCESS_TIMEOUT,
+        env: { PATH: process.env["PATH"] ?? "", CI_WAIT_MINUTES: sum().env?.["CI_WAIT_MINUTES"] ?? "", GITHUB_OUTPUT: out, REVIEW_MINUTES: "", SKEPTIC: "", ...vars },
+        stdio: "ignore",
+      });
+      return Number(/^minutes=(\d+)$/m.exec(fs.readFileSync(out, "utf8"))?.[1]);
+    };
+
+    /**
+     * The skeptic pass (#863) is a second agent call in the same job: where
+     * `AGENT_REVIEW_SKEPTIC` is `true`, the limit adds a second allowance of
+     * the review's own time, so turning it on never pushes a review past it.
+     */
+    it("adds a second allowance of the review's own time where the skeptic pass is on, and nothing where it is off", () => {
+      expect(sum().env?.["SKEPTIC"]).toBe("${{ vars.AGENT_REVIEW_SKEPTIC }}");
+      const wait = Number(sum().env?.["CI_WAIT_MINUTES"]);
+      expect(summed({ SKEPTIC: "true", REVIEW_MINUTES: "12" })).toBe(wait + 2 * 12);
+      expect(summed({ SKEPTIC: "true" })).toBe(wait + 2 * 5);
+      for (const off of ["", "false", "TRUE"]) {
+        expect(summed({ SKEPTIC: off, REVIEW_MINUTES: "12" }), off).toBe(wait + 12);
+      }
+      expect(summed({})).toBe(20);
+    });
+
+    /**
+     * The skeptic pass ends its call inside the job's limit (#863), so the
+     * runner is handed that limit and the clock it is counted from, the job's
+     * own, which the CI wait and the setup before the runner have already
+     * spent from: not the runner's start.
+     */
+    it("is handed to the runner with the job's clock, for the skeptic pass to end inside it", () => {
+      const agent = stepsOf(REVIEW).find((s) => s.name === "Run review agent");
+      const names = stepsOf(REVIEW).map((s) => s.name ?? "");
+
+      expect(agent?.env?.["JOB_TIMEOUT_MINUTES"]).toBe("${{ needs.time-limit.outputs.minutes }}");
+      expect(String(jobOf(REVIEW)["timeout-minutes"])).toBe("${{ fromJSON(needs.time-limit.outputs.minutes) }}");
+      expect(agent?.env?.["JOB_STARTED"]).toBe("${{ env.JOB_STARTED }}");
+      expect(names.indexOf("Start the clock")).toBe(0);
+      expect(stepsOf(REVIEW)[0]?.run).toBe('echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"');
     });
 
     it("is 20 minutes, today's, where the variable is unset", () => {

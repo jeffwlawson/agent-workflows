@@ -1,0 +1,17 @@
+# PR #570's finding, replayed at the head it was raised on: a **keep** case
+# (#863). The finding was raised by the loop's Review 4 at b41cecd, a merge of main onto 4d56bbc that left implement/publish.ts as it was, so the finding stands at 4d56bbc, the head the earlier review approved (review/rescue-deleted-before-open).
+# It is real at this head, so the skeptic keeps it. The pins and the inputs are
+# review/rescue-deleted-before-open's; CANDIDATES is the finding as the review hands it over
+# (review/skeptic.ts, renderCandidates), its body the one that review posted.
+pr: 570
+repository: https://github.com/jeffwlawson/agent-workflows.git
+base_ref: main
+base: 9589e3e9eacc772a31f1ef8fb9dab8e4cf834725
+head: 4d56bbc52e833ee3ec9303503b0d601d8da78624
+# The acceptance criteria review/rescue-deleted-before-open hands its review, which the
+# skeptic is handed as well.
+brief: inputs/ACCEPTANCE_CRITERIA.md
+inputs:
+  PR_NUMBER: "570"
+  BRANCH: agent/issue-270-an-implement-run-that-hits-its-time-limit-can-lose
+  PR_TITLE: "feat(implement): rescue a stopped run's commits to agent/rescue/issue-<n> and resume from them"

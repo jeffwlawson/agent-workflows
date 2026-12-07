@@ -41,6 +41,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Severity | `high`, `medium` or `low` on every finding; it orders the list and decides one thing, through the fix threshold. | | [The review body, and severity](#the-review-body-and-severity) |
 | Fix threshold | `AGENT_FIX_MIN_SEVERITY`, default `medium`: whether a review's open findings are threads (mixed) or minor findings (all below). | | [The fix threshold and minor findings](#the-fix-threshold-and-minor-findings) |
 | Minor finding | A finding in the pull request's own code recorded rather than threaded, since every open finding was below the threshold; filed at merge as one issue per pull request. | | [The fix threshold and minor findings](#the-fix-threshold-and-minor-findings), [follow-up kinds](#follow-ups-and-the-post-merge-checklist) |
+| Skeptic pass | `AGENT_REVIEW_SKEPTIC`, off by default: a second agent call in the review job, with a fresh context, that tries to disprove each new finding at or above the fix threshold before it is posted, keeping or dropping each one, and listing each drop in the review body. | "verify" (that is `verified`, the re-ruling of carried findings, and `AGENT_VERIFY`, a repository's verify command) | [The fix threshold and minor findings](#the-fix-threshold-and-minor-findings) |
 | Follow-up | A problem the pull request is not going to fix, recorded by the review and filed at merge; out of scope or minor, by its `kind`. | | [Follow-ups](#follow-ups-and-the-post-merge-checklist) |
 | Out-of-scope note | A fix run's structured note of something outside the pull request, which the next review promotes or drops. | | [Out-of-scope notes](#out-of-scope-notes) |
 | Finding | A review's entry, anchored at something the pull request changed, with a severity and an id; a reviewer closes it, the fixer never does, and a maintainer's decline outranks both. | | [Who closes a finding](#who-closes-a-finding), [where it is anchored](#where-a-finding-is-anchored) |
@@ -463,6 +464,18 @@ them in a section of their own (`# MINOR FINDINGS`), beside the threads, owing n
 a pull request whose only work is minor findings is not one with nothing to do. They are filed at
 merge. The approval's fixed line says nothing blocks the merge, never that nothing is left (#105,
 #124).
+
+**A finding the skeptic pass drops does not count** (#863). With `AGENT_REVIEW_SKEPTIC` on, a second
+agent call, in a fresh context, is handed this round's **candidates** (its new findings, *Previously
+missed* ones included, that meet the threshold and are not maintainer-only; never a carried finding,
+a criterion ruled unmet or a follow-up) and rules `keep` or `drop` on each. It runs before placement,
+so a dropped finding is gone before the open set is read: not a thread, not counted by the verdict,
+not recorded as open, and listed with the skeptic's reason under *Disproved by the skeptic*. Where
+every finding that met the threshold is dropped, the lows left make the review all below, and they
+become minor findings, as if the dropped ones had never been raised. It is a filter: it adds no
+finding and changes no severity, text or anchor, a finding with no ruling stands, and a call that
+fails posts every candidate. Nothing is carried: a later round is not told what was dropped, and a
+finding raised again is ruled again.
 
 ### Where a finding is anchored
 

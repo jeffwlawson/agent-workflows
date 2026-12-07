@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { CI_WAIT_SECONDS } from "../review/collect-checks.js";
+import { DEFAULT_REVIEW_MINUTES, reviewMinutes } from "../shared/review-output.js";
 
 /**
  * What the service orchestrator's two processes say to each other (#456): the
@@ -49,6 +50,9 @@ export const REPOSITORY_VARIABLES = [
   "AGENT_EFFORT_IMPLEMENT",
   "AGENT_EFFORT_IMPLEMENT_PRD",
   "AGENT_PROMPT_CACHE_TTL",
+  "AGENT_REVIEW_SKEPTIC",
+  "AGENT_MODEL_REVIEW_SKEPTIC",
+  "AGENT_EFFORT_REVIEW_SKEPTIC",
   "AGENT_REVIEW_TIMEOUT_MINUTES",
   "AGENT_TIMEOUT_MINUTES",
   "AGENT_MAX_FIX_ROUNDS",
@@ -59,23 +63,17 @@ export const REPOSITORY_VARIABLES = [
 
 export type RepositoryVariable = (typeof REPOSITORY_VARIABLES)[number];
 
-/**
- * Review's own time where `AGENT_REVIEW_TIMEOUT_MINUTES` is unset or not a
- * positive integer: the figure `review.yml`'s `time-limit` job uses, which
- * `review:gate` names when it refuses the variable.
- */
-export const DEFAULT_REVIEW_MINUTES = 5;
-
-/** Review's own time, in minutes, from the variable as the job carries it. */
-export const reviewMinutes = (variable: string): number =>
-  /^[1-9][0-9]*$/.test(variable) ? Number(variable) : DEFAULT_REVIEW_MINUTES;
+export { DEFAULT_REVIEW_MINUTES, reviewMinutes };
 
 /**
  * Review's time limit, in minutes: its CI wait plus its own time, the sum
- * `review.yml`'s `time-limit` job makes. The dispatcher's deadline for a job
- * starts from it, and the worker holds the review's phases to it.
+ * `review.yml`'s `time-limit` job makes, and, where `AGENT_REVIEW_SKEPTIC` is
+ * `true`, its own time again for the skeptic pass (#863). The dispatcher's
+ * deadline for a job starts from it, and the worker holds the review's phases
+ * to it.
  */
-export const reviewTimeLimit = (variable: string): number => CI_WAIT_SECONDS / 60 + reviewMinutes(variable);
+export const reviewTimeLimit = (variable: string, skeptic = ""): number =>
+  CI_WAIT_SECONDS / 60 + reviewMinutes(variable) * (skeptic === "true" ? 2 : 1);
 
 /**
  * The fix agent's job's time limit where `AGENT_TIMEOUT_MINUTES` is unset or
@@ -309,7 +307,7 @@ export type Job = ReviewJob | FixJob | UpdateBranchJob | ImplementJob | Implemen
  * dispatcher's deadline for a job starts from it.
  */
 export const TIME_LIMITS: Readonly<Record<JobKind, (variables: Readonly<Record<RepositoryVariable, string>>) => number>> = {
-  review: (variables) => reviewTimeLimit(variables.AGENT_REVIEW_TIMEOUT_MINUTES),
+  review: (variables) => reviewTimeLimit(variables.AGENT_REVIEW_TIMEOUT_MINUTES, variables.AGENT_REVIEW_SKEPTIC),
   fix: (variables) => fixTimeLimit(variables.AGENT_TIMEOUT_MINUTES),
   "update-branch": (variables) => fixTimeLimit(variables.AGENT_TIMEOUT_MINUTES),
   // An implement job takes the PRD path where its gate defers for sub-issues

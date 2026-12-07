@@ -1,0 +1,22 @@
+# Which sections of review/skeptic.md a case reaches (#863, as #718 maps the
+# review's). Every heading of the prompt is in one list or the other;
+# tests/evals.test.ts fails on one left out, so a new section is classified
+# when it is added.
+#
+# A gated section is written for a state of the input it names: it reaches a
+# case only where the case sets that input to something other than the
+# "nothing here" value suite.yaml fixes it to. No case does: none replays a
+# base with a REVIEW.md or CODING_STANDARDS.md, or a failing CI check, so no
+# case reaches the rule that keeps a finding resting on a failing check.
+
+always:
+  - TASK
+  - HOW TO RULE
+  - CANDIDATES
+  - ACCEPTANCE CRITERIA
+  - PR DIFF
+  - BOUNDARIES
+
+gated:
+  THE BASE BRANCH'S RULES: BASE_RULES
+  CI RESULTS: CI_STATUS

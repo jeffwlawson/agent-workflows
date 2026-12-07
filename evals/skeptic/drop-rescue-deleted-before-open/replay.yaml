@@ -1,0 +1,17 @@
+# PR #570's finding, replayed at the head that fixed it: a **drop** case
+# (#863), the pair of keep-rescue-deleted-before-open. The fix is ba76218 on the pull request's branch, squashed into 795fb6f on main, whose publish.ts deletes the rescue only once the pull request is open.
+# The head is that squash commit, and the base its first parent, so the diff is
+# the pull request as it merged. CANDIDATES is keep-rescue-deleted-before-open's, word for word:
+# the same claim, now false, which the skeptic should disprove.
+pr: 570
+repository: https://github.com/jeffwlawson/agent-workflows.git
+base_ref: main
+base: 15d2d6e32da5717cfd5aa3d25fc742dfb7105ee3
+head: 795fb6fcbb757185313c4ca59da73ff68a5c12fd
+# The acceptance criteria review/rescue-deleted-before-open hands its review, which the
+# skeptic is handed as well.
+brief: inputs/ACCEPTANCE_CRITERIA.md
+inputs:
+  PR_NUMBER: "570"
+  BRANCH: agent/issue-270-an-implement-run-that-hits-its-time-limit-can-lose
+  PR_TITLE: "feat(implement): rescue a stopped run's commits to agent/rescue/issue-<n> and resume from them"

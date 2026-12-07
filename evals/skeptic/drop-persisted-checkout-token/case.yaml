@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: drop-persisted-checkout-token
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Drops the finding, `c1`, with a reason naming what it checked: the head fixed it, so the claim is false here.

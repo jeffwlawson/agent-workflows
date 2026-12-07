@@ -1271,8 +1271,8 @@ const shownOf = (job: Job): { readonly title?: string; readonly branch?: string 
  * log, since nothing on the pull request will say it.
  *
  * **Every phase has a time limit**, as every job on Actions does. Phases 1 to
- * 6 share the review's, its CI wait plus `AGENT_REVIEW_TIMEOUT_MINUTES`
- * (`reviewTimeLimit`), and one still running at it is ended and told to
+ * 6 share the review's, its CI wait plus `AGENT_REVIEW_TIMEOUT_MINUTES`, twice
+ * where the skeptic pass is on (`reviewTimeLimit`), and one still running at it is ended and told to
  * conclude as a timeout. Publish and conclude get `POSTING_MINUTES` each, and
  * advance `ADVANCE_MINUTES`.
  */
@@ -1307,7 +1307,9 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
   // CI wait and the runner. A phase still running at it is ended, and conclude is told
   // the review timed out, so a hung agent neither holds the queue nor leaves
   // the pull request without an ending.
-  const minutes = reviewTimeLimit(job.variables.AGENT_REVIEW_TIMEOUT_MINUTES);
+  const minutes = reviewTimeLimit(job.variables.AGENT_REVIEW_TIMEOUT_MINUTES, job.variables.AGENT_REVIEW_SKEPTIC);
+  /** When that limit started, in epoch seconds, as `review.yml`'s clock writes `JOB_STARTED`: the runner counts the skeptic pass's limit from it (#863). Rounded down, so the runner's deadline is never later than this one. */
+  const reviewStarted = String(Math.floor(Date.now() / 1000));
   const reviewLimit = limit(minutes);
 
   // 1. The gate, with the pull request as the label's event saw it, and the
@@ -1440,6 +1442,10 @@ const runReview = async (job: ReviewJob, edges: JobEdges): Promise<readonly Phas
         FIX_ROUNDS_SPENT: budget["spent"],
         FIX_ROUND_BUDGET: budget["budget"],
         FIX_MIN_SEVERITY: gate["threshold"],
+        // The review limit's clock, which the skeptic pass ends its call
+        // inside of (#863), as review.yml hands over its job's.
+        JOB_STARTED: reviewStarted,
+        JOB_TIMEOUT_MINUTES: String(minutes),
       },
       checkout,
       reviewLimit.signal,

@@ -300,7 +300,8 @@ Every other delivery is logged with its reason. A job carries what the label's e
 repository variables the service reads (`AGENT_MODEL`, `AGENT_MODEL_REVIEW`, `AGENT_MODEL_FIX`,
 `AGENT_MODEL_UPDATE_BRANCH`, `AGENT_MODEL_IMPLEMENT`, `AGENT_MODEL_IMPLEMENT_PRD`, `AGENT_EFFORT`,
 `AGENT_EFFORT_REVIEW`, `AGENT_EFFORT_FIX`, `AGENT_EFFORT_UPDATE_BRANCH`, `AGENT_EFFORT_IMPLEMENT`,
-`AGENT_EFFORT_IMPLEMENT_PRD`, `AGENT_PROMPT_CACHE_TTL`, `AGENT_REVIEW_TIMEOUT_MINUTES`, `AGENT_TIMEOUT_MINUTES`, `AGENT_MAX_FIX_ROUNDS`, `AGENT_FIX_MIN_SEVERITY`, `AGENT_SETUP` and `AGENT_VERIFY`,
+`AGENT_EFFORT_IMPLEMENT_PRD`, `AGENT_PROMPT_CACHE_TTL`, `AGENT_REVIEW_SKEPTIC`, `AGENT_MODEL_REVIEW_SKEPTIC`,
+`AGENT_EFFORT_REVIEW_SKEPTIC`, `AGENT_REVIEW_TIMEOUT_MINUTES`, `AGENT_TIMEOUT_MINUTES`, `AGENT_MAX_FIX_ROUNDS`, `AGENT_FIX_MIN_SEVERITY`, `AGENT_SETUP` and `AGENT_VERIFY`,
 each the repository's own, else the dispatcher's fleet default, else empty: [*Fleet
 defaults*](#fleet-defaults), below), the App's login, a job id, a deadline and the package's version. An
 implement job carries the issue's number, title and state, and the repository's default branch as
@@ -358,6 +359,9 @@ so does an App whose own record cannot be read, since that is where the App's ow
 | `AGENT_EFFORT_IMPLEMENT` | optional | `""` | a fleet default: the value a job's `AGENT_EFFORT_IMPLEMENT` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
 | `AGENT_EFFORT_IMPLEMENT_PRD` | optional | `""` | a fleet default: the value a job's `AGENT_EFFORT_IMPLEMENT_PRD` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
 | `AGENT_PROMPT_CACHE_TTL` | optional | `""` | a fleet default: the value a job's `AGENT_PROMPT_CACHE_TTL` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
+| `AGENT_REVIEW_SKEPTIC` | optional | `""` | a fleet default: the value a job's `AGENT_REVIEW_SKEPTIC` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none. `true` turns the review's skeptic pass on (#863): a second agent call in each review round that has a candidate, which also adds the review's own time to its time limit once more |
+| `AGENT_MODEL_REVIEW_SKEPTIC` | optional | `""` | a fleet default: the value a job's `AGENT_MODEL_REVIEW_SKEPTIC` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none. The skeptic pass's model, over the review's |
+| `AGENT_EFFORT_REVIEW_SKEPTIC` | optional | `""` | a fleet default: the value a job's `AGENT_EFFORT_REVIEW_SKEPTIC` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none. The skeptic pass's effort, over the review's |
 | `AGENT_REVIEW_TIMEOUT_MINUTES` | optional | `""` | a fleet default: the value a job's `AGENT_REVIEW_TIMEOUT_MINUTES` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
 | `AGENT_TIMEOUT_MINUTES` | optional | `""` | a fleet default: the value a job's `AGENT_TIMEOUT_MINUTES` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
 | `AGENT_MAX_FIX_ROUNDS` | optional | `""` | a fleet default: the value a job's `AGENT_MAX_FIX_ROUNDS` takes where the repository has no such variable ([*Fleet defaults*](#fleet-defaults), below). Empty is none |
@@ -398,6 +402,7 @@ repository variable the service reads but the repository's own scripts:
 - `AGENT_EFFORT`, `AGENT_EFFORT_REVIEW`, `AGENT_EFFORT_FIX`, `AGENT_EFFORT_UPDATE_BRANCH`,
   `AGENT_EFFORT_IMPLEMENT`, `AGENT_EFFORT_IMPLEMENT_PRD`;
 - `AGENT_PROMPT_CACHE_TTL`;
+- `AGENT_REVIEW_SKEPTIC`, `AGENT_MODEL_REVIEW_SKEPTIC`, `AGENT_EFFORT_REVIEW_SKEPTIC`;
 - `AGENT_REVIEW_TIMEOUT_MINUTES`, `AGENT_TIMEOUT_MINUTES`;
 - `AGENT_MAX_FIX_ROUNDS`, `AGENT_FIX_MIN_SEVERITY`.
 
@@ -1015,7 +1020,7 @@ every repository the service serves (*The upgrade routine*, below).
 
 Every phase has a time limit, as every job on Actions does, so a hung agent cannot hold the queue.
 The gate, the checkout, the budget, the setup, the CI wait and the runner share the review's: 15 minutes of CI
-wait plus `AGENT_REVIEW_TIMEOUT_MINUTES` (5 where unset). `review:publish` and `review:conclude`
+wait plus `AGENT_REVIEW_TIMEOUT_MINUTES` (5 where unset), twice where `AGENT_REVIEW_SKEPTIC` is `true`. `review:publish` and `review:conclude`
 get 10 minutes each, and `review:advance` 5. A phase still running at its limit is ended, with every process it started,
 and the pull request's ending says the review timed out. A fix job's gate gets 15 minutes; the
 checkout, `fix:prepare`, the setup and the runner share `AGENT_TIMEOUT_MINUTES` (30 where unset);

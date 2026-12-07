@@ -1,6 +1,7 @@
 name: Prompt evals
 
-# A pull request that changes `review/prompt.md` or `fix/prompt.md` carries the
+# A pull request that changes `review/prompt.md`, `fix/prompt.md` or the review's
+# skeptic prompt, `review/skeptic.md` (#863), carries the
 # comparison the protocol asks for (#718, `evals/README.md`, *The protocol*,
 # step 7): one whose two sides ran the prompt's blob at the merge-base and at
 # the head. The evals themselves cost real money and are run by hand; this

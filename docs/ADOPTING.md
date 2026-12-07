@@ -426,6 +426,7 @@ wins**:
 | per-workflow default in code | `update-branch` → `claude-sonnet-5-5` |
 | global default in code | everything else → `claude-opus-5-5` |
 | `AGENT_EFFORT_<WORKFLOW>` variable | that workflow's effort only, over `AGENT_EFFORT`: `low`, `medium`, `high`, `xhigh` or `max` |
+| `AGENT_MODEL_REVIEW_SKEPTIC`, `AGENT_EFFORT_REVIEW_SKEPTIC` variables | the review's skeptic pass only (§3b), over the review's own model and effort: unset, it runs on whatever the review resolves |
 | `AGENT_EFFORT` variable | every workflow's effort; unset passes none, and Claude Code uses its own default for the model |
 | `AGENT_PROMPT_CACHE_TTL` variable | every workflow: handed to the agent as `CLAUDE_CODE_PROMPT_CACHE_TTL`; unset hands nothing on |
 
@@ -478,7 +479,8 @@ way the model ones are:
 | `AGENT_REVIEW_TIMEOUT_MINUTES` | 5 | a review's own time, **after** its CI wait of up to 15 minutes |
 
 The review's limit is the two added: 20 minutes with neither set, and a slow CI no longer eats into
-the time the review itself gets. The small jobs (`follow-ups` and the review's posting job, which
+the time the review itself gets. With the skeptic pass on (`AGENT_REVIEW_SKEPTIC`, §3b), its own
+time is added twice, so the second agent call never pushes a review past its limit. The small jobs (`follow-ups` and the review's posting job, which
 resolves threads, posts the review and hands off, at 10 minutes, and the ones that advance a PRD
 at 5) are fixed.
 
@@ -1084,6 +1086,25 @@ lows alone costs the same agent run and re-review as one on a real defect. Set
 `AGENT_FIX_MIN_SEVERITY` to `low` before you bump to keep today's behaviour. Minor entries already
 recorded on a pull request stay minor after the switch: it changes what later reviews record, not
 what earlier ones did.
+
+**The skeptic pass** (#863) is a filter on what the review posts, **off unless** the repository
+variable `AGENT_REVIEW_SKEPTIC` is `true`. On, wherever a review raises a new finding at or above the
+fix threshold that is not maintainer-only (a *candidate*), a second agent call, in a fresh session,
+is handed the candidates, the diff, the checkout, the CI results, the acceptance criteria and the
+base branch's rules, and none of the review's reasoning. It tries to disprove each candidate against
+the code (a caller, a guard, a type, a test, a check result) and keeps or drops it. A dropped finding
+is not posted and does not count toward the verdict; it is listed, with the skeptic's reason, under
+*Disproved by the skeptic* in the review body, and where every finding at the threshold is dropped,
+the lows left are recorded as minor findings. It never adds a finding or changes one. A finding with
+no ruling is kept, and where the call fails every candidate is posted and the body says the pass did
+not run.
+
+**What it costs**: a second agent call in each review round that has a candidate, and none in a
+round with none. Its time is allowed for: with the pass on, the review's time limit adds
+`AGENT_REVIEW_TIMEOUT_MINUTES` a second time, and a call still running two minutes before
+the job's limit is ended, so its candidates are posted as if the pass had not run rather than the
+job timing out with nothing posted. `AGENT_MODEL_REVIEW_SKEPTIC` and
+`AGENT_EFFORT_REVIEW_SKEPTIC` choose its model and effort, each over the review's own (§2b).
 
 The `auto-fix` input this replaced has been **removed** (#366), after a deprecation that ran from
 v0.7.5. A caller that still passes it is refused by GitHub before any job starts, every job in that

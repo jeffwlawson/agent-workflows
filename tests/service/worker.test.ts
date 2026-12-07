@@ -127,6 +127,9 @@ const JOB: ReviewJob = {
     AGENT_EFFORT_IMPLEMENT: "",
     AGENT_EFFORT_IMPLEMENT_PRD: "",
     AGENT_PROMPT_CACHE_TTL: "",
+    AGENT_REVIEW_SKEPTIC: "",
+    AGENT_MODEL_REVIEW_SKEPTIC: "",
+    AGENT_EFFORT_REVIEW_SKEPTIC: "",
     AGENT_REVIEW_TIMEOUT_MINUTES: "",
     AGENT_TIMEOUT_MINUTES: "",
     AGENT_MAX_FIX_ROUNDS: "3",
@@ -506,6 +509,26 @@ describe("the worker's job, on an ordinary pull request", () => {
     expect(s.env("review:budget")).toMatchObject({ FIX_ROUND_BUDGET: "3", LOOP_TOKEN_SOURCE: "app", BASE_REF: "main" });
   });
 
+  it("hands the runner the skeptic pass's three settings (#863), as review.yml does", async () => {
+    const s = setup();
+    const skeptic = { AGENT_REVIEW_SKEPTIC: "true", AGENT_MODEL_REVIEW_SKEPTIC: "a-skeptic-model", AGENT_EFFORT_REVIEW_SKEPTIC: "low" };
+    await runJob({ ...JOB, variables: { ...JOB.variables, ...skeptic } }, s.edges);
+
+    expect(s.env("review")).toMatchObject(skeptic);
+  });
+
+  it("hands the runner its review limit's clock (#863), counted from before the gate, as review.yml hands over its job's", async () => {
+    const s = setup();
+    const before = Math.floor(Date.now() / 1000);
+    await runJob({ ...JOB, variables: { ...JOB.variables, AGENT_REVIEW_TIMEOUT_MINUTES: "5", AGENT_REVIEW_SKEPTIC: "true" } }, s.edges);
+    const after = Math.floor(Date.now() / 1000);
+
+    const handed = s.env("review");
+    expect(handed["JOB_TIMEOUT_MINUTES"]).toBe(String(CI_WAIT_SECONDS / 60 + 2 * 5));
+    expect(Number(handed["JOB_STARTED"])).toBeGreaterThanOrEqual(before);
+    expect(Number(handed["JOB_STARTED"])).toBeLessThanOrEqual(after);
+  });
+
   it("hands the runner the fix threshold the gate settled from AGENT_FIX_MIN_SEVERITY, as review.yml does", async () => {
     const s = setup();
     await runJob(JOB, s.edges);
@@ -625,6 +648,13 @@ describe("the worker's job, where a phase runs past its time limit", () => {
     await runJob({ ...JOB, variables: { ...JOB.variables, AGENT_REVIEW_TIMEOUT_MINUTES: "2" } }, s.edges);
 
     expect(s.env("review:conclude")).toMatchObject({ TIMED_OUT: "true", TIMEOUT_MINUTES: String(CI_WAIT_SECONDS / 60 + 2) });
+  });
+
+  it("adds the review's own time again where the skeptic pass is on (#863), as review.yml's sum does", async () => {
+    const s = setup({ ...ORDINARY, review: { hangs: true } }, { minuteMs: MINUTE_MS });
+    await runJob({ ...JOB, variables: { ...JOB.variables, AGENT_REVIEW_TIMEOUT_MINUTES: "2", AGENT_REVIEW_SKEPTIC: "true" } }, s.edges);
+
+    expect(s.env("review:conclude")).toMatchObject({ TIMED_OUT: "true", TIMEOUT_MINUTES: String(CI_WAIT_SECONDS / 60 + 2 * 2) });
   });
 
   it("ends a publish that hangs, and still concludes, saying it was cancelled", async () => {

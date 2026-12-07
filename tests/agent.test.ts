@@ -6,7 +6,7 @@ import * as sandcastle from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { bwrap, CARRY_HOOKS } from "../engine/bwrap.js";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { agentSandbox, claudeAgent, concludingMerge, usageLedger, type AgentSandbox, type SandboxInputs } from "../shared/agent.js";
+import { agentModel, agentSandbox, claudeAgent, concludingMerge, usageLedger, type AgentSandbox, type SandboxInputs } from "../shared/agent.js";
 import { SANDBOX } from "../shared/contract.js";
 import type { RunUsage } from "../shared/usage.js";
 import { SUBPROCESS_TIMEOUT } from "../vitest.config.js";
@@ -47,6 +47,43 @@ describe("claudeAgent: the effort and the prompt cache's TTL a runner's inputs c
 
   it("maps a hyphenated runner onto its underscored effort input", () => {
     expect(command(claudeAgent("update-branch", { ...unset, AGENT_EFFORT_UPDATE_BRANCH: "max" }))).toMatch(/\s--effort\s+max\b/);
+  });
+
+  /**
+   * The skeptic pass (#863) is a call within the review: its own setting wins,
+   * then the review's chain, whole, and the log names the setting that won.
+   */
+  describe("a pass within another workflow: the review's skeptic", () => {
+    const model = (agent: sandcastle.AgentProvider): string | undefined => /\s--model\s+'?([^'\s]+)/.exec(command(agent))?.[1];
+    const skeptic = (over: Record<string, string>) =>
+      claudeAgent("review-skeptic", { ...unset, AGENT_MODEL_REVIEW_SKEPTIC: "", AGENT_MODEL_REVIEW: "", AGENT_EFFORT_REVIEW_SKEPTIC: "", AGENT_EFFORT_REVIEW: "", ...over }, "review");
+
+    it("takes AGENT_MODEL_REVIEW_SKEPTIC over AGENT_MODEL_REVIEW, and logs it", () => {
+      expect(model(skeptic({ AGENT_MODEL_REVIEW_SKEPTIC: "skeptic-model", AGENT_MODEL_REVIEW: "review-model", AGENT_MODEL: "global-model" }))).toBe("skeptic-model");
+      expect(logged).toHaveBeenCalledWith("Agent model: skeptic-model (AGENT_MODEL_REVIEW_SKEPTIC)");
+    });
+
+    it("takes AGENT_MODEL_REVIEW where its own is unset, then AGENT_MODEL, then the default, and logs each", () => {
+      expect(model(skeptic({ AGENT_MODEL_REVIEW: "review-model", AGENT_MODEL: "global-model" }))).toBe("review-model");
+      expect(logged).toHaveBeenCalledWith("Agent model: review-model (AGENT_MODEL_REVIEW)");
+      expect(model(skeptic({ AGENT_MODEL: "global-model" }))).toBe("global-model");
+      expect(logged).toHaveBeenCalledWith("Agent model: global-model (AGENT_MODEL)");
+      expect(model(skeptic({}))).toBe(agentModel("review", unset));
+      expect(logged).toHaveBeenCalledWith(`Agent model: ${agentModel("review", unset)} (default)`);
+    });
+
+    it("takes AGENT_EFFORT_REVIEW_SKEPTIC over AGENT_EFFORT_REVIEW, which wins where the first is unset, and logs the winner", () => {
+      expect(command(skeptic({ AGENT_EFFORT_REVIEW_SKEPTIC: "low", AGENT_EFFORT_REVIEW: "high", AGENT_EFFORT: "max" }))).toMatch(/\s--effort\s+low\b/);
+      expect(logged).toHaveBeenCalledWith("Agent effort: low (AGENT_EFFORT_REVIEW_SKEPTIC)");
+      expect(command(skeptic({ AGENT_EFFORT_REVIEW: "high", AGENT_EFFORT: "max" }))).toMatch(/\s--effort\s+high\b/);
+      expect(logged).toHaveBeenCalledWith("Agent effort: high (AGENT_EFFORT_REVIEW)");
+      expect(command(skeptic({ AGENT_EFFORT: "max" }))).toMatch(/\s--effort\s+max\b/);
+      expect(logged).toHaveBeenCalledWith("Agent effort: max (AGENT_EFFORT)");
+    });
+
+    it("leaves the review's own chain as it was", () => {
+      expect(model(claudeAgent("review", { ...unset, AGENT_MODEL_REVIEW_SKEPTIC: "skeptic-model", AGENT_MODEL_REVIEW: "" }))).toBe(agentModel("review", unset));
+    });
   });
 
   it("hands the agent CLAUDE_CODE_PROMPT_CACHE_TTL only where AGENT_PROMPT_CACHE_TTL is set", () => {

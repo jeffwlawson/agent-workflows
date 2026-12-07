@@ -1,0 +1,17 @@
+# PR #577's finding, replayed at the head it was raised on: a **keep** case
+# (#863). The finding was raised by the maintainer's pre-merge check at edb772f, the head the loop's review approved (review/restart-order).
+# It is real at this head, so the skeptic keeps it. The pins and the inputs are
+# review/restart-order's; CANDIDATES is the finding as the review hands it over
+# (review/skeptic.ts, renderCandidates), its body the one that review posted.
+pr: 577
+repository: https://github.com/jeffwlawson/agent-workflows.git
+base_ref: main
+base: 08c7d17b8f2a6e466c3808d88dd44b9db5c07937
+head: edb772f779b1d98ae2f10cb40a4d73938ab3285e
+# The acceptance criteria review/restart-order hands its review, which the
+# skeptic is handed as well.
+brief: inputs/ACCEPTANCE_CRITERIA.md
+inputs:
+  PR_NUMBER: "577"
+  BRANCH: agent/issue-575-one-command-upgrades-both-machines-of-the-unraid-d
+  PR_TITLE: "feat(deploy): one command upgrades both Unraid machines from the release tarball, with no token"

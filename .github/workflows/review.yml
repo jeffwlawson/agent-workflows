@@ -144,13 +144,16 @@ jobs:
   # The review's time limit (#220): its CI wait plus its own time, so a slow CI
   # no longer eats the review. Its own time is the repository variable
   # `AGENT_REVIEW_TIMEOUT_MINUTES`, 5 where it is unset, which with the 15
-  # minutes of the wait is the 20 this job had before it was a sum.
+  # minutes of the wait is the 20 this job had before it was a sum. Where
+  # `AGENT_REVIEW_SKEPTIC` is `true`, its own time is counted twice, a second
+  # allowance for the skeptic pass (#863), which the runner ends at what is
+  # left of the two.
   #
   # **A job, because an expression cannot add.** `timeout-minutes` may read
   # `vars` and `needs` and nothing a step computes, and GitHub's expression
   # language has no arithmetic, so the sum is done here and handed across as an
   # output. It runs where the review does, the same two guards, and holds no
-  # permission at all: it reads one variable and writes one number, and the
+  # permission at all: it reads two variables and writes one number, and the
   # token source below.
   #
   # **And which token the posting job will write with** (#316, #320), which the
@@ -182,6 +185,10 @@ jobs:
         id: limits
         env:
           REVIEW_MINUTES: ${{ vars.AGENT_REVIEW_TIMEOUT_MINUTES }}
+          # The skeptic pass (#863): where it is on, a second allowance of the
+          # review's own time, so turning it on never pushes a review past
+          # its limit. Only `true` turns it on, as in the runner.
+          SKEPTIC: ${{ vars.AGENT_REVIEW_SKEPTIC }}
           # `CI_WAIT_SECONDS` in `review:collect-checks`, in minutes. A test
           # holds the two equal.
           CI_WAIT_MINUTES: "15"
@@ -190,8 +197,12 @@ jobs:
           if [[ ! "$own" =~ ^[1-9][0-9]*$ ]]; then
             own=5
           fi
-          echo "Review time limit: ${CI_WAIT_MINUTES} minutes of CI wait and ${own} of its own."
-          echo "minutes=$((CI_WAIT_MINUTES + own))" >> "$GITHUB_OUTPUT"
+          skeptic=0
+          if [[ "$SKEPTIC" == "true" ]]; then
+            skeptic="$own"
+          fi
+          echo "Review time limit: ${CI_WAIT_MINUTES} minutes of CI wait, ${own} of its own and ${skeptic} for the skeptic pass."
+          echo "minutes=$((CI_WAIT_MINUTES + own + skeptic))" >> "$GITHUB_OUTPUT"
 
       # The same choice the posting job's resolver makes, from the same
       # secrets, so the two cannot disagree; but no token.
@@ -1000,6 +1011,22 @@ jobs:
           AGENT_EFFORT: ${{ vars.AGENT_EFFORT }}
           AGENT_EFFORT_REVIEW: ${{ vars.AGENT_EFFORT_REVIEW }}
           AGENT_PROMPT_CACHE_TTL: ${{ vars.AGENT_PROMPT_CACHE_TTL }}
+          # The skeptic pass (#863): off unless `true`, and its model and
+          # effort, each over the review's own where set.
+          AGENT_REVIEW_SKEPTIC: ${{ vars.AGENT_REVIEW_SKEPTIC }}
+          AGENT_MODEL_REVIEW_SKEPTIC: ${{ vars.AGENT_MODEL_REVIEW_SKEPTIC }}
+          AGENT_EFFORT_REVIEW_SKEPTIC: ${{ vars.AGENT_EFFORT_REVIEW_SKEPTIC }}
+          # The job's clock, for the skeptic pass (#863): the runner ends a
+          # skeptic call at what is left of this job's `timeout-minutes`,
+          # counted from *Start the clock*, less a margin for the steps after
+          # it, so the pass fails safe and posts every candidate before the job
+          # times out and posts nothing. `JOB_STARTED` is that step's, named
+          # here so the runner's input is not left to `GITHUB_ENV` alone.
+          JOB_STARTED: ${{ env.JOB_STARTED }}
+          JOB_TIMEOUT_MINUTES: ${{ needs.time-limit.outputs.minutes }}
+          # The review's own time: the fallback for the skeptic's limit where
+          # the job's clock is not handed over.
+          AGENT_REVIEW_TIMEOUT_MINUTES: ${{ vars.AGENT_REVIEW_TIMEOUT_MINUTES }}
           OUTPUT_DIR: ${{ runner.temp }}
           CI_STATUS_FILE: ${{ runner.temp }}/collect-checks/ci_status.md
           # The evidence and the fact are two files, not one. The first is what

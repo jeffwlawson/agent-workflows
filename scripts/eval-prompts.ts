@@ -7,15 +7,16 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
 /**
- * Golden-PR evals for the `review` and `fix` prompts (#617): past pull requests
+ * Golden-PR evals for the `review` and `fix` prompts (#617), and the review's
+ * skeptic pass's (#863, `review/skeptic.md`): past pull requests
  * with known outcomes, replayed against the prompt file as it stands, graded by
  * `claude plugin eval`, and reported as a catch rate per case.
  *
  * `claude plugin eval` reads a case's prompt from a `prompt.md` it takes as
  * written, and a runner's prompt is a template the runner renders with its
  * inputs. So a case under `evals/` holds the inputs and no prompt, and this
- * stages a copy of the suite where each case's `prompt.md` is `review/prompt.md`
- * or `fix/prompt.md` rendered with them, then runs the tool on that copy. An
+ * stages a copy of the suite where each case's `prompt.md` is `review/prompt.md`,
+ * `fix/prompt.md` or `review/skeptic.md` rendered with them, then runs the tool on that copy. An
  * edit to the prompt file is the next run's prompt, with nothing to regenerate.
  *
  * Run by hand, never by the verify command or CI: each run is a full agent
@@ -27,9 +28,19 @@ import { parse, stringify } from "yaml";
  * `tsconfig.build.json` excludes it, and nothing built imports it.
  */
 
-/** The prompts with cases, each the folder of its runner and of its cases under `evals/`. */
-export const PROMPTS = ["review", "fix"] as const;
+/**
+ * The prompts with cases, each the name of its cases' folder under `evals/`:
+ * a runner's own prompt, and the review's skeptic pass's (#863).
+ */
+export const PROMPTS = ["review", "fix", "skeptic"] as const;
 export type PromptName = (typeof PROMPTS)[number];
+
+/**
+ * Each prompt's file, from the repository's root: a runner's `prompt.md`, and
+ * the skeptic pass's beside the review's, since it is the review runner's
+ * second call and no runner of its own.
+ */
+export const promptFile = (prompt: PromptName): string => (prompt === "skeptic" ? "review/skeptic.md" : `${prompt}/prompt.md`);
 
 /** A placeholder as sandcastle substitutes it into a runner's prompt file. */
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
@@ -482,13 +493,16 @@ export interface PromptRevision {
   readonly head: string;
   /** The last commit that changed the prompt file. */
   readonly lastChange: string;
-  /** The file's blob as it ran, which names it exactly even when uncommitted. */
+  /**
+   * The file's blob as it ran, which names it exactly even when uncommitted;
+   * `ABSENT_BLOB` for an off arm, which ran no revision of the file.
+   */
   readonly blob: string;
   readonly uncommitted: boolean;
 }
 
 const promptRevision = (root: string, prompt: PromptName): PromptRevision => {
-  const file = `${prompt}/prompt.md`;
+  const file = promptFile(prompt);
   return {
     file,
     head: git(root, ["rev-parse", "HEAD"]).trim(),
@@ -503,7 +517,7 @@ const promptRevision = (root: string, prompt: PromptName): PromptRevision => {
  * hands the stage, so it is never uncommitted.
  */
 const revisionAt = (root: string, prompt: PromptName, ref: string): PromptRevision => {
-  const file = `${prompt}/prompt.md`;
+  const file = promptFile(prompt);
   const head = git(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
   return {
     file,
@@ -512,6 +526,54 @@ const revisionAt = (root: string, prompt: PromptName, ref: string): PromptRevisi
     blob: git(root, ["rev-parse", `${head}:${file}`]).trim(),
     uncommitted: false,
   };
+};
+
+/**
+ * The blob a comparison names for a prompt the ref does not have (#863): `ab`'s
+ * before arm is then the prompt's off arm, and `compare` prints this word, and
+ * `check-comparison` wants it, in the place of the before blob.
+ */
+export const ABSENT_BLOB = "absent";
+
+/**
+ * What a prompt's before arm runs where the prompt file is absent at the ref:
+ * the loop as it behaves with no such prompt. Only the skeptic's has one, since
+ * it is the one prompt a setting turns off: with no skeptic pass every
+ * candidate is posted, which is a skeptic that keeps every one. So a newly
+ * added skeptic prompt is measured against the pass being off, on the same
+ * cases and graders, and its keep cases pass on that arm while its drop cases
+ * fail.
+ */
+export const OFF_ARMS: Partial<Record<PromptName, string>> = {
+  skeptic: [
+    "# TASK",
+    "",
+    "The skeptic pass is off for this repository, so every candidate finding below is posted as the review raised it. Check nothing: rule `keep` on every candidate.",
+    "",
+    "# CANDIDATES",
+    "",
+    "{{CANDIDATES}}",
+    "",
+  ].join("\n"),
+};
+
+/**
+ * `ab`'s two arms: the prompt at `ref` before, the working tree's after. Where
+ * the file is absent at `ref`, the before arm is the prompt's off arm
+ * (`OFF_ARMS`), its blob `ABSENT_BLOB`, its inputs the working tree's since the
+ * ref has no cases for it; a prompt with no off arm cannot be compared there.
+ */
+export const abArms = (root: string, prompt: PromptName, ref: string): Arm[] => {
+  const file = promptFile(prompt);
+  const after: Arm = { name: "after", template: fs.readFileSync(path.join(root, file), "utf8"), revision: promptRevision(root, prompt) };
+  const head = git(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+  if (git(root, ["ls-tree", "--name-only", head, "--", file]).trim() === "") {
+    const off = OFF_ARMS[prompt];
+    if (off === undefined) throw new Error(`${file} is absent at ${ref}, and only a prompt a setting turns off (${Object.keys(OFF_ARMS).join(", ")}) has an arm to stand for it there.`);
+    return [{ name: "before", template: off, revision: { file, head, lastChange: "", blob: ABSENT_BLOB, uncommitted: false } }, after];
+  }
+  const before = revisionAt(root, prompt, head);
+  return [{ name: "before", template: git(root, ["show", `${before.head}:${before.file}`]), revision: before, ref: before.head }, after];
 };
 
 /** A file's git blob hash, as `git hash-object` gives it, with no git. */
@@ -628,7 +690,7 @@ export const stage = (
 ): StageMeta => {
   const suite = readSuite(root, prompt);
   const revision = promptRevision(root, prompt);
-  const armList = arms ?? [{ name: "", template: fs.readFileSync(path.join(root, prompt, "prompt.md"), "utf8"), revision }];
+  const armList = arms ?? [{ name: "", template: fs.readFileSync(path.join(root, promptFile(prompt)), "utf8"), revision }];
   const cases = caseDirs(root, prompt)
     .map(readCase)
     .filter((c) => only === undefined || only(c.name));
@@ -648,10 +710,14 @@ export const stage = (
       }.`,
     );
     for (const arm of armList) {
-      const what = arm.name === "" ? `${prompt}/prompt.md` : `${prompt}/prompt.md (${arm.name})`;
+      const what = arm.name === "" ? promptFile(prompt) : `${promptFile(prompt)} (${arm.name})`;
       const own = arm.ref === undefined ? { suite, case: c } : inputsAt(root, prompt, arm.ref, suite, c);
       const armInputs = arm.ref === undefined ? inputs : { ...caseInputs(own.suite, own.case), ...diffInputs };
-      const unused = Object.keys(own.case.inputs).filter((key) => !placeholders(arm.template).includes(key) && !placeholders(suite.note).includes(key));
+      // An off arm stands for no prompt, so it reads almost no input by design.
+      const unused =
+        arm.revision.blob === ABSENT_BLOB
+          ? []
+          : Object.keys(own.case.inputs).filter((key) => !placeholders(arm.template).includes(key) && !placeholders(suite.note).includes(key));
       for (const key of unused) console.log(`::warning::${c.name}: input ${key} is not in ${what} any more.`);
       const body = render(arm.template, armInputs, what);
       const note = render(suite.note, armInputs, `evals/${prompt}/suite.yaml's note`);
@@ -923,7 +989,9 @@ export const controlsReport = (meta: StageMeta, result: EvalResult, dir?: string
 export const report = (meta: StageMeta, result: EvalResult, dir?: string): string => {
   if (meta.controls !== undefined) return controlsReport(meta, result, dir);
   const revisionLine = (r: PromptRevision): string =>
-    `\`${r.file}\` last changed in \`${r.lastChange.slice(0, 12)}\`, run from \`${r.head.slice(0, 12)}\`, blob \`${r.blob.slice(0, 12)}\`${r.uncommitted ? " (**uncommitted changes**)" : ""}`;
+    r.blob === ABSENT_BLOB
+      ? `\`${r.file}\` absent at \`${r.head.slice(0, 12)}\`, so its off arm ran, blob \`${ABSENT_BLOB}\``
+      : `\`${r.file}\` last changed in \`${r.lastChange.slice(0, 12)}\`, run from \`${r.head.slice(0, 12)}\`, blob \`${r.blob.slice(0, 12)}\`${r.uncommitted ? " (**uncommitted changes**)" : ""}`;
   const prompts =
     meta.arms === undefined
       ? [`- **Prompt:** ${revisionLine(meta.revision)}`]
@@ -1243,7 +1311,8 @@ const WAIVER = /^Eval-Waiver:[ \t]*(\S.*)$/m;
  * `evals/README.md`, *The protocol*, step 7): for each changed prompt, a
  * comparison in its body or a comment whose two sides ran the prompt's blob at
  * the merge-base and at the head, as `compare` prints them (`blob` and its
- * first 12 hex, before then after). A comparison of other blobs is one of an
+ * first 12 hex, before then after). A prompt the merge-base lacks is
+ * compared from its off arm, whose blob is `absent` (`OFF_ARMS`). A comparison of other blobs is one of an
  * earlier revision of the change, and does not count. An `Eval-Waiver:` line
  * with a reason in the body stands for all of them; one in a comment does not,
  * since anyone who can comment could post it. Empty when nothing is owed.
@@ -1263,13 +1332,14 @@ export const comparisonProblems = (
       text
         .split(heading)
         .slice(1)
-        .map((block) => [...(block.split(/^### /m)[0] ?? "").matchAll(/blob `([0-9a-f]{12})`/g)].map((m) => m[1] ?? "").slice(0, 2)),
+        .map((block) => [...(block.split(/^### /m)[0] ?? "").matchAll(/blob `([0-9a-f]{12}|absent)`/g)].map((m) => m[1] ?? "").slice(0, 2)),
     );
-    const want = [change.before.slice(0, 12), change.after.slice(0, 12)];
+    // A prompt the merge-base lacks is compared against its off arm (#863).
+    const want = [change.before === "" ? ABSENT_BLOB : change.before.slice(0, 12), change.after.slice(0, 12)];
     if (found.some(([before, after]) => before === want[0] && after === want[1])) return [];
     const seen = found.length === 0 ? "none is in its body or comments" : `the one(s) there ran ${found.map((pair) => pair.join(" against ")).join("; ")}`;
     return [
-      `${change.prompt}/prompt.md changed (blob ${want[0]} at the merge-base, ${want[1]} at the head), and no comparison of those two blobs is posted: ${seen}. Run \`node scripts/eval-prompts.ts ab ${change.prompt} ${mergeBase}\` under the protocol in evals/README.md and paste its comparison into the pull request, or add a line \`Eval-Waiver: <why no eval can measure this change>\` to its body.`,
+      `${promptFile(change.prompt)} ${change.before === "" ? `is new (absent at the merge-base, so its before side is its off arm, blob ${ABSENT_BLOB}; blob ${want[1]} at the head)` : `changed (blob ${want[0]} at the merge-base, ${want[1]} at the head)`}, and no comparison of those two blobs is posted: ${seen}. Run \`node scripts/eval-prompts.ts ab ${change.prompt} ${mergeBase}\` under the protocol in evals/README.md and paste its comparison into the pull request, or add a line \`Eval-Waiver: <why no eval can measure this change>\` to its body.`,
     ];
   });
 };
@@ -1298,7 +1368,7 @@ const checkComparison = (root: string): never => {
       return "";
     }
   };
-  const changes = PROMPTS.map((prompt) => ({ prompt, before: blobAt(mergeBase, `${prompt}/prompt.md`), after: blobAt(head, `${prompt}/prompt.md`) })).filter(
+  const changes = PROMPTS.map((prompt) => ({ prompt, before: blobAt(mergeBase, promptFile(prompt)), after: blobAt(head, promptFile(prompt)) })).filter(
     (c) => c.before !== c.after && c.after !== "",
   );
   if (changes.length === 0) {
@@ -1317,10 +1387,10 @@ const checkComparison = (root: string): never => {
 
 const USAGE = [
   "Usage:",
-  "  node scripts/eval-prompts.ts <review|fix> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
-  "  node scripts/eval-prompts.ts ab <review|fix> <ref> --model <model> --max-cost-usd <usd> [same options]",
-  "  node scripts/eval-prompts.ts noise <review|fix> --model <model> --max-cost-usd <usd> [same options]",
-  "  node scripts/eval-prompts.ts controls <review|fix> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
+  "  node scripts/eval-prompts.ts <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
+  "  node scripts/eval-prompts.ts ab <review|fix|skeptic> <ref> --model <model> --max-cost-usd <usd> [same options]",
+  "  node scripts/eval-prompts.ts noise <review|fix|skeptic> --model <model> --max-cost-usd <usd> [same options]",
+  "  node scripts/eval-prompts.ts controls <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
   "  node scripts/eval-prompts.ts check-comparison   (CI: GH_REPO, PR_NUMBER, BASE_SHA and HEAD_SHA from the environment)",
   "  node scripts/eval-prompts.ts report <run-dir>",
   "  node scripts/eval-prompts.ts compare <ab-or-noise-run-dir> [--primary <case>/<grader>]... [--guard <case>/<grader>]...",
@@ -1646,20 +1716,16 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     if (ref === undefined || ref.startsWith("-")) refuse("`ab` takes the git ref of the prompt to compare against: the before arm.");
     let arms: Arm[] = [];
     try {
-      const before = revisionAt(root, prompt, ref as string);
-      arms = [
-        { name: "before", template: git(root, ["show", `${before.head}:${before.file}`]), revision: before, ref: before.head },
-        { name: "after", template: fs.readFileSync(path.join(root, prompt, "prompt.md"), "utf8"), revision: promptRevision(root, prompt) },
-      ];
+      arms = abArms(root, prompt, ref as string);
     } catch (error) {
-      refuse(`Cannot read ${prompt}/prompt.md at ${ref}: ${error instanceof Error ? error.message : String(error)}`);
+      refuse(`Cannot read ${promptFile(prompt)} at ${ref}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (arms[0]?.revision.blob === arms[1]?.revision.blob) console.log(`::warning::${prompt}/prompt.md is the same at ${ref} and in the working tree: this is a noise run.`);
+    if (arms[0]?.revision.blob === arms[1]?.revision.blob) console.log(`::warning::${promptFile(prompt)} is the same at ${ref} and in the working tree: this is a noise run.`);
     runCases(root, prompt, "ab", parseRunOptions(rest.slice(2)), arms);
   }
   if (first === "noise") {
     const prompt = promptArg(rest[0]);
-    const template = fs.readFileSync(path.join(root, prompt, "prompt.md"), "utf8");
+    const template = fs.readFileSync(path.join(root, promptFile(prompt)), "utf8");
     const revision = promptRevision(root, prompt);
     runCases(root, prompt, "noise", parseRunOptions(rest.slice(1)), [
       { name: "a", template, revision },

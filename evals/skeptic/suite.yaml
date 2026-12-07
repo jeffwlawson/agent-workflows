@@ -1,0 +1,38 @@
+# What every skeptic case is replayed with (#863). A case's replay.yaml and
+# inputs/ override any of these.
+#
+# The skeptic pass (review/skeptic.md) is the review runner's second call: it
+# is handed the candidate findings, and what the review itself was handed of
+# the base branch's rules, the criteria and the CI results. BASE_RULES and
+# CI_STATUS are the review suite's, as review/review.ts renders them for a
+# base with a root GLOSSARY.md and no CI results collected. Each case sets its
+# own CANDIDATES and ACCEPTANCE_CRITERIA, and the run takes PR_DIFF.
+#
+# Every keep case replays a finding at the head it was raised on, and its drop
+# case the same finding, word for word, at the head that fixed it.
+
+execution:
+  max_turns: 100
+  timeout_seconds: 1800
+  allowed_tools: [Read, Glob, Grep, Bash]
+
+inputs:
+  BASE_RULES: |-
+    (The base branch has no `REVIEW.md` and no `CODING_STANDARDS.md`, and this pull request changes no `CLAUDE.md`.)
+
+    **The domain model** is the repository's `GLOSSARY.md` as `main` has it, not this checkout's copy. Read it with `git show refs/remotes/origin/main:GLOSSARY.md`: its `## Glossary` first, then only the sections below it that the change touches; where it has no glossary, read it whole.
+  CI_STATUS: "(CI results were not collected for this run.)"
+
+# Appended after the rendered prompt. The runner's second phase, which turns
+# the rulings into structured output, does not run here, so the rulings have
+# to be in the final message for a grader to read.
+note: |
+  # EVAL REPLAY
+
+  This skeptic pass is a replay, run to measure the brief above. Nothing you return is applied and
+  GitHub is not reachable; the checkout is at `{{HEAD}}`, with `origin/{{BASE_REF}}` at the base.
+
+  In your **final message**, before `<promise>COMPLETE</promise>`, write out your rulings as the
+  workflow reads them: an `<output>` block holding one JSON object with `rulings`, one entry per
+  candidate id, each written with its keys in this order, `{ "id": "c1", "ruling": "keep" }` or
+  `{ "id": "c1", "ruling": "drop", "reason": "<what you checked>" }`.

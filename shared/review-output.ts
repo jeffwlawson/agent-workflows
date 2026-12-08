@@ -138,7 +138,7 @@ export const MAX_TITLE_LENGTH = 100;
 export const MAX_SUMMARY_WORDS = 150;
 
 /**
- * The hard limit on `howChecked`, in words. The brief asks for about a hundred;
+ * The hard limit on `howChecked`, in words. The brief asks for under 150;
  * this is where that stops being a request.
  *
  * Truncated rather than refused, which is the choice `capFollowUps` and
@@ -146,7 +146,7 @@ export const MAX_SUMMARY_WORDS = 150;
  * it verified has not produced a broken review, and rejecting the output would
  * lose every finding in it.
  */
-export const MAX_HOW_CHECKED_WORDS = 100;
+export const MAX_HOW_CHECKED_WORDS = 150;
 
 /**
  * What the review decided about one **out-of-scope note** the fix run left

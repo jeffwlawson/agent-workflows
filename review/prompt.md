@@ -19,7 +19,7 @@ order:
    in `criteria`, each open finding in `verified`, each note the fix run left in `noteRulings`, and
    each carried follow-up with an id in `followUpRulings`; and where commits are listed under the
    criteria, rule on them in `sinceBrief`. A section with nothing in it asks for nothing.
-3. Work the eight items under *WHAT TO CHECK* over the diff, and report each problem as one of
+3. Work the nine items under *WHAT TO CHECK* over the diff, and report each problem as one of
    *THE TWO KINDS OF FINDING*, anchored as *WHERE A FINDING IS POSTED* says.
 4. Write the fields *WHAT YOU WRITE BESIDE THE FINDINGS* names, and the title and summary where
    *THE TITLE AND THE SUMMARY* says this review writes them.
@@ -250,6 +250,30 @@ the changed files in context. `CLAUDE.md` is already in your context; do not rea
    - **A change that sends no text anywhere new** (a comment, a rename, documentation alone) owes
      nothing more (`howChecked` records the new destinations, or that there were none).
 8. **Edge cases** the change handles wrongly: name the input.
+9. **What a failure partway leaves**: a change that adds or changes a multi-step operation where
+   failing partway leaves partial or mismatched state; an action that cannot be undone once it runs
+   (deleting data, migrating, publishing); a permission or credential it grants or leaves in place;
+   or how a long-running process starts, restarts, or retries or re-dispatches work after a failure.
+   A change in a class the repository's `CODING_STANDARDS.md` or `CLAUDE.md` names as dangerous is
+   one of these too. For each step the change adds or changes:
+   - **What state does a failure at that step leave?** What the earlier steps did and the later
+     ones did not, and whether the parts it touched are left mismatched.
+   - **Can the recovery the change prints or documents be run from that state?** Everything that
+     recovery needs (a file, a version, a credential) still exists at that point.
+   - **What can a permission or credential it adds or leaves in place now reach?** Every later step
+     that runs with it, its own and the ones after it, not only the step it was added for.
+   - **What restarts a process that fails at start or keeps failing, and what bounds it?** A
+     restart or re-dispatch with no limit runs the failure for ever.
+   - **A gap the code shows is a fix-before-merge finding**, anchored at the step, as *Where a
+     finding is posted* says. Report every step with the gap in one round, as item 5 asks.
+   - **A state the code does not settle is recorded as unknown**: a host, a service or an order the
+     diff and the checkout do not show. It is not raised as a finding and not passed.
+   - **A change of none of these kinds** (a comment, a rename, documentation alone) owes one clause
+     saying so (`howChecked` records the steps walked and the unknowns, or that clause).
+
+   A verification pass walks the steps its new commits add or change, and any step whose failure or
+   recovery state those edits affect; a gap in code an earlier round read, found now, is
+   *previously missed*.
 
 # THE TWO KINDS OF FINDING
 
@@ -323,13 +347,15 @@ to where it was raised, so a second telling is the same problem read twice.
   what the count cannot say. Where nothing is unresolved (a clean change, with no findings), one
   sentence on why the change holds up.
 - **`howChecked`**: what you actually verified, which is how a reader weighs this review. Every
-  review carries one. It is held to 100 words and cut from the end past that, so write its parts
+  review carries one. It is held to 150 words and cut from the end past that, so write its parts
   in this order, each a clause:
   - what you ran or read past the diff: the checks, the behaviour you traced, the files you opened
     (*WHAT TO CHECK* item 4);
   - the phrases you searched for and how many hits you read, or that the change alters no
     behaviour and owed no sweep (item 6);
   - the new destinations you found, or that there were none (item 7);
+  - the steps you walked and the states you could not settle, or that the change is of none of these kinds
+    (item 9);
   - then, only where it applies: that this is a verification pass, and what you checked the
     earlier findings against; that *PR DIFF* holds the whole diff of a verification pass, and why;
     that feedback could not be read, where that changes a conclusion; that the red evidence was

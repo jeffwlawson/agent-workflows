@@ -105,10 +105,11 @@ saying it again here is the same problem read twice.
   The subjects, not the count; the count is on its own line below it. Where nothing is
   unresolved, one sentence on why the change holds up. No verdict: one is derived from
   `findings`, `needsYou` and the check results, and it opens the body for you.
-- **`howChecked`**: under 100 words, and **cut from the end** past that rather than refused, so
+- **`howChecked`**: under 150 words, and **cut from the end** past that rather than refused, so
   its parts follow the order `review/prompt.md` sets under `howChecked`: what you ran or read past
   the diff; the phrases you searched for and the hits you read, or that no sweep was owed; the new
-  destinations, or none; then the conditional notes. It is what tells a reader how much weight
+  destinations, or none; the steps walked and the unknowns, or none of those kinds; then the
+  conditional notes. It is what tells a reader how much weight
   this review carries. It is posted on every review.
 - **`title`**: the pull request's title, one line, true of the change as it now stands, in the
   commit convention `CLAUDE.md` names or conventional-commit style otherwise. The type comes from
@@ -271,7 +272,7 @@ so, and never reads it as no run. It changes no verdict.
 <output>
 {
   "assessment": "One sentence, under 200 characters, naming what is unresolved: the subjects, not the count.",
-  "howChecked": "Under 100 words, in order: what you ran or read past the diff; the phrases searched and hits read, or no sweep owed; new destinations, or none.",
+  "howChecked": "Under 150 words, in order: what you ran or read past the diff; the phrases searched and hits read, or no sweep owed; new destinations, or none; steps walked and unknowns, or none of those kinds.",
   "title": "feat(scope): one line, true of the change as it now stands",
   "summary": "One sentence on what the change does.\n\n```diff\n caller()\n-  oldStep()\n+  newStep()\n```\n\n- A behaviour change it makes.\n\n**Differs from the issue:** where it departs from the linked issue, and why.",
   "door": "two-way",

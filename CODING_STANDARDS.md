@@ -37,12 +37,13 @@ recovery it prints can run from, and so that what it holds (a credential, a rest
 - **A credential written where it persists**: a file, git config (`actions/checkout` keeps its
   token there unless `persist-credentials: false`), an artifact, a cache, a box's config under
   `/etc/agent-service`. It outlives the step that needed it.
-- **Scripts run as root on someone else's host**: `deploy/box/`, `deploy/host/` and
-  `deploy/unraid/`, and the `sudo` rule `install-box.sh` writes. They run on an adopter's machine,
-  where this repository cannot undo them.
-- **Restart or upgrade sequences across machines**: `upgrade.sh` installs and restarts the worker
-  on the box, then the dispatcher on the host. A failure between the two leaves them on different
-  versions.
+- **Scripts run as root on someone else's host**: everything under `deploy/`
+  (`agent-service.sh`, `lib.sh` and the scripts in `box/`, `host/` and `unraid/`), and the `sudo`
+  rule `install-box.sh` writes. They run on an adopter's machine, where this repository cannot undo
+  them.
+- **Restart or upgrade sequences across machines**: `agent-service.sh upgrade` installs the
+  package on both machines, then restarts the worker on the box, then the dispatcher on the host. A
+  failure between the steps leaves them on different versions.
 - **Long-running processes and their restart policy**: the dispatcher and the worker. A process
   that fails at start is restarted until something bounds it, and a job that crashes its worker is
   dispatched again until something does.

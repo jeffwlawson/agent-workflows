@@ -25,6 +25,34 @@ enforces. A rule a tool can enforce belongs in the tool.
   file) stays unknown, `undefined`, and is reported as unknown. "Could not check" and "checked, and
   it is fine" lead a person to opposite actions.
 
+## Dangerous changes
+
+A change in one of these classes does its harm somewhere a revert does not reach: a host, a
+registry, another repository. Write each step it adds so that a failure there leaves a state the
+recovery it prints can run from, and so that what it holds (a credential, a restart) is bounded.
+
+- **Token and permission scope**: a workflow's or job's `permissions:`, the GitHub App's
+  permissions, a secret handed to a reusable. A wider scope reaches every later step in the job,
+  dependency install scripts included.
+- **A credential written where it persists**: a file, git config (`actions/checkout` keeps its
+  token there unless `persist-credentials: false`), an artifact, a cache, a box's config under
+  `/etc/agent-service`. It outlives the step that needed it.
+- **Scripts run as root on someone else's host**: `deploy/box/`, `deploy/host/` and
+  `deploy/unraid/`, and the `sudo` rule `install-box.sh` writes. They run on an adopter's machine,
+  where this repository cannot undo them.
+- **Restart or upgrade sequences across machines**: `upgrade.sh` installs and restarts the worker
+  on the box, then the dispatcher on the host. A failure between the two leaves them on different
+  versions.
+- **Long-running processes and their restart policy**: the dispatcher and the worker. A process
+  that fails at start is restarted until something bounds it, and a job that crashes its worker is
+  dispatched again until something does.
+- **Release and publish**: `publish.yml`, a tag, the npm package, `shared/pins.ts`. A published
+  version cannot be taken back, and adopters pin it.
+- **Caller workflows** (`agent-issue.yml`, `agent-pr.yml`, `examples/callers/`): read from `main`,
+  so live on merge against the last release
+  ([ADR 0010](./docs/adr/0010-this-repo-runs-its-own-loop-on-the-last-release.md)). An input or
+  secret that release does not declare stops every job in the file, with no log.
+
 ## Runners and commands
 
 - **Runners and commands take no arguments.** Input comes from the environment the workflow step

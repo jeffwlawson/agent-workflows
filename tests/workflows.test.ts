@@ -6958,7 +6958,7 @@ describe("every workflow invokes the runners at a pinned version", () => {
    * point at the callers, which carry the live one.
    *
    * `docs/friction.md` is exempt because it is a dated narrative log — its
-   * `0.1.1` lines are records of what was true that day, and CLAUDE.md forbids
+   * `0.1.1` lines are records of what was true that day, and AGENTS.md forbids
    * editing history into it. So is an eval case's `controls/` (#718): each is
    * real text a grader is checked against, a diff that shipped among them, kept
    * as it was written.

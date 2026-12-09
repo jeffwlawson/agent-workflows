@@ -1156,7 +1156,7 @@ someone who cannot write, it starts nothing. The scan answers it as it answers e
 so one left on through a restart runs again.
 
 **The verify command** is the repository variable `AGENT_VERIFY`, beside `AGENT_SETUP`: a script,
-the command the repository's `CLAUDE.md` names as its gate, say `npm run verify`, set by an admin
+the command the repository's `CLAUDE.md` or `AGENTS.md` names as its gate, say `npm run verify`, set by an admin
 (`gh variable set AGENT_VERIFY --body "npm run verify"`) and handed to the sandbox's shell
 through the environment as written, exactly as `AGENT_SETUP` is. Only the setup check reads it.
 

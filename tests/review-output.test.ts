@@ -3787,6 +3787,67 @@ describe("the review brief asks what text sent somewhere new can carry", () => {
 });
 
 /**
+ * A failure path nobody walked (#612): a checkout token left in `.git/config`
+ * once the job could push (#572), a worker restart whose failure still
+ * restarted the dispatcher, with a recovery the box could not run (#577), and
+ * a job re-dispatched into a crash on every restart (#596). The review approved
+ * each; nothing asked it to walk the steps.
+ *
+ * Held to item 9 exactly, from its number to the next heading, the way items 6
+ * and 7 are held.
+ */
+describe("the review brief walks every failure path of a change that can leave a bad state", () => {
+  const PROMPT = fs.readFileSync(path.join("review", "prompt.md"), "utf8");
+  const plain = (text: string): string => text.replace(/[*_]/g, "").replace(/\s+/g, " ");
+  const item9 = (): string => plain(PROMPT).match(/ 9\. .*?(?= # )/s)?.[0] ?? "";
+
+  it("applies to the four kinds of change, and to a class the repository names as dangerous", () => {
+    expect(item9()).toMatch(/multi-step operation where failing partway leaves partial or mismatched state/i);
+    expect(item9()).toMatch(/action that cannot be undone once it runs/i);
+    expect(item9()).toMatch(/permission or credential it grants or leaves in place/i);
+    expect(item9()).toMatch(/long-running process starts, restarts, or retries or re-dispatches work after a failure/i);
+    expect(item9()).toMatch(/class the repository's `CODINGSTANDARDS\.md` or `CLAUDE\.md` names as dangerous/);
+  });
+
+  it("asks, for each step, the four questions", () => {
+    expect(item9()).toMatch(/each step the change adds or changes/i);
+    expect(item9()).toMatch(/what state does a failure at that step leave/i);
+    expect(item9()).toMatch(/recovery the change prints or documents be run from that state/i);
+    expect(item9()).toMatch(/what can a permission or credential it adds or leaves in place now reach/i);
+    expect(item9()).toMatch(/what restarts a process that fails at start or keeps failing, and what bounds it/i);
+  });
+
+  it("makes a gap the code shows a fix-before-merge finding at the step, the class reported in one round", () => {
+    expect(item9()).toMatch(/gap the code shows is a fix-before-merge finding/i);
+    expect(item9()).toMatch(/anchored at the step/i);
+    expect(item9()).toMatch(/one round, as item 5 asks/i);
+  });
+
+  it("records a state the code does not settle as unknown, neither raised nor passed", () => {
+    expect(item9()).toMatch(/does not settle is recorded as unknown/i);
+    expect(item9()).toMatch(/not raised as a finding and not passed/i);
+  });
+
+  it("asks only one clause of a change of none of these kinds", () => {
+    expect(item9()).toMatch(/none of these kinds.*?owes one clause saying so/i);
+  });
+
+  it("on a verification pass walks the steps the new commits add or change, and those their edits affect", () => {
+    expect(item9()).toMatch(/verification pass walks the steps its new commits add or change/i);
+    expect(item9()).toMatch(/failure or recovery state those edits affect/i);
+    expect(item9()).toMatch(/previously missed/i);
+  });
+
+  it("adds no rehearsal: the scratch-directory exception stays item 4's", () => {
+    expect(item9()).not.toMatch(/scratch|mktemp/i);
+  });
+
+  it("points at howChecked only parenthetically", () => {
+    expect(item9()).toContain("(`howChecked` records");
+  });
+});
+
+/**
  * The other direction of the spec, and the basis of each finding (#614). Item
  * 1 asked only whether the change does what the issue asked; nothing asked
  * what the diff adds that nobody asked for, which the maintainer's pre-merge
@@ -4274,7 +4335,7 @@ describe("the review brief opens with its steps and a completion bar", () => {
 
   it("orders the work: read, rule on every id, work the items, write the fields", () => {
     const text = steps();
-    const order = [/ 1\. Read the domain model THE BASE BRANCH'S RULES names/, / 2\. Rule on every id/, / 3\. Work the eight items/, / 4\. Write the fields/];
+    const order = [/ 1\. Read the domain model THE BASE BRANCH'S RULES names/, / 2\. Rule on every id/, / 3\. Work the nine items/, / 4\. Write the fields/];
     const at = order.map((re) => text.search(re));
 
     expect(at.every((i) => i >= 0), String(at)).toBe(true);
@@ -4324,12 +4385,13 @@ describe("the review brief asks for howChecked once, as one ordered contract", (
   const plain = (text: string): string => text.replace(/[*_]/g, "").replace(/\s+/g, " ");
   const contract = (): string => plain(PROMPT).match(/- `howChecked`:.*?(?= - `title`)/s)?.[0] ?? "";
 
-  it("states its parts in order: what was run, the sweep, the destinations, then the conditional ones", () => {
+  it("states its parts in order: what was run, the sweep, the destinations, the steps walked, then the conditional ones", () => {
     const text = contract();
     const order = [
       /what you ran or read past the diff/i,
       /the phrases you searched for and how many hits you read/i,
       /the new destinations you found, or that there were none/i,
+      /the steps you walked and the states you could not settle, or that the change is of none of these kinds/i,
       /only where it applies/i,
     ];
     const at = order.map((re) => text.search(re));
@@ -4349,9 +4411,18 @@ describe("the review brief asks for howChecked once, as one ordered contract", (
   });
 
   it("states its length bound once, in the contract", () => {
-    expect(contract()).toMatch(/100 words/);
-    expect(plain(PROMPT).match(/100 words/g)).toHaveLength(1);
+    expect(contract()).toMatch(/150 words/);
+    expect(plain(PROMPT).match(/150 words/g)).toHaveLength(1);
     expect(PROMPT).not.toMatch(/within its limit/);
+  });
+
+  it("holds the same 150-word bound in the code and the extraction brief", () => {
+    const EXTRACTION = plain(fs.readFileSync(path.join("review", "extraction.md"), "utf8"));
+
+    expect(MAX_HOW_CHECKED_WORDS).toBe(150);
+    expect(EXTRACTION).toMatch(/- `howChecked`: under 150 words/);
+    expect(EXTRACTION).toMatch(/"howChecked": "Under 150 words/);
+    expect(EXTRACTION).not.toMatch(/100 words/);
   });
 
   it("is asked for nowhere else: every other mention points at it", () => {

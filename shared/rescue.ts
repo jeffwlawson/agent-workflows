@@ -139,8 +139,8 @@ export const resumeSection = (resume: Resume, branch: string): string =>
           "`HEAD`, on top of the branch as described below.",
         "",
         "**They are unverified.** Nothing checked them after they were made, and the run that made " +
-          "them may have stopped partway through a change. Run the verify command `CLAUDE.md` names " +
-          "before going further, read what they did, and carry on from there: fix what is broken, " +
+          "them may have stopped partway through a change. Run the verify command your project " +
+          "instructions name before going further, read what they did, and carry on from there: fix what is broken, " +
           "finish what is unfinished, and do not redo what is already done.",
         "",
       ].join("\n");

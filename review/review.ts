@@ -497,7 +497,7 @@ try {
     `Minor findings recorded by earlier reviews and carried: ${dedupeFollowUps(carried.flatMap((e) => e.minor ?? []), new Set()).length}; fix threshold ${THRESHOLD}.`,
   );
 
-  // The base branch's `REVIEW.md`, and each `CLAUDE.md` this pull request
+  // The base branch's `REVIEW.md`, and each `CLAUDE.md` or `AGENTS.md` (#960) this pull request
   // changes as the base has it (#889), read from the base's remote-tracking
   // ref and never from the checkout, which is the pull request's. Where that
   // cannot be read the review is told so, and nothing stands in for it.

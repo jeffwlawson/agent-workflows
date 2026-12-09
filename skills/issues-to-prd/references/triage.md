@@ -8,7 +8,7 @@ Clean context per issue. Send all of them in one message. Each gets this brief, 
 
 > Triage `<owner>/<repo>#<n>` into a draft Agent Brief. Post nothing to GitHub: no comment, label or edit.
 >
-> 1. Read the issue and its comments. Read the code at a clean, freshly fetched `origin/main` (a new worktree, not a working copy), the repo's `CLAUDE.md`, and the rules files SKILL.md names, from wherever SKILL.md says to read them.
+> 1. Read the issue and its comments. Read the code at a clean, freshly fetched `origin/main` (a new worktree, not a working copy), the repo's `CLAUDE.md` or `AGENTS.md`, and the rules files SKILL.md names, from wherever SKILL.md says to read them.
 > 2. Verify the issue's claim against the code: reproduce it, or find the lines that make it true or false.
 > 3. Check overlap as `issue-tracker.md`'s *Before a brief* says: open issues, `ready-for-agent` issues, issues being built, open PRs and their diffs, PRDs, and commits since the issue was written.
 > 4. Check each acceptance criterion can fail, as `issue-tracker.md`'s *Criteria as behaviour* says: name the observation that would show it false, and confirm that observation holds at the clean, freshly fetched `origin/main` from step 1. List the criteria that grade nothing: already true there, satisfiable only by another ticket, or a restatement of the request. A guard (true there on purpose, such as "the verify command passes") is not one of them; mark it as a guard in the draft instead.

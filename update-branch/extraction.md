@@ -9,7 +9,7 @@ Do not use em dashes in anything you write; use a comma, colon, semicolon, paren
 
 Name the branch that was **actually** merged (this PR's base, which is frequently not the
 repository's default branch) and name the verify command you **actually** ran, the one
-`CLAUDE.md` gives. This file is not templated (the extraction run gets no prompt arguments), so
+your project instructions give. This file is not templated (the extraction run gets no prompt arguments), so
 both the branch and the command below are stand-ins, never the answer.
 
 ```json

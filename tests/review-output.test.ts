@@ -3806,7 +3806,7 @@ describe("the review brief walks every failure path of a change that can leave a
     expect(item9()).toMatch(/action that cannot be undone once it runs/i);
     expect(item9()).toMatch(/permission or credential it grants or leaves in place/i);
     expect(item9()).toMatch(/long-running process starts, restarts, or retries or re-dispatches work after a failure/i);
-    expect(item9()).toMatch(/class the repository's `CODINGSTANDARDS\.md` or `CLAUDE\.md` names as dangerous/);
+    expect(item9()).toMatch(/class the repository's `CODINGSTANDARDS\.md` or project instructions name as dangerous/);
   });
 
   it("asks, for each step, the four questions", () => {
@@ -3883,7 +3883,7 @@ describe("the review brief checks what nothing asked for, and each finding's bas
 
     expect(quoting).toMatch(/in the finding.s own text/i);
     expect(quoting).toMatch(/a criterion id/i);
-    expect(quoting).toMatch(/a rule in `CLAUDE\.md`, `CODINGSTANDARDS\.md` or `GLOSSARY\.md`/);
+    expect(quoting).toMatch(/a rule in your project instructions, `CODINGSTANDARDS\.md` or `GLOSSARY\.md`/);
     expect(quoting).toMatch(/a check result/i);
     expect(quoting).toMatch(/a concrete input that fails/i);
     expect(quoting).toMatch(/for a risk that no criterion or rule covers, a described way the change fails or can be abused/i);

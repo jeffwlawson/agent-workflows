@@ -135,7 +135,7 @@ export const fleetFindings = ({ callers, facts, verify }: FleetFacts, packageNam
         `The repository variable \`${VERIFY_VARIABLE}\` is ${verify === "" ? "empty" : "unset"}. Only the setup check, ` +
         `\`${SETUP_CHECK_LABEL}\`, reads it, and without it a check stops after the setup and runs no verify command.`,
       fix:
-        `Set \`${VERIFY_VARIABLE}\` to the verify command the repository's \`CLAUDE.md\` names ` +
+        `Set \`${VERIFY_VARIABLE}\` to the verify command the repository's \`CLAUDE.md\` or \`AGENTS.md\` names ` +
         `(docs/deploying-the-service.md#the-setup-check).`,
     });
   }

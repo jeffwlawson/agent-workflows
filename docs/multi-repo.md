@@ -192,8 +192,8 @@ as an ordinary user picks up system installs on its own, or needs a setting to.
 Both #818 and #346 failed on the first real run, with `doctor` clean, because nothing ran the
 repository's setup before then. A **setup check** closes that: a job kind the dispatcher can start
 (from a label on an issue, or from the fleet check) that, on the default branch and in the sandbox,
-installs the toolchain, runs `AGENT_SETUP`, runs the verify command `CLAUDE.md` names, and posts what
-happened: the step that failed and the end of its output. It starts no agent, so it costs no usage.
+installs the toolchain, runs `AGENT_SETUP`, runs the verify command the project instructions name,
+and posts what happened: the step that failed and the end of its output. It starts no agent, so it costs no usage.
 Run for every repository after an upgrade, it is also the fleet's smoke test (2.3).
 
 #346's other parts still stand for Actions: `doctor` checking the toolchain inputs against the

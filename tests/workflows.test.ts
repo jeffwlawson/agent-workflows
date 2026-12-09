@@ -8514,7 +8514,7 @@ describe("every gh call reaches argv, never a shell", () => {
  * in it may name this repo's toolchain.
  *
  * The seam that replaces both already exists and is load-bearing: every prompt
- * reads `GLOSSARY.md` first and already has `CLAUDE.md` in its context (#638),
+ * reads `GLOSSARY.md` first and already has the project instructions in its context (#638),
  * so what is specific to a repo lives with the adopter rather than with the
  * template. The prompts point at those two files; the files answer.
  *
@@ -8574,7 +8574,7 @@ describe(".sandcastle names no repo of its own", () => {
    * `update-branch/extraction.md` — whose output *is* the comment posted to the
    * PR — would receive one literal, the same trap the base-ref checks above
    * record. The placeholder is therefore the pointer the prompts already carry:
-   * `CLAUDE.md` names the command and the prompt names `CLAUDE.md`, which is what
+   * the project instructions name the command and the prompt points at them, which is what
    * `docs/ADOPTING.md` §6 asks an adopter to write down anyway.
    */
   it.each(sandcastleFiles)("%s: points at the gate rather than naming it", (file: string) => {

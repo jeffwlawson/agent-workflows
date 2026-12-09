@@ -29,10 +29,10 @@ Read `GLOSSARY.md` before changing code, and reason from it, not from what the c
 In `GLOSSARY.md`, read the `## Glossary` at the top first, then only the sections below it that
 the change touches; where it has no glossary, read it whole.
 
-`CLAUDE.md` is already in your context; do not read it again. It is the rules to follow: the
-commands, the conventions, and the contract anything you add here has to satisfy, including any
-step-by-step it gives for the kind of change this slice asks for. Follow it there rather than from
-memory: it is the copy that is kept current.
+Your project instructions are already in your context; do not read them again. They are the rules
+to follow: the commands, the conventions, and the contract anything you add here has to satisfy,
+including any step-by-step they give for the kind of change this slice asks for. Follow them there
+rather than from memory: they are the copy that is kept current.
 
 Then read what the earlier slices already did: `git log {{BASE_REF}}..HEAD` and
 `git diff {{BASE_REF}}...HEAD`.
@@ -75,7 +75,7 @@ tests. Where the named seam does not exist in the code, or cannot observe a crit
 nearest seam too and say so in the commit message; carry on with the run either way.
 
 While iterating, run the test files that cover your change, not the whole suite. Run the verify
-command `CLAUDE.md` names before committing. It must pass. It covers the earlier slices too, so a
+command your project instructions name before committing. It must pass. It covers the earlier slices too, so a
 failure may be yours or may be an interaction with what is already on the branch; read the failure
 before assuming which.
 
@@ -92,7 +92,7 @@ catch now costs one edit; one the review catches costs a round.
 
 Make one or more commits on `{{BRANCH}}` with conventional commit messages. Name the slice, not
 the PRD: `feat: ... (#{{SUB_NUMBER}})`.
-Commit as soon as the work first passes the verify command `CLAUDE.md` names, and make later changes
+Commit as soon as the work first passes the verify command your project instructions name, and make later changes
 as further commits. A run can be stopped at its time limit, and only committed work survives that.
 A later commit is a change after that pass, so run the verify command again before making it.
 

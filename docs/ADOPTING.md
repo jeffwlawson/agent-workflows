@@ -595,7 +595,7 @@ can fail there, and `doctor` cannot see the box it runs on. A setup check finds 
 does, and costs no usage, since it starts no agent:
 
 1. Set the repository variable `AGENT_SETUP` to the repository's install, and `AGENT_VERIFY` to
-   the command that checks it, the one your `CLAUDE.md` names (`gh variable set AGENT_VERIFY --body
+   the command that checks it, the one your `CLAUDE.md` or `AGENTS.md` names (`gh variable set AGENT_VERIFY --body
    "npm run verify"`). Both are shell scripts handed to the sandbox's shell as you wrote them.
 2. Add `agent:setup-check` to any open issue
    ([deploying-the-service.md](./deploying-the-service.md#the-setup-check)). On the repository's default branch, in the sandbox a
@@ -1355,8 +1355,8 @@ title nor the summary, unless the PRD has one slice and so no final review.
 
 The review writes the summary block and the title. The summary says what the change does, what
 behaviour it changes (breaking changes marked), and where it departs from the linked issue and why.
-It does not retell the issue. The title is one line, in the commit convention your `CLAUDE.md`
-names, or conventional-commit style if it names none. Both are rewritten by any review that follows
+It does not retell the issue. The title is one line, in the commit convention your project
+instructions (`CLAUDE.md` or `AGENTS.md`) name, or conventional-commit style if it names none. Both are rewritten by any review that follows
 a push (the first build, a fix round, your own push, a conflict resolution) and left alone by a
 review with nothing pushed since.
 
@@ -2116,7 +2116,7 @@ next person does not go looking for it.
 |---|---|---|
 | Default branch is `main` | `default-branch`, on every caller that takes inputs | It means two different things by event, and both are right. On `review`, `fix` and `update-branch` the base comes from the pull request (jeffwlawson/winget-manifest-lint#71, jeffwlawson/winget-manifest-lint#100) and this is only the fallback for an event carrying none — which never happens on a real PR, but degrades *silently* when it does. On the two `implement` workflows there is no event field to read: an `issues` event says nothing about branches, so this **is** the branch they cut from and open the PR against. It reaches the runners as `BASE_REF` too, so the prompts name a branch that exists (jeffwlawson/winget-manifest-lint#98) — `implement/implement.ts` used to count commits against a literal `main`, which was the one site here that *hard-errored* rather than misbehaving quietly |
 | `npm ci` and `.nvmrc` | `setup` and `node-version-file`, on the same set | the whole toolchain assumption, and both are skippable: pass `''` and a repo whose toolchain is not Node still gets the loop, running on the Node the runner package requires. **A `mise.toml` (or `.mise.toml`) at the repository's root now works on both orchestrators**: on Actions every reusable that runs `setup` installs what it asks for with `jdx/mise-action`, at the box's mise version, before `setup`, and skips the `node-version-file` step where it did; the service installs from the same file. So a Python repository writes `[tools]`, say `python = "3.12"`, beside its own `setup`. `node-version-file: ''` is still the way to skip the Node step in a repository without one. The filing caller is outside this row rather than exempt from it — it declares no inputs, because it checks nothing out and has no toolchain to configure. Only `npm install -g @anthropic-ai/claude-code` is unconditional, and that is the agent's own runtime rather than yours |
-| The gate command (`npm run verify` here) | not an input, and not a coupling | each prompt says to run "the verify command `CLAUDE.md` names", so writing your gate down once in `CLAUDE.md` (§6) is the whole of it. It cannot become an input: `runWithExtraction` drops prompt arguments before the extraction pass, so a placeholder would reach one prompt literal |
+| The gate command (`npm run verify` here) | not an input, and not a coupling | each prompt says to run "the verify command your project instructions name", so writing your gate down once in your `CLAUDE.md` (or the `AGENTS.md` it imports, §6) is the whole of it. It cannot become an input: `runWithExtraction` drops prompt arguments before the extraction pass, so a placeholder would reach one prompt literal |
 | `GLOSSARY.md` and `CLAUDE.md` exist | still yours to write | see §6. This is the coupling the others turned into — a de-domained prompt makes it total rather than partial |
 | Project domain | **not a coupling** (jeffwlawson/winget-manifest-lint#95) | the prompts name no domain of their own. A test walks every prompt and runner file and fails on any adopting repo's vocabulary, so it stays that way |
 | Sub-issues are created blockers-first | **not an input, by design** | `agent-implement-prd` walks sub-issues in **API order**, so whatever publishes them owns the topological sort. It reads the "blocked by" links once, before the first slice, and refuses a list whose order contradicts them, or a sub-issue blocked from outside the PRD, naming the links to fix; it never reorders. The publishing side is `docs/agents/ticket-shape.md` — including the repair, which reorders the parent's list rather than recreating the slice |
@@ -2163,6 +2163,16 @@ inside your architecture and one that invents a new one per issue.
   `CONTEXT.md` and no `GLOSSARY.md`.
 - **`CLAUDE.md`** — commands and conventions. Most importantly the **one command that gates
   everything** (`npm run verify` here). CI runs exactly it; the agent is told to run exactly it.
+  The prompts call this file "your project instructions" and name no file for it (#960).
+
+  **To use the agent-neutral name `AGENTS.md`**, put the content there and make `CLAUDE.md` the
+  one line `@AGENTS.md`. Do not just rename the file: Claude Code reads `AGENTS.md` natively only
+  where no `CLAUDE.md` exists, and its docs do not confirm that for headless runs (`claude -p`,
+  the Agent SDK), which is how the loop runs agents, so a renamed file may leave the agent without
+  its instructions. The one-line import loads it everywhere. The review's base-branch guard (#889)
+  recognises `AGENTS.md` and `CLAUDE.md` alike, at any depth, and follows the `@` imports and
+  symbolic links in either, so a pull request editing your `AGENTS.md` is reviewed against the
+  base branch's copy. A symbolic link `CLAUDE.md` → `AGENTS.md` works too.
 - **`REVIEW.md`** (optional): review rules of your own, at the root. The review reads it from the
   base branch, never from the pull request, so a pull request cannot write its own rules (#889).
   It says how the review behaves: what counts as a finding, how severe, what to skip.
@@ -2171,14 +2181,14 @@ inside your architecture and one that invents a new one per issue.
   review reads it from the base branch, as it reads `REVIEW.md`, and may rest a finding on one of
   its rules (#941). It is read as plain text: a link or `@` import inside it is not followed. The
   loop does not create it and implement and fix do not read it; a writer reads it only where your
-  `CLAUDE.md` says to, so add a line such as "read `CODING_STANDARDS.md` while writing code" if
+  project instructions (`CLAUDE.md` or `AGENTS.md`) say to, so add a line such as "read `CODING_STANDARDS.md` while writing code" if
   you want that, knowing the file then costs context on every run. Matt Pocock's `retro` skill
   proposes and grows it, and is its one writer; no skill of the loop's edits it, and none edits
   `REVIEW.md`.
 
-These files are instructions to an agent, so edit them as such. A line in your `CLAUDE.md` does
-that: "Editing `CLAUDE.md`, `CODING_STANDARDS.md`, `REVIEW.md` or the glossary: load
-`writing-for-agents` first." The skill does not trigger on those files by itself.
+These files are instructions to an agent, so edit them as such. A line in your project instructions
+does that: "Editing `CLAUDE.md`, `AGENTS.md`, `CODING_STANDARDS.md`, `REVIEW.md` or the glossary:
+load `writing-for-agents` first." The skill does not trigger on those files by itself.
 
 ---
 
@@ -2308,7 +2318,7 @@ write reaches a control any more — only the working tree the agent reads, belo
 What is still PR-head-controlled is your `GLOSSARY.md` and `CLAUDE.md`: an agent on an old branch
 applies superseded *conventions*. That is a weaker failure than running the wrong code, and the
 remedy is the same — refresh in-flight agent PRs with `agent:update-branch`.
-The review narrows this (#889): where a pull request changes a `CLAUDE.md`, it is handed each one
+The review narrows this (#889): where a pull request changes a `CLAUDE.md` or `AGENTS.md` (#960), it is handed each one
 as the base branch has it, and told the base's take precedence over the pull request's edits; and
 since #959 it reads `GLOSSARY.md` from the base branch too, leaving it PR-head-controlled for the
 writers only.

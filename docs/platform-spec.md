@@ -48,7 +48,7 @@ facts read twice, and a test holds them equal, so they are not a copy that can d
 - that the binding words appear only in bold, and never in an orchestrator block.
 
 Everything else here is held by convention: the conventions in
-[`CLAUDE.md`](../CLAUDE.md) that name this spec, and review. That includes all of §3 and §4: the
+[`AGENTS.md`](../AGENTS.md) that name this spec, and review. That includes all of §3 and §4: the
 safety outcomes, and the record strings, which YAML steps write as well as TypeScript, with no one
 call shape a test could read. A default, a meaning, or what an
 orchestrator does with a result is prose, and nothing compares it with the code.
@@ -682,7 +682,7 @@ it on every bump.
 A runner gaining an input is red in this repository's build until three things land together: its
 declaration in `shared/contract.ts`, its row in the runner's `### Inputs` table here, and, where it
 is required, the reusable's `env:` setting it. Where the reusable needs a new caller input or
-secret to set it, the two-step caller rule in `CLAUDE.md` applies: the reusable is released first,
+secret to set it, the two-step caller rule in `AGENTS.md` applies: the reusable is released first,
 and this repository's own caller follows.
 
 `doctor` checks that every caller is pinned to a tag or a SHA, and reports how many releases each

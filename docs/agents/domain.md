@@ -35,8 +35,8 @@ This repo predates `docs/adr/`, and a large amount of settled reasoning is alrea
 outside it. Read these before proposing that something is undecided:
 
 - **`CODING_STANDARDS.md`** — the judgement calls for writing and reviewing code, which
-  `CLAUDE.md` points to.
-- **`CLAUDE.md`** — commands, conventions, and a pointer per kind of change to the file that holds
+  [`AGENTS.md`](../../AGENTS.md) points to.
+- **[`AGENTS.md`](../../AGENTS.md)** (loaded through `CLAUDE.md`, the one line `@AGENTS.md`) — commands, conventions, and a pointer per kind of change to the file that holds
   its steps: the release mechanics are in [`releasing.md`](./releasing.md), and the *"This repo
   runs its own loop, on the last release"* decision is
   [ADR 0010](../adr/0010-this-repo-runs-its-own-loop-on-the-last-release.md).
@@ -60,7 +60,8 @@ prose into one; a decision written in two places is a decision that can disagree
 ```
 /
 ├── GLOSSARY.md
-├── CLAUDE.md
+├── AGENTS.md           ← the project instructions
+├── CLAUDE.md           ← the one line @AGENTS.md
 ├── CODING_STANDARDS.md
 ├── docs/
 │   ├── adr/            ← created lazily by /domain-modeling
@@ -92,7 +93,7 @@ language the project doesn't use (reconsider) or there's a real gap (note it for
 ## One vocabulary rule that runs the other way
 
 **Prompts name no domain.** A runner's `prompt.md` must not use any consuming repo's vocabulary,
-and must never name the gate command directly — say "the verify command `CLAUDE.md` names". A test
+and must never name the gate command directly — say "the verify command your project instructions name", never `CLAUDE.md` or `AGENTS.md`. A test
 enforces both over the runner surface.
 
 So the glossary rule above applies to *your* output — issues, proposals, tests, commit messages —

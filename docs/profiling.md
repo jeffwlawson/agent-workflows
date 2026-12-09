@@ -83,8 +83,8 @@ line counts describe the work of several runs.
 
 ## 4. Timing the gate separately
 
-The verify command `CLAUDE.md` names is run by the agent, usually more than once, and its time is
-part of the agent's. Time it on its own as well, so a slow gate is not mistaken for a slow agent:
+The verify command the project instructions name is run by the agent, usually more than once, and
+its time is part of the agent's. Time it on its own as well, so a slow gate is not mistaken for a slow agent:
 
 - **per file**, from CI's test step on the same commit: the test runner's default reporter prints
   each test file with its duration. That is the gate's cost outside the agent, on a runner of the

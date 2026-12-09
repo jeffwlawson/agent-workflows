@@ -2,7 +2,7 @@
 
 ## Checkpoint 3: cut a release
 
-Only where the repo's `CLAUDE.md` (or the release doc it points to) says how, and in exactly its steps. Prepare first, then ask once:
+Only where the repo's `CLAUDE.md` or `AGENTS.md` (or the release doc it points to) says how, and in exactly its steps. Prepare first, then ask once:
 
 - **What merged since the last tag**: `git log --oneline <last-tag>..origin/<default>`, and each commit's adopter-facing trailer where the repo uses one.
 - **The *After merge, by a human* items** of those merges, done or not.

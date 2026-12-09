@@ -98,8 +98,10 @@ invents an architecture per issue.
   that name only: a repository still on the old name, `CONTEXT.md`, runs
   `git mv CONTEXT.md GLOSSARY.md`, and `doctor` reports one that has not.
 - **`CLAUDE.md`** — the commands and the conventions, and above all the **one command that gates
-  everything**. Every prompt tells the agent to run "the verify command `CLAUDE.md` names", so
-  writing yours down there once is the whole of the coupling. Your CI should run exactly it.
+  everything**. Every prompt tells the agent to run "the verify command your project instructions
+  name", so writing yours down there once is the whole of the coupling. To keep them under the
+  agent-neutral name, put them in `AGENTS.md` and make `CLAUDE.md` the one line `@AGENTS.md`
+  (`docs/ADOPTING.md` §6 says why a bare rename is not enough). Your CI should run exactly it.
 
 If this repository already has them, read them as an agent would and fill the gaps rather than
 starting over.

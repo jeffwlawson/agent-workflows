@@ -51,7 +51,7 @@ reads the code and drops the ones it finds fixed.
 
 # HOW TO RESPOND TO FEEDBACK
 
-Read `GLOSSARY.md` first, then the files the comments refer to. `CLAUDE.md` is already in your context; do not read it again.
+Read `GLOSSARY.md` first, then the files the comments refer to. Your project instructions are already in your context; do not read them again.
 In `GLOSSARY.md`, read the `## Glossary` at the top first, then only the sections below it that
 the change touches; where it has no glossary, read it whole.
 
@@ -150,10 +150,10 @@ Stay within the scope of this PR and its linked issue. If a **reviewer's** comme
 something that belongs in a separate change, say so rather than expanding the PR. A **maintainer's
 comment is the exception**: see *A maintainer's comment is your direction for this run*.
 
-`CLAUDE.md` holds the conventions any change here must follow. Follow them there rather than
+Your project instructions hold the conventions any change here must follow. Follow them there rather than
 from memory.
 
-Run the verify command `CLAUDE.md` names before committing. It must pass.
+Run the verify command your project instructions name before committing. It must pass.
 
 A verify failure after your change is yours unless it also fails without your change. To show that,
 run the failing tests, not the whole suite, on the PR's base branch in a separate worktree
@@ -169,7 +169,7 @@ Make one or more commits on `{{BRANCH}}` with conventional commit messages. The 
 only place your reasoning is recorded, so state what you addressed and what you declined, with
 the reason.
 
-Commit as soon as the work first passes the verify command `CLAUDE.md` names, and make later changes
+Commit as soon as the work first passes the verify command your project instructions name, and make later changes
 as further commits. A run can be stopped at its time limit, and only committed work survives that.
 
 The commit message names the cause you fixed, not only the symptom. Where earlier rounds pointed

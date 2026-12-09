@@ -1,6 +1,6 @@
 # Briefs
 
-Every question to the maintainer is a **brief**: prepared before it is asked, asked once, and short enough to answer from a phone. The shape is the repo's `CLAUDE.md` *Asking me to decide*, where it has one:
+Every question to the maintainer is a **brief**: prepared before it is asked, asked once, and short enough to answer from a phone. The shape is the *Asking me to decide* section of the repo's `CLAUDE.md` or `AGENTS.md`, where it has one:
 
 1. **The stake**, one sentence: what changes depending on the answer.
 2. **The question**, sentence two.

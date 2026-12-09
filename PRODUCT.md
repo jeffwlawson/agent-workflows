@@ -67,7 +67,7 @@ glance: does anything need me, what is running, what is next, and what just fini
   ended jobs in memory only, so history is partial and resets when the service restarts. Per-step
   durations are not recorded yet (#893).
 - Runners and commands take no arguments; a failure always writes a reason a human can act on
-  (`CLAUDE.md`).
+  ([`AGENTS.md`](./AGENTS.md)).
 - Open decisions: a search on the board (#892); per-step durations (#893).
 
 ## Brand Commitments

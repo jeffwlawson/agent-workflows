@@ -529,6 +529,7 @@ describe("recordFollowUps", () => {
       carried: false,
       resolved: [],
       resolvedNow: [],
+      narrowedNow: 0,
     });
   });
 
@@ -579,6 +580,46 @@ describe("recordFollowUps on a PRD PR", () => {
 
     expect(list.map((f) => f.title)).toEqual(["fu-moved001", "fu-rest0001", "new"]);
     expect(prefix).toBe(1);
+  });
+
+  /**
+   * A round that narrowed an entry wrote the newer copy (#932): the round
+   * after carries that one, at the place the entry was first recorded, rather
+   * than the first round's stale location and text.
+   */
+  it("carries the newest copy of an entry an earlier round narrowed, in its first place", () => {
+    const round1 = { moved: [], rest: [entry("fu-aaaaaaa1"), entry("fu-aaaaaaa2")] };
+    const narrowed = entry("fu-aaaaaaa1", { title: "what is left", location: "src/left.ts:3", body: "what is left", narrowed: true });
+    const round2 = { moved: [], rest: [entry("fu-aaaaaaa2"), narrowed] };
+    const { followUps: list } = recordFollowUps([], [followUp({ title: "new" })], [], {
+      cap: followUpsCap(2),
+      carried: [round1, round2],
+      nextId: counter(),
+    });
+
+    expect(list.map((f) => f.id)).toEqual(["fu-aaaaaaa1", "fu-aaaaaaa2", "fu-new00001"]);
+    expect(list[0]).toEqual(narrowed);
+  });
+
+  it("narrows an out-of-scope follow-up a PRD PR carried, and lists it narrowed under Follow-ups", () => {
+    const recorded = recordFollowUps([], [], [], {
+      carried: [{ moved: [], rest: [entry("fu-aaaaaaa1", { severity: "high" })] }],
+      rulings: [{ id: "fu-aaaaaaa1", status: "narrowed", location: "src/left.ts:3", text: "Only the retry path still swallows the error." }],
+    });
+
+    expect(recorded.followUps).toEqual([
+      {
+        title: "Only the retry path still swallows the error.",
+        location: "src/left.ts:3",
+        body: "Only the retry path still swallows the error.",
+        severity: "high",
+        id: "fu-aaaaaaa1",
+        narrowed: true,
+      },
+    ]);
+    const visible = renderFollowUpsBlock(recorded.followUps, recorded.dropped, recorded.moved, recorded.cap, recorded.carried);
+    expect(visible).toContain("**Only the retry path still swallows the error.** · `src/left.ts:3` *narrowed*");
+    expect(parseFollowUpsBlock(visible)?.followUps[0]?.narrowed).toBe(true);
   });
 
   it("de-duplicates an entry from before ids only where it is the same entry byte for byte", () => {
@@ -780,7 +821,31 @@ describe("reviewOutputSchema followUpRulings", () => {
 
   it("refuses a resolution with no reason, and a status it does not know", () => {
     expect(() => parse({ followUpRulings: [{ id: "fu-00000002", status: "resolved" }] })).toThrow(/resolved follow-up reason/);
-    expect(() => parse({ followUpRulings: [{ id: "fu-00000002", status: "fixed" }] })).toThrow(/"open" or "resolved"/);
+    expect(() => parse({ followUpRulings: [{ id: "fu-00000002", status: "fixed" }] })).toThrow(/"open", "narrowed" or "resolved"/);
+  });
+
+  it("reads a narrowed ruling with its location and text, trimmed (#932)", () => {
+    const out = parse({
+      followUpRulings: [{ id: "fu-00000003", status: "narrowed", location: " src/a.ts:4 ", text: " Still says side branch. " }],
+    });
+
+    expect(out.followUpRulings).toEqual([{ id: "fu-00000003", status: "narrowed", location: "src/a.ts:4", text: "Still says side branch." }]);
+  });
+
+  it.each([
+    ["no location", { text: "left" }, /narrowed follow-up location/],
+    ["a blank location", { location: "  ", text: "left" }, /narrowed follow-up location must be a non-empty string/],
+    ["no text", { location: "src/a.ts" }, /narrowed follow-up text/],
+    ["a blank text", { location: "src/a.ts", text: "" }, /narrowed follow-up text must be a non-empty string/],
+    ["a text that is not a string", { location: "src/a.ts", text: 3 }, /narrowed follow-up text/],
+  ])("refuses a narrowing with %s, as a resolution with no reason is refused", (_case, fields, message) => {
+    expect(() => parse({ followUpRulings: [{ id: "fu-00000003", status: "narrowed", ...fields }] })).toThrow(message);
+  });
+
+  it("never reads a narrowed flag off a model's own follow-up", () => {
+    const out = parse({ followUps: [{ title: "t", location: "src/a.ts", body: "b", narrowed: true }] });
+
+    expect(out.followUps[0]).not.toHaveProperty("narrowed");
   });
 
   it("leaves the field out where the review gave none", () => {
@@ -3509,11 +3574,12 @@ describe("the review brief's carried follow-ups", () => {
   const plain = (text: string): string => text.replace(/[*_]/g, "").replace(/\s+/g, " ");
   const carried = (): string => plain(RUNNER.match(/function renderCarriedFollowUps\(.*?\n}\n/s)?.[0] ?? "");
 
-  it("asks for a ruling on each, open or resolved with a reason, and keeps one not ruled on", () => {
+  it("asks for a ruling on each, open, narrowed or resolved, and keeps one not ruled on", () => {
     expect(carried()).toContain("in `followUpRulings`");
     expect(carried()).toMatch(/open: it still holds/);
     expect(carried()).toMatch(/resolved, with a `reason`/);
-    expect(carried()).toMatch(/Rule one resolved only where the code shows it fixed/);
+    expect(carried()).toMatch(/narrowed, with a new `location` and `text`: a commit since it was recorded fixed part of it/);
+    expect(carried()).toMatch(/Rule one narrowed or resolved only where the code at the head you are reviewing shows the fix: not on a reply/);
     expect(carried()).not.toMatch(/say nothing about|safe direction/);
   });
 
@@ -3521,6 +3587,9 @@ describe("the review brief's carried follow-ups", () => {
     expect(EXTRACTION).toContain("## Follow-ups earlier rounds recorded: `followUpRulings`");
     expect(EXTRACTION).toMatch(/"followUpRulings": \[/);
     expect(plain(EXTRACTION)).toMatch(/`resolved`: .*Carries a `reason`/);
+    expect(plain(EXTRACTION)).toMatch(/`narrowed`: a commit since it was recorded fixed part of it.*Carries a `location`.*and a `text`/);
+    expect(EXTRACTION).toMatch(/"status": "narrowed", "location": /);
+    expect(plain(EXTRACTION)).toMatch(/Rule one `narrowed` or `resolved` only where the review read the code at the head it reviewed/);
   });
 
   it("names no domain, and leaves the gate unnamed", () => {
@@ -4678,6 +4747,62 @@ describe("recordFollowUps over minor findings", () => {
     expect(block?.followUps.filter((f) => f.kind === "minor").map((f) => f.id)).toEqual(["fu-b", "fu-c", "fu-new"]);
     expect(block?.resolved).toEqual(["fu-a"]);
     expect(body).toContain("One minor finding an earlier review recorded is resolved at this head, so it is no longer carried and will not be filed:");
+  });
+
+  /**
+   * **A partly fixed finding is narrowed** (#932): the review rules it with
+   * the location and text of what still holds, and the record, the body and
+   * the payload the merge files from carry those in place of the stale ones.
+   */
+  it.each(cases)("on %s, replaces the location and text of one ruled narrowed, keeping its id, severity and kind", (_kind, carried) => {
+    const recorded = recordFollowUps([], [], [], {
+      carried,
+      rulings: [{ id: "fu-a", status: "narrowed", location: "src/left.ts:9", text: "Still says side branch\nin two test names." }],
+    });
+    const narrowed = recorded.minor.find((m) => m.id === "fu-a");
+    expect(narrowed).toEqual({
+      title: "Still says side branch in two test names.",
+      location: "src/left.ts:9",
+      body: "Still says side branch\nin two test names.",
+      severity: "low",
+      id: "fu-a",
+      kind: "minor",
+      narrowed: true,
+    });
+    expect(recorded.minor.map((m) => m.id)).toEqual(["fu-a", "fu-b", "fu-c"]);
+    expect(recorded.resolved).toEqual([]);
+    expect(recorded.narrowedNow).toBe(1);
+
+    const body = renderDecided({
+      verdict: VERDICTS["approval recommended"],
+      output: { findings: [], followUps: [], verified: [] },
+      placed: [],
+      movedToFollowUps: 0,
+      stillOpen: [],
+      resolved: [],
+      followUps: recorded.followUps,
+      minorFindings: recorded.minor,
+      droppedFollowUps: 0,
+    });
+    expect(body).toMatch(/`src\/left\.ts:9`.*Still says side branch in two test names\. \*narrowed\*/);
+    expect(body).not.toContain("src/fu-a.ts:1");
+    const block = parseFollowUpsBlock(body);
+    expect(block?.followUps.find((f) => f.id === "fu-a")).toEqual(narrowed);
+  });
+
+  it("drops a narrowing on an id it was not handed, with a warning", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const recorded = recordFollowUps([], [], [], {
+        carried: [{ minor: [minor("fu-a")], moved: [], rest: [] }],
+        rulings: [{ id: "fu-zz", status: "narrowed", location: "src/x.ts", text: "x" }],
+      });
+      expect(recorded.minor).toEqual([minor("fu-a")]);
+      expect(recorded.narrowedNow).toBe(0);
+      expect(warn.mock.calls.map((call) => String(call[0]))).toEqual([expect.stringContaining("fu-zz")]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("keeps one carried minor finding once where this review records it again by the same id", () => {

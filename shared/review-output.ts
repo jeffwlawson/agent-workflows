@@ -80,6 +80,17 @@ export interface FollowUp {
    * never reads it, and only `parseFollowUpsBlock` does, off a payload.
    */
   readonly kind?: "minor";
+  /**
+   * Whether a later review narrowed it (#932): a commit fixed part of it, and
+   * the review replaced its location and text with what still holds. Shown as
+   * *narrowed* beside the entry, so a reader sees the round did act on it.
+   *
+   * The workflow's to write, never the model's, as `kind` is: `recordFollowUps`
+   * sets it on applying a `narrowed` ruling, and only `parseFollowUpsBlock`
+   * reads it back, off a payload. Additive under `FOLLOW_UPS_VERSION` 1: a
+   * reader that has never heard of it files the narrowed text all the same.
+   */
+  readonly narrowed?: true;
 }
 
 /** Whether a follow-up is a minor finding (#616), rather than out of scope. */
@@ -171,14 +182,19 @@ export type NoteRuling =
  * What the review decided about one follow-up **an earlier round on a PRD PR
  * recorded** (#495), or one minor finding an earlier review recorded on any
  * pull request (#616), named by the id the workflow gave it: still open at the
- * reviewed head, or resolved since, with a reason the body states. See
- * `recordFollowUps`, which drops a resolved one and keeps every other.
+ * reviewed head, narrowed since (#932), with the location and text of the part
+ * that still holds, or resolved since, with a reason the body states. See
+ * `recordFollowUps`, which drops a resolved one, replaces a narrowed one, and
+ * keeps every other.
  *
  * A resolution carries its reason by type, as a dropped note does: a carried
  * follow-up that disappears with nothing saying why is a loss nobody can check.
+ * A narrowing carries its replacement the same way: one with no new text would
+ * leave the stale one standing.
  */
 export type FollowUpRuling =
   | { readonly id: string; readonly status: "open" }
+  | { readonly id: string; readonly status: "narrowed"; readonly location: string; readonly text: string }
   | { readonly id: string; readonly status: "resolved"; readonly reason: string };
 
 /** A carried follow-up the review ruled resolved, as the body lists it (#495). */
@@ -1289,6 +1305,13 @@ const locationLink = (location: string, blobBase: string | undefined): string =>
 };
 
 /**
+ * The mark beside a carried entry a review narrowed (#932), as *updated* marks
+ * a threaded finding that changed: the text shown is what still holds, and the
+ * mark says a commit fixed the rest.
+ */
+const narrowedMark = (followUp: FollowUp): string => (followUp.narrowed === true ? " *narrowed*" : "");
+
+/**
  * The *Minor findings* group (#616): the findings in this pull request's own
  * code that the review recorded rather than threaded, because every finding
  * open on the pull request was below the repository's
@@ -1309,7 +1332,7 @@ export const renderMinorFindingsGroup = (
     "<details>",
     `<summary><b>Minor findings</b> (${minor.length}) · in this pull request's code, below the fix threshold; filed together as one issue on merge, remove <code>${FOLLOW_UPS_LABEL}</code> to skip</summary>`,
     "",
-    ...minor.map((f) => `- ${severityBadge(f.severity)} ${locationLink(f.location, blobBase)} ${title(f.title)}`),
+    ...minor.map((f) => `- ${severityBadge(f.severity)} ${locationLink(f.location, blobBase)} ${title(f.title)}${narrowedMark(f)}`),
     "",
     "</details>",
   ].join("\n");
@@ -2287,8 +2310,16 @@ const parseFollowUpRuling = (value: unknown): FollowUpRuling => {
   if (status === "resolved") {
     return { id, status, reason: asString(record["reason"], "resolved follow-up reason").trim() };
   }
+  if (status === "narrowed") {
+    return {
+      id,
+      status,
+      location: asString(record["location"], "narrowed follow-up location").trim(),
+      text: asString(record["text"], "narrowed follow-up text").trim(),
+    };
+  }
   if (status !== "open") {
-    throw new Error(`follow-up ruling status must be "open" or "resolved", got "${status}"`);
+    throw new Error(`follow-up ruling status must be "open", "narrowed" or "resolved", got "${status}"`);
   }
   return { id, status };
 };
@@ -2713,6 +2744,8 @@ export interface RecordedFollowUps {
   readonly resolved: string[];
   /** The ones this round ruled resolved, with the review's reason, for the body. */
   readonly resolvedNow: ResolvedFollowUp[];
+  /** How many carried entries this round ruled narrowed (#932), for the runner's log. */
+  readonly narrowedNow: number;
 }
 
 /**
@@ -2758,15 +2791,24 @@ export interface RecordOptions {
 /**
  * Entries in order, each once: by id, or where an entry from before ids has
  * none, by being the same entry byte for byte, which is a copy and not a
- * rewording.
+ * rewording. One already in `seen` from an earlier call is left out.
+ *
+ * Each keeps the place it was **first** seen at, so earlier rounds still lead
+ * the cap, and takes its **newest** version (#932): a round that narrowed an
+ * entry wrote the newer copy, and keeping the first would bring the stale
+ * location and text back on the round after.
  */
-export const dedupeFollowUps = (entries: readonly FollowUp[], seen: Set<string>): FollowUp[] =>
-  entries.filter((entry) => {
+export const dedupeFollowUps = (entries: readonly FollowUp[], seen: Set<string>): FollowUp[] => {
+  const kept = new Map<string, FollowUp>();
+  for (const entry of entries) {
     const key = entry.id ?? JSON.stringify(entry);
-    if (seen.has(key)) return false;
+    if (seen.has(key) && !kept.has(key)) continue;
     seen.add(key);
-    return true;
-  });
+    // A `Map` keeps a key where it was first set, so this replaces in place.
+    kept.set(key, entry);
+  }
+  return [...kept.values()];
+};
 
 /**
  * The review's follow-ups: the moved findings first, then the ones the model
@@ -2832,23 +2874,35 @@ export const recordFollowUps = (
     ruled.set(ruling.id, ruling);
   }
   const resolvedNow: ResolvedFollowUp[] = [];
-  const isOpen = (entry: FollowUp): boolean => {
-    const ruling = entry.id === undefined ? undefined : ruled.get(entry.id);
-    if (ruling?.status !== "resolved") return true;
-    resolvedNow.push({ title: entry.title, location: entry.location, reason: ruling.reason, ...(isMinor(entry) ? { kind: "minor" as const } : {}) });
-    return false;
-  };
+  let narrowedNow = 0;
+  // A carried entry as this review leaves it: dropped where it was ruled
+  // resolved, its location and text replaced where it was ruled narrowed
+  // (#932), and otherwise unchanged. A narrowed one keeps its id, severity and
+  // kind: it is the same finding, smaller.
+  const ruledOn = (entries: readonly FollowUp[]): FollowUp[] =>
+    entries.flatMap((entry) => {
+      const ruling = entry.id === undefined ? undefined : ruled.get(entry.id);
+      if (ruling?.status === "resolved") {
+        resolvedNow.push({ title: entry.title, location: entry.location, reason: ruling.reason, ...(isMinor(entry) ? { kind: "minor" as const } : {}) });
+        return [];
+      }
+      if (ruling?.status === "narrowed") {
+        narrowedNow += 1;
+        return [{ ...entry, location: ruling.location, title: oneLine(ruling.text), body: ruling.text, narrowed: true as const }];
+      }
+      return [entry];
+    });
 
   // A carried minor finding stays a minor finding (#616), whatever this
   // review is: it never re-enters the open set, and is never posted as a
   // thread. Only a ruling that a commit fixed it drops it.
-  const minor = [...earlierMinor.filter(isOpen), ...dedupeFollowUps(minorNow, seen)];
+  const minor = [...ruledOn(earlierMinor), ...dedupeFollowUps(minorNow, seen)];
 
   const moved = [
-    ...earlierMoved.filter(isOpen),
+    ...ruledOn(earlierMoved),
     ...unanchored.map((finding) => ({ ...movedFollowUp(finding, pathErrors.includes(finding)), id: nextId() })),
   ];
-  const earlierRest = earlierRestAll.filter(isOpen);
+  const earlierRest = ruledOn(earlierRestAll);
   const rest = [...earlierRest, ...followUps.map((followUp) => ({ ...followUp, id: nextId() }))];
   const { kept, dropped } = capFollowUps(rest, cap);
   return {
@@ -2860,6 +2914,7 @@ export const recordFollowUps = (
     carried: earlierRest.length > 0,
     resolved: [...new Set([...resolved, ...[...ruled.values()].filter((r) => r.status === "resolved").map((r) => r.id)])],
     resolvedNow,
+    narrowedNow,
   };
 };
 
@@ -2934,13 +2989,19 @@ export const parseFollowUpsBlock = (
   }
 
   const dropped = record["dropped"];
-  // The kind is read here and nowhere else (#616): a payload is the
+  // The kind and the narrowed flag are read here and nowhere else (#616): a payload is the
   // workflow's, and `parseFollowUp` is also the door a model's answer comes
   // in by. An entry without one, or with one this version does not know, is
   // out of scope, which is every entry written before kinds existed.
   const followUps = asArray(record["followUps"] ?? [], "followUps").map((entry): FollowUp => {
     const followUp = parseFollowUp(entry);
-    return asRecord(entry, "follow-up")["kind"] === "minor" ? { ...followUp, kind: "minor" } : followUp;
+    const written = asRecord(entry, "follow-up");
+    return {
+      ...followUp,
+      ...(written["kind"] === "minor" ? { kind: "minor" as const } : {}),
+      // Read off a payload like the kind (#932), and only `true` is a narrowing.
+      ...(written["narrowed"] === true ? { narrowed: true as const } : {}),
+    };
   });
   // Absent on a payload written before the moved findings existed, which reads
   // as "none of these are exempt" — the behaviour that release had, applied to
@@ -3073,7 +3134,7 @@ export const renderFollowUpsGroup = (
   // sentence above the record says so; the payload still carries every one.
   const items = titles
     ? kept.map(
-        (f) => `- ${severityBadge(f.severity)} **${oneLine(f.title)}** · \`${oneLine(f.location)}\``,
+        (f) => `- ${severityBadge(f.severity)} **${oneLine(f.title)}** · \`${oneLine(f.location)}\`${narrowedMark(f)}`,
       )
     : ["_Titles left out to fit the review body; every one counted here is still filed on merge._"];
 

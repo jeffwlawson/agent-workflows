@@ -730,6 +730,7 @@ try {
     carried: followUpsCarried,
     resolved: resolvedFollowUpIds,
     resolvedNow: resolvedFollowUps,
+    narrowedNow: narrowedFollowUps,
     minor: minorFindings,
   } = recordFollowUps(unanchored, [...notes.promoted, ...output.followUps], unplaceable, {
     cap,
@@ -971,7 +972,7 @@ try {
   );
   console.log(`Settled by a maintainer and not raised again: ${context.settledFindings.length}.`);
   console.log(
-    `Follow-ups: ${followUps.length} recorded, ${droppedFollowUps} dropped by the cap of ${followUpsCapUsed}, ${resolvedFollowUps.length} carried ones ruled resolved and left out.`,
+    `Follow-ups: ${followUps.length} recorded, ${droppedFollowUps} dropped by the cap of ${followUpsCapUsed}, ${resolvedFollowUps.length} carried ones ruled resolved and left out, ${narrowedFollowUps} narrowed to what still holds.`,
   );
   const ruledAs = (status: string): number =>
     criteriaRulings.results.filter((r) => r.status === status).length;
@@ -1024,12 +1025,13 @@ function renderCarriedFollowUps(carried: readonly EarlierFollowUps[], minorOnly 
     ...(entries.some((entry) => entry.id !== undefined)
       ? [
           "",
-          "**Rule on every one with an id, by that id, in `followUpRulings`.** Read the code it points at, at the head you are reviewing, then either:",
+          "**Rule on every one with an id, by that id, in `followUpRulings`.** Read the code it points at, at the head you are reviewing, then rule it one of three ways:",
           "",
-          "- **open**: it still holds. The workflow keeps carrying it, unchanged.",
+          "- **open**: it still holds as written. The workflow keeps carrying it, unchanged.",
+          "- **narrowed**, with a new `location` and `text`: a commit since it was recorded fixed part of it, and a smaller problem still holds. The `location` is where what is left is now, and the `text` says only what is left, not what was fixed. The workflow carries it under the same id with your location and text in place of the old ones, marks it narrowed, and files your text when the pull request merges. Use it when the recorded location or wording would now point a reader at code that is fixed.",
           "- **resolved**, with a `reason` the body shows: a commit since it was recorded fixed it, so it no longer holds. The workflow drops it from the record for good, and it is not filed. Say what fixed it.",
           "",
-          "Rule one resolved only where the code shows it fixed, not where it merely seems less important.",
+          "Rule one narrowed or resolved only where the code at the head you are reviewing shows the fix: not on a reply saying it was fixed, and not where it merely seems less important.",
         ]
       : []),
   ].join("\n");

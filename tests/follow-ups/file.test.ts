@@ -5,7 +5,7 @@ import type { CommandIo, Token } from "../../shared/command-io.js";
 import type { COMMANDS } from "../../shared/contract.js";
 import { OPENING } from "../../follow-ups/checklist.js";
 import { FOLLOW_UP_STUB_LABEL, FOLLOW_UPS_LABEL, matchedCommentMarker, minorFindingsMarker, POST_MERGE_CHECKLIST_MARK, stubMarker, TRIAGE_LABEL } from "../../shared/record.js";
-import { followUpsPayload, renderFollowUpsBlock, type FollowUp } from "../../shared/review-output.js";
+import { followUpsPayload, recordFollowUps, renderFollowUpsBlock, type FollowUp } from "../../shared/review-output.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub, type ReceivedRead } from "../engine/fakes.js";
 
 /**
@@ -442,6 +442,41 @@ describe("follow-ups:file's minor-findings issue", () => {
     expect(filed().map(([number, title]) => [number, title])).toEqual([[33, `Minor findings from #${PR}`]]);
     expect(warnings()).toEqual([expect.stringMatching(/^::warning::GitHub answered filing "Minor findings from #32" with a server error .*, but #33 is that stub/)]);
     expect(markerOn()).toBe(false);
+  });
+
+  /**
+   * #932: a minor finding, and an out-of-scope follow-up, the last review
+   * narrowed. The merge files what still holds, at its new location, and none
+   * of the stale wording or location the first review recorded.
+   */
+  it("files a narrowed minor finding and a narrowed follow-up with their narrowed location and text", async () => {
+    const stale = minor(0);
+    const staleOos = followUp(1, { id: "fu-o1" });
+    const narrowed = recordFollowUps([], [], [], {
+      carried: [{ minor: [stale], moved: [], rest: [staleOos] }],
+      rulings: [
+        { id: stale.id ?? "", status: "narrowed", location: "src/left.ts:7", text: "Only the test names still say side branch." },
+        { id: "fu-o1", status: "narrowed", location: "src/retry.ts:8", text: "Only the retry path still swallows the error." },
+      ],
+    });
+    recorded(narrowed.minor, narrowed.followUps);
+
+    await run();
+
+    expect(filed().map(([number, title]) => [number, title])).toEqual([
+      [33, `Minor findings from #${PR}`],
+      [34, "Only the retry path still swallows the error."],
+    ]);
+    const issue = github.filed.get(33)?.body ?? "";
+    expect(issue).toContain("**Only the test names still say side branch.** · `src/left.ts:7`");
+    const stub = github.filed.get(34)?.body ?? "";
+    expect(stub).toContain("src/retry.ts:8");
+    for (const [body, gone] of [
+      [issue, [stale.title, stale.location, stale.body]],
+      [stub, [staleOos.title, staleOos.location, staleOos.body]],
+    ] as const) {
+      for (const text of gone) expect(body, text).not.toContain(text);
+    }
   });
 
   it("files nothing where the marker was removed before the merge", async () => {

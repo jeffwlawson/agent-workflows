@@ -36,6 +36,10 @@ first. Each is shown under its id, with its severity, its location and the revie
 - **Where these are the only work above** (a review approved over them, and a person asked for this
   run), they are the work: fix them on the same terms as any finding, and decline one only where
   it is wrong.
+- **Where a maintainer's comment limits what this run may change** (for example "only change the
+  parser" or "change nothing else"), that limit overrides both rules above: leave alone every minor
+  finding outside the scope it names, even one that is cheap or sits in a file you are already
+  changing. A minor finding inside that scope is still yours, on the terms above.
 
 No thread outcome is owed on a minor finding, since there is no thread to reply into, and nothing
 you report closes one: name the ones you fixed, by id, in your commit message, and the next review

@@ -56,6 +56,12 @@ export interface RoundSlice {
   /** Slice `k` of `n`, counting from 1, in the sub-issue list's order. */
   readonly k: number;
   readonly n: number;
+  /**
+   * The slice range's base (`SliceRange.base`): what the slice was built on,
+   * and where the slice round's prompt diff is read from (#341). Null where
+   * the range has none, or no range was found.
+   */
+  readonly base: string | null;
   /** The slice range, oldest first. */
   readonly commits: readonly RangeCommit[];
 }
@@ -122,8 +128,9 @@ const describeCommits = (commits: readonly RangeCommit[]): string => {
 };
 
 /**
- * What a slice round is told it is reading. The diff stays the whole PRD PR's
- * three-dot diff, and anchoring is unchanged; what this bounds is what may be
+ * What a slice round is told it is reading. `# PR DIFF` says which diff it is
+ * handed, the slice's own change where it could be read (#341); anchoring is
+ * against the whole PRD PR's diff, unchanged. What this bounds is what may be
  * raised.
  */
 export const renderSliceRoundBrief = (
@@ -154,8 +161,9 @@ export const renderSliceRoundBrief = (
     [
       "What this round may raise:",
       "",
-      `- The diff below is still the whole pull request's three-dot diff against \`${base}\`, and every ` +
-        "finding anchors on a line it shows, as on any review.",
+      "- *PR DIFF* below says which diff you are handed: this slice's own change, where it could be read. " +
+        "The earlier slices are context, in the checkout as files you can open.",
+      `- Every finding still anchors on a line the pull request changes against \`${base}\`, as on any review.`,
       "- **A finding must be caused by this slice's commits.**",
       "- A problem in an earlier slice's code that **this slice causes** (a caller it breaks, a contract it " +
         "changes) is this slice's: anchor it at **this slice's change** that causes it, not at the earlier code.",
@@ -583,7 +591,7 @@ export const readSliceRound = (repo: string, parent: string, base: string): Extr
         resolution: merge ? capped(git(["show", "--remerge-diff", "--format=", sha])) : "",
       };
     });
-    return { kind: "slice", parent, slice: { ...current, commits } };
+    return { kind: "slice", parent, slice: { ...current, base: range?.base ?? null, commits } };
   } catch (error) {
     return {
       kind: "slice",

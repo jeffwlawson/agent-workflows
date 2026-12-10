@@ -73,7 +73,7 @@ is absent has not passed.
 
 # PR DIFF
 
-The whole pull request's diff against its base:
+{{DIFF_SCOPE}}
 
 ```diff
 {{PR_DIFF}}

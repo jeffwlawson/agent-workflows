@@ -124,8 +124,11 @@ once, before the first slice is built.
 
 Each slice is reviewed as a **slice round** on the PRD PR: an ordinary review round, told "slice
 *k* of *n*: #sub", handed the slice range's commits and the sub-issue's acceptance criteria, and
-allowed to raise only what those commits cause. The diff is still the whole PRD PR's, and a
-problem this slice causes in earlier code is anchored at this slice's change. Fix rounds run on
+allowed to raise only what those commits cause. Its prompt carries the slice range's own diff,
+from the range's base to the head (#341), and the earlier slices are files in the checkout it can
+open; where the slice range cannot be read, it carries the whole PRD PR's diff and says why.
+Findings are still anchored against the whole PRD PR's diff, and a problem this slice causes in
+earlier code is anchored at this slice's change. Fix rounds run on
 the PRD PR under the same early stop as anywhere else, and under a budget that is the **round's**
 (#331): each slice round has the whole fix-round budget, and so does the final review, so a slice
 never parks on rounds earlier slices spent. The PRD PR stays a draft through

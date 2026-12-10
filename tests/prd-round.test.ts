@@ -66,7 +66,7 @@ const merge = (sha: string, subject: string, resolution: string): RangeCommit =>
 const slice = (commits: readonly RangeCommit[]): Extract<PrdRound, { kind: "slice" }> => ({
   kind: "slice",
   parent: "222",
-  slice: { subIssue: 244, k: 3, n: 7, commits },
+  slice: { subIssue: 244, k: 3, n: 7, base: "0123456789abcdef0123456789abcdef01234567", commits },
 });
 
 const BRANCH = "agent/prd-222-build-each-slice";
@@ -106,10 +106,14 @@ describe("the slice-round brief", () => {
     expect(text).not.toContain("left out");
   });
 
-  it("bounds what may be raised, and keeps the diff and the anchoring as they are", () => {
+  it("bounds what may be raised, points at PR DIFF for the diff, and keeps the anchoring as it is", () => {
     const text = brief([commit("aaaaaaa1111", "feat: the brief")]);
 
-    expect(text).toContain("still the whole pull request's three-dot diff against `main`");
+    // The diff is the slice's own change (#341), so the brief no longer says it is the whole pull request's.
+    expect(text).not.toMatch(/whole pull request's (three-dot )?diff/);
+    expect(text).toContain("*PR DIFF* below says which diff you are handed: this slice's own change");
+    expect(text).toContain("The earlier slices are context, in the checkout as files you can open.");
+    expect(text).toContain("Every finding still anchors on a line the pull request changes against `main`");
     expect(text).toContain("**A finding must be caused by this slice's commits.**");
     expect(text).toContain("anchor it at **this slice's change** that causes it");
     expect(text).toContain("Earlier, already-approved code this slice does not touch is **not raised**");
@@ -658,6 +662,8 @@ describe("readSliceRound", () => {
       expect(round.slice?.k).toBe(2);
       expect(round.slice?.n).toBe(3);
       expect(round.slice?.commits.map((c) => c.sha)).toEqual([built, clean, resolved, fix]);
+      // The range's base, which the prompt's slice diff is read from (#341).
+      expect(round.slice?.base).toBe(g("rev-parse", `${built}^`));
       const [first, cleanMerge, resolvedMerge, last] = round.slice?.commits ?? [];
       expect(first).toMatchObject({ subject: "feat: slice two", merge: false, resolution: "" });
       expect(cleanMerge).toMatchObject({ merge: true, resolution: "" });

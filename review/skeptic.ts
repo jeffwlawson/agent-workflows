@@ -1,6 +1,7 @@
 import { asRecord, standardSchema } from "../shared/common.js";
 import { meetsThreshold, type Finding, type Severity } from "../shared/review-findings.js";
 import { reviewMinutes, type DisprovedFinding, type SkepticRecord } from "../shared/review-output.js";
+import { describeSliceDiff, type PromptDiff } from "./review-diff.js";
 
 /**
  * **The skeptic pass** (#863): a second agent call in the review job, with a
@@ -117,9 +118,37 @@ export interface SkepticContext {
   readonly BASE_RULES: string;
   readonly ACCEPTANCE_CRITERIA: string;
   readonly CI_STATUS: string;
-  /** The whole pull request's diff, never the review's scoped one. */
+  /** What `PR_DIFF` is, the line above it: `skepticDiff`. */
+  readonly DIFF_SCOPE: string;
+  /**
+   * The whole pull request's diff, never a verification pass's scoped one; a
+   * slice round's own change where the review read one (#341).
+   */
   readonly PR_DIFF: string;
 }
+
+/** The skeptic's `DIFF_SCOPE` wherever it is handed the whole pull request's diff. */
+export const SKEPTIC_WHOLE_DIFF_SCOPE = "The whole pull request's diff against its base:";
+
+/**
+ * The diff the skeptic is handed, and the line that says what it is. A slice
+ * round that read its slice's own change (#341) hands the skeptic that change,
+ * as the review had it: the candidates were raised on it, and the earlier
+ * slices are files in the checkout. Every other review, a verification pass
+ * included, hands the whole pull request's diff, `whole`, under the same line
+ * as before.
+ */
+export const skepticDiff = (
+  promptDiff: PromptDiff,
+  whole: string,
+  baseRef: string,
+): { readonly DIFF_SCOPE: string; readonly PR_DIFF: string } =>
+  promptDiff.kind === "slice"
+    ? {
+        DIFF_SCOPE: `**${promptDiff.slice}**'s own change, the diff the review was handed: ${describeSliceDiff(promptDiff, baseRef)}. The earlier slices of this PRD PR are context, in the checkout as files to open, and \`git diff ${baseRef}...HEAD\` reads the whole pull request's diff:`,
+        PR_DIFF: promptDiff.diff,
+      }
+    : { DIFF_SCOPE: SKEPTIC_WHOLE_DIFF_SCOPE, PR_DIFF: whole };
 
 /** The candidates as the prompt lists them: id, severity, anchor, then the finding's own words. */
 export const renderCandidates = (candidates: readonly SkepticCandidate[]): string =>

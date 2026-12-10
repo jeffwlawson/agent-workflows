@@ -48,7 +48,7 @@ import { baseRulesLogLine, readBaseRules, renderBaseRulesForReview } from "./bas
 import { fetchPullRequestContext } from "./review-context.js";
 import { readPromptDiff, renderDiffScope, scopedSize } from "./review-diff.js";
 import { checkSinceBrief, renderSinceBriefForReview } from "./since-brief.js";
-import { skepticOutputSchema, skepticPass, skepticTimeLimitMs } from "./skeptic.js";
+import { skepticDiff, skepticOutputSchema, skepticPass, skepticTimeLimitMs } from "./skeptic.js";
 import {
   findingsHandOver,
   isPreviouslyMissed,
@@ -263,17 +263,20 @@ try {
   );
 
   // The diff the prompt carries (#641): on a verification pass, what changed
-  // since the last review, with the rest of the diff on disk. Placement below
-  // still reads the whole pull request's `diffLines`.
+  // since the last review, with the rest of the diff on disk; on a slice
+  // round, the slice's own change (#341). Placement below still reads the
+  // whole pull request's `diffLines`.
   const promptDiff = readPromptDiff(history, round, BASE_REF, context.diff, context.diffLines.keys());
   console.log(
     promptDiff.kind === "since"
       ? `Prompt diff: scoped to the commits since ${promptDiff.reviewedHead.slice(0, 7)}, ${scopedSize(promptDiff)} bytes of the pull request's ${context.diff.length}.`
-      : promptDiff.kind === "unreadable"
-        ? `Prompt diff: the whole pull request's, ${context.diff.length} bytes, because ${promptDiff.reason}.`
-        : promptDiff.scopedSize !== undefined
-          ? `Prompt diff: the whole pull request's, ${context.diff.length} bytes, because the scoped form would be ${promptDiff.scopedSize} bytes.`
-          : `Prompt diff: the whole pull request's, ${context.diff.length} bytes.`,
+      : promptDiff.kind === "slice"
+        ? `Prompt diff: ${promptDiff.slice}'s own, ${promptDiff.diff.length} bytes, against the whole pull request's ${context.diff.length}.`
+        : promptDiff.kind === "unreadable" || promptDiff.kind === "slice-whole"
+          ? `Prompt diff: the whole pull request's, ${context.diff.length} bytes, because ${promptDiff.reason}.`
+          : promptDiff.scopedSize !== undefined
+            ? `Prompt diff: the whole pull request's, ${context.diff.length} bytes, because the scoped form would be ${promptDiff.scopedSize} bytes.`
+            : `Prompt diff: the whole pull request's, ${context.diff.length} bytes.`,
   );
 
   // A review proceeds on what survived a partial answer — but says so twice:
@@ -585,7 +588,9 @@ try {
       BASE_RULES: renderBaseRulesForReview(baseRules, BASE_REF),
       ACCEPTANCE_CRITERIA: renderCriteriaForReview(criteria, context.prBody),
       CI_STATUS: readCiStatus(),
-      PR_DIFF: context.diff,
+      // The slice's own change on a slice round that read one (#341); the
+      // whole diff on every other review.
+      ...skepticDiff(promptDiff, context.diff, BASE_REF),
     },
     run: async (prompt, signal) =>
       (

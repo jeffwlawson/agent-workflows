@@ -4,6 +4,8 @@ import {
   applySkepticRulings,
   renderSkepticPrompt,
   skepticCandidates,
+  skepticDiff,
+  SKEPTIC_WHOLE_DIFF_SCOPE,
   skepticOutputSchema,
   skepticPass,
   skepticTimeLimitMs,
@@ -50,6 +52,7 @@ const CONTEXT: SkepticContext = {
   BASE_RULES: "BASE-RULES-TEXT: the base branch's CODING_STANDARDS.md",
   ACCEPTANCE_CRITERIA: "- `ac-1`: CRITERION-TEXT",
   CI_STATUS: "CI-STATUS-TEXT: test (failure)",
+  DIFF_SCOPE: SKEPTIC_WHOLE_DIFF_SCOPE,
   PR_DIFF: DIFF_FOR(["src/a.ts", "src/b.ts", "src/c.ts"]),
 };
 
@@ -185,6 +188,43 @@ describe("the skeptic pass, on", () => {
     expect(prompt).not.toContain("ASSESSMENT-PROSE");
     expect(prompt).not.toContain("HOW-CHECKED-PROSE");
     expect(prompt).not.toMatch(/\{\{\s*[A-Z_]+\s*\}\}/);
+  });
+
+  /**
+   * A slice round's skeptic (#341) is handed the slice's own change, as the
+   * review was; every other review's, the whole diff under the line it always
+   * had, which the skeptic eval cases replay.
+   */
+  it("hands a slice round's skeptic the slice's own change, under a line that says so", () => {
+    const handed = skepticDiff(
+      { kind: "slice", slice: "slice 2 of 3: #11", base: "abcdef0123456789", diff: "SLICE-DIFF" },
+      "WHOLE-DIFF",
+      "main",
+    );
+    const prompt = renderSkepticPrompt(TEMPLATE, [], { ...CONTEXT, ...handed });
+
+    expect(handed.PR_DIFF).toBe("SLICE-DIFF");
+    expect(prompt).toContain("**slice 2 of 3: #11**'s own change, the diff the review was handed: `git diff abcdef0 HEAD`");
+    expect(prompt).toContain("The earlier slices of this PRD PR are context, in the checkout as files to open");
+    expect(prompt).toContain("```diff\nSLICE-DIFF\n```");
+    expect(prompt).not.toContain("WHOLE-DIFF");
+    expect(prompt).not.toContain(SKEPTIC_WHOLE_DIFF_SCOPE);
+  });
+
+  it.each([
+    ["an ordinary pull request's first review, or a final review", { kind: "whole", diff: "PROMPT-DIFF" }],
+    [
+      "a verification pass",
+      { kind: "since", reviewedHead: "abcdef0123", stat: "", since: "SINCE", files: [], diff: "PROMPT-DIFF" },
+    ],
+    ["a verification pass whose history could not be read", { kind: "unreadable", reason: "r", diff: "PROMPT-DIFF" }],
+    ["a slice round that fell back to the whole diff", { kind: "slice-whole", slice: "slice 2 of 3: #11", reason: "r", diff: "PROMPT-DIFF" }],
+  ] as const)("hands %s's skeptic the whole diff, under the line it always had", (_name, promptDiff) => {
+    const handed = skepticDiff(promptDiff, "WHOLE-DIFF", "main");
+    const prompt = renderSkepticPrompt(TEMPLATE, [], { ...CONTEXT, ...handed });
+
+    expect(handed).toEqual({ DIFF_SCOPE: "The whole pull request's diff against its base:", PR_DIFF: "WHOLE-DIFF" });
+    expect(prompt).toContain("# PR DIFF\n\nThe whole pull request's diff against its base:\n\n```diff\nWHOLE-DIFF\n```");
   });
 
   it("substitutes a placeholder once, so a diff that spells one is handed over as written", () => {

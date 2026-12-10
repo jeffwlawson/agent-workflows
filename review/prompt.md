@@ -357,7 +357,7 @@ to where it was raised, so a second telling is the same problem read twice.
   - the steps you walked and the states you could not settle, or that the change is of none of these kinds
     (item 9);
   - then, only where it applies: that this is a verification pass, and what you checked the
-    earlier findings against; that *PR DIFF* holds the whole diff of a verification pass, and why;
+    earlier findings against; that *PR DIFF* holds the whole diff of a verification pass or slice round, and why;
     that feedback could not be read, where that changes a conclusion; that the red evidence was
     unavailable; and which changes you treated as owing no red test.
 - **`title`** and **`summary`**: the pull request's title, and the summary in its body. The

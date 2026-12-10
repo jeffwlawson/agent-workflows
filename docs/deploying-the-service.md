@@ -985,10 +985,10 @@ job on it ends without throwing; a later throw on it is only logged. That memory
 dispatcher's process's: a restart may post it once more.
 
 The "Workflow run" link in each comment the service posts for an implement, implement-prd or
-follow-ups job is the App's own page with the job's id in its fragment,
+follow-ups job, and in a fix job's start comment (#932), is the App's own page with the job's id in its fragment,
 `https://github.com/apps/<slug>#job-<id>`. GitHub ignores the fragment, so the link still opens the
 App's page; the id is the one the run's directory is named for and its `summary.json` holds.
-Review, fix and update-branch post no run link on the service. The id is no credential: a token is
+Review and update-branch post no run link on the service, and fix none beyond its start comment. The id is no credential: a token is
 minted only for a request signed with the shared secret.
 
 The run index, `deploy/box/runs.sh`, lists the runs on the worker's machine from their

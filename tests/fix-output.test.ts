@@ -421,23 +421,6 @@ describe("the fix brief on a finding about behaviour", () => {
 });
 
 /**
- * **A maintainer's comment is the direction** (PRD #101, decision 5).
- *
- * The review half has carried "treat maintainer steering as authoritative"
- * since #109 and the half that writes the code was told nothing of the kind, so
- * a "needs you" pull request steered by a comment got a fixer weighing that
- * comment against a finding as if the two came from the same place. Nothing
- * about who is trusted changes here — only feedback the author gate already
- * passed reaches this prompt at all — so weighting is the whole of it.
- *
- * Mechanical, for the reason the class checks above are: both halves read as
- * redundant with a paragraph beside them to anyone tightening this brief. The
- * precedence looks covered by *address it / decline it*, and the scope
- * exception looks covered by *Stay within the scope* — which in fact says the
- * opposite, and is the one place a lost sentence turns into a refusal to do
- * what a maintainer asked.
- */
-/**
  * **A maintainer's scope wins over the minor-findings rule** (#932). On PR
  * #927 a comment ended "Change nothing else", and the round fixed a carried
  * minor finding anyway, because *MINOR FINDINGS* told it to fix cheap ones and
@@ -460,6 +443,23 @@ describe("the fix brief on a maintainer's scope and the minor findings", () => {
   });
 });
 
+/**
+ * **A maintainer's comment is the direction** (PRD #101, decision 5).
+ *
+ * The review half has carried "treat maintainer steering as authoritative"
+ * since #109 and the half that writes the code was told nothing of the kind, so
+ * a "needs you" pull request steered by a comment got a fixer weighing that
+ * comment against a finding as if the two came from the same place. Nothing
+ * about who is trusted changes here — only feedback the author gate already
+ * passed reaches this prompt at all — so weighting is the whole of it.
+ *
+ * Mechanical, for the reason the class checks above are: both halves read as
+ * redundant with a paragraph beside them to anyone tightening this brief. The
+ * precedence looks covered by *address it / decline it*, and the scope
+ * exception looks covered by *Stay within the scope* — which in fact says the
+ * opposite, and is the one place a lost sentence turns into a refusal to do
+ * what a maintainer asked.
+ */
 describe("the fix brief on a maintainer's direction", () => {
   const PROMPT = fs.readFileSync("fix/prompt.md", "utf8");
   const plain = (text: string): string => text.replace(/[*_]/g, "").replace(/\s+/g, " ");

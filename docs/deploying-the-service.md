@@ -674,7 +674,7 @@ evidence says the logs were refused), a fresh `read` for the runner, so the toke
 `review:publish`, and the same token for `review:conclude`, which marks the pull request ready (a fresh `write` where
 publish did not run). Where the `resolve` token is refused, publish
 asks for `write` instead and conclude reuses it: the review posts, the threads it found fixed stay
-open and are listed under *Still open*, the ready mark is refused and conclude warns so, and the worker's log says the `resolve` token was refused. For fix: `write` for `fix:gate`, which posts its refusal and
+open and are listed under *Still open*, the ready mark is refused and conclude warns so, and the worker's log says the `resolve` token was refused. For fix: `write` for `fix:gate`, which posts its refusal or its start comment and
 probes the label; `read` for the checkout and `fix:prepare`, and a fresh `read` for the runner;
 none for `fix:bundle`; and `push` for the publish checkout, `fix:publish` and `fix:conclude`, the only phases that push. Where the `push`
 token is refused, nothing is published, and `fix:conclude` asks for `write` instead, which the publish

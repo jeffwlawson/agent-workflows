@@ -509,14 +509,6 @@ const CONVERSATION_COMMENTS = `query($owner:String!,$name:String!,$number:Int!,$
 }`;
 
 /**
- * The newest 100 by `last:`, since the newest block wins and a pull request
- * with more reviews than fit must lose the oldest, never the newest. The repo
- * name is a `String!` variable, so one spelled in digits is still sent as a
- * string. Exported for `tests/review-history-query.test.ts`, which holds it
- * equal to `REVIEWS_QUERY` in `shared/follow-up-filing.ts` apart from
- * whitespace (#513).
- */
-/**
  * The feedback a fix run reads (#932), selected as `shared/pr-feedback.ts`'s
  * `QUERY` selects it, so a reader over either gets the same fields:
  * `tests/pr-feedback.test.ts` holds the two equal.
@@ -545,6 +537,14 @@ query($owner:String!,$repo:String!,$number:Int!) {
   }
 }`;
 
+/**
+ * The newest 100 by `last:`, since the newest block wins and a pull request
+ * with more reviews than fit must lose the oldest, never the newest. The repo
+ * name is a `String!` variable, so one spelled in digits is still sent as a
+ * string. Exported for `tests/review-history-query.test.ts`, which holds it
+ * equal to `REVIEWS_QUERY` in `shared/follow-up-filing.ts` apart from
+ * whitespace (#513).
+ */
 export const REVIEW_HISTORY = `query($owner:String!,$repo:String!,$number:Int!){
   repository(owner:$owner,name:$repo){pullRequest(number:$number){
     reviews(last:100){nodes{body url lastEditedAt submittedAt author{login} commit{oid}}}

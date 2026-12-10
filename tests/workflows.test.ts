@@ -7153,23 +7153,6 @@ describe("Dependabot watches the caller pins no test here can reach", () => {
 });
 
 /**
- * §3 of `docs/ADOPTING.md` is the only place a label's **lifecycle** is written
- * down, and until #51 it was written as a rule with an exception after it. Two
- * exceptions is not a rule with exceptions any more — it is a property with a
- * value per label, and prose reading "the rule is X, except here, and also
- * except here" is read as "the rule is X" by everyone who is not currently
- * editing it.
- *
- * So the lifecycle is a column, and this is what makes it one: a row that names
- * a label and leaves the column blank — or fills it with a lifecycle
- * `LIFECYCLES` does not list, one nobody has written the rules for — fails
- * here rather than in whichever repo copied the loop and waited for the label to be cleared by something.
- *
- * The second check is the other direction. A label the workflows *write* and
- * §3 never names is a label an adopter never creates, and a label that does not
- * exist makes its transition a silent no-op — the failure §3 opens by naming.
- */
-/**
  * #932: what a fix round works on, said where a maintainer decides whether to
  * add `agent:fix`, and a narrowed minor finding said where the body is read.
  */
@@ -7191,6 +7174,23 @@ describe("the adoption doc on a fix round's scope and narrowed findings", () => 
   });
 });
 
+/**
+ * §3 of `docs/ADOPTING.md` is the only place a label's **lifecycle** is written
+ * down, and until #51 it was written as a rule with an exception after it. Two
+ * exceptions is not a rule with exceptions any more — it is a property with a
+ * value per label, and prose reading "the rule is X, except here, and also
+ * except here" is read as "the rule is X" by everyone who is not currently
+ * editing it.
+ *
+ * So the lifecycle is a column, and this is what makes it one: a row that names
+ * a label and leaves the column blank — or fills it with a lifecycle
+ * `LIFECYCLES` does not list, one nobody has written the rules for — fails
+ * here rather than in whichever repo copied the loop and waited for the label to be cleared by something.
+ *
+ * The second check is the other direction. A label the workflows *write* and
+ * §3 never names is a label an adopter never creates, and a label that does not
+ * exist makes its transition a silent no-op — the failure §3 opens by naming.
+ */
 describe("the adoption doc gives every label a lifecycle, in a column", () => {
   const ADOPTING = path.join("docs", "ADOPTING.md");
   const TRIAGE = path.join("docs", "agents", "triage-labels.md");

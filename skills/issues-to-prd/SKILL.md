@@ -11,7 +11,7 @@ You **stage** work for the agent loop, then stop. The result is PRD parents and 
 ## Before the first action
 
 1. **Two sources of rules.** They own everything this skill applies, and where they differ from it, they win. Read both now.
-   - **The repo** (`<owner>/<repo>` from `git remote -v`): its `CLAUDE.md` and its `docs/agents/`, for its own conventions, labels and how to ask the maintainer. A repo may have neither; the loop's copies below then stand in.
+   - **The repo** (`<owner>/<repo>` from `git remote -v`): its `CLAUDE.md` or `AGENTS.md` and its `docs/agents/`, for its own conventions, labels and how to ask the maintainer. A repo may have neither; the loop's copies below then stand in.
    - **The loop**, at the release this repo runs: the `@v<tag>` on the `uses: jeffwlawson/agent-workflows/…` lines of its `.github/workflows/` callers. Read these files at that tag (`gh api 'repos/jeffwlawson/agent-workflows/contents/<path>?ref=v<tag>' -H 'Accept: application/vnd.github.raw'`), because the running loop behaves as that release does, even in agent-workflows itself, whose `main` is ahead of its pin:
      - `GLOSSARY.md`: the PRD chain, the shape it walks and what it refuses.
      - `docs/agents/ticket-shape.md`: the PRD shape, its labels, and *Verify natively*.
@@ -54,7 +54,7 @@ Two or more issues. Run the gate on each first: an issue whose verdict is not im
    - Within a PRD, list order is execution order and every edge points backwards (`ticket-shape.md`).
 
    Done when every issue sits in exactly one PRD or stands alone, every PRD's order respects every edge, and no member has an open blocker outside its PRD.
-4. **Propose, then wait.** One message to the maintainer: each PRD (a title, its members in order, why they belong together, each new edge and its reason), each plain issue (and what it waits on), and each issue left out and why. Every order or edge a rule did not settle is a question in `CLAUDE.md`'s shape. Build nothing before their yes.
+4. **Propose, then wait.** One message to the maintainer: each PRD (a title, its members in order, why they belong together, each new edge and its reason), each plain issue (and what it waits on), and each issue left out and why. Every order or edge a rule did not settle is a question in the shape its `CLAUDE.md` or `AGENTS.md` gives. Build nothing before their yes.
 5. **Build**, on their yes. For each PRD:
    1. Create the parent as a top-level issue labelled `ready-for-agent`. The chain hands its body to every slice as context, so write what one slice's implementer needs to know: what the set is, why these issues go together and in this order, and a link to each member.
    2. Attach the existing issues as its sub-issues, one at a time in execution order: each attach appends, and the list is the order the chain builds in.
@@ -78,7 +78,7 @@ One message:
 - An issue belongs with an open PRD or a chain already running: an issue has one parent, and a running chain's list is a queue being consumed.
 - An overlap or order that `issue-tracker.md`'s rules leave undecided.
 
-Ask in this shape (`CLAUDE.md`'s *Asking me to decide*, where the repo has one): the stake in one sentence, the question, one recommendation with one reason. When they ask for it plainer, give what each side gains and loses and what common practice is, then the recommendation again.
+Ask in this shape (the *Asking me to decide* section of the repo's `CLAUDE.md` or `AGENTS.md`, where it has one): the stake in one sentence, the question, one recommendation with one reason. When they ask for it plainer, give what each side gains and loses and what common practice is, then the recommendation again.
 
 ## Hard limits
 

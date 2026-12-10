@@ -69,7 +69,7 @@ const write = (root: string, rel: string, text: string): void =>
  * twice. vitest cannot interrupt a synchronous spawn, so an unbounded one is a
  * run that never ends rather than one that fails late (#145) — and the two
  * `tsc` spawns are the tightest case in the suite against vitest's 5-second
- * default, while guarding the `.js`-specifier convention `CLAUDE.md` states.
+ * default, while guarding the `.js`-specifier convention `AGENTS.md` states.
  *
  * The bound itself is `vitest.config.ts`'s, imported rather than written here:
  * this file wrote its own copy of the same figure until #144, which was equal by
@@ -695,7 +695,7 @@ describe("the version propagator refuses an unexpected set of pins", () => {
  * built and it comes back regardless. Both were run against this repo's own
  * `tsc`, in both directions. Restating the source directories here instead
  * would be a second copy of the build's entry set, and a new runner directory
- * — a routine change, per `CLAUDE.md` — would be compiled and unread.
+ * — a routine change, per `AGENTS.md` — would be compiled and unread.
  */
 /**
  * `tsc` against `tsconfig.build.json`, which is the only configuration that
@@ -785,8 +785,8 @@ describe("the release hook stays out of what ships", () => {
  * `--listFilesOnly` above does not answer this — it prints the program and stops
  * without typechecking it — so this is the same configuration asked the other
  * question. CI's Build step catches it too, one red round trip later; asking it
- * here is what makes the convention `CLAUDE.md` states checkable by the command
- * `CLAUDE.md` calls the gate.
+ * here is what makes the convention `AGENTS.md` states checkable by the command
+ * `AGENTS.md` calls the gate.
  */
 describe("what ships typechecks under the configuration that emits it", () => {
   it("names no `.ts` specifier outside the file that is never emitted", () => {

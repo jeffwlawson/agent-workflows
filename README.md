@@ -126,7 +126,7 @@ The prompts ship inside this package and are deliberately generic. They send the
 in the repository being worked on:
 
 - `GLOSSARY.md` — the domain model: the concepts, their relationships, and the seams between them.
-- `CLAUDE.md` — the commands and conventions, above all the **one command that gates everything**.
+- `CLAUDE.md` (or `AGENTS.md`, behind a one-line `CLAUDE.md` holding `@AGENTS.md`) — the commands and conventions, above all the **one command that gates everything**.
 
 An agent is only as good as those two files. There is no second copy of anyone's conventions inside
 this package to fall back on.

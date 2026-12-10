@@ -171,7 +171,7 @@ changes against the code as it was **before** the change. Its report, as the wor
 
 Read the domain model first, as *THE BASE BRANCH'S RULES* says: the base branch's `GLOSSARY.md`,
 never this checkout's copy, which is a change under review like any other changed file. Then explore
-the changed files in context. `CLAUDE.md` is already in your context; do not read it again.
+the changed files in context. Your project instructions are already in your context; do not read them again.
 
 1. **Correctness against the issue**: does the change do what the linked issue asked? Its
    acceptance criteria are ruled on one by one, under *ACCEPTANCE CRITERIA* above. Then the other
@@ -179,7 +179,7 @@ the changed files in context. `CLAUDE.md` is already in your context; do not rea
    Real scope creep is a finding. A deliberate difference the pull request explains is not: it
    goes in the summary's **Differs from the issue** line. On a PRD slice round the criteria are the
    slice's, so behaviour that belongs to another slice is behaviour nobody asked of this one.
-2. **Conventions**: the contract `CLAUDE.md` states for a change of this kind. Flag any
+2. **Conventions**: the contract your project instructions state for a change of this kind. Flag any
    deviation.
 3. **Domain correctness**: does it hold the distinctions the domain model draws, or has it
    collapsed two concepts the model keeps apart? A change whose behaviour is narrower or wider
@@ -254,7 +254,7 @@ the changed files in context. `CLAUDE.md` is already in your context; do not rea
    failing partway leaves partial or mismatched state; an action that cannot be undone once it runs
    (deleting data, migrating, publishing); a permission or credential it grants or leaves in place;
    or how a long-running process starts, restarts, or retries or re-dispatches work after a failure.
-   A change in a class the repository's `CODING_STANDARDS.md` or `CLAUDE.md` names as dangerous is
+   A change in a class the repository's `CODING_STANDARDS.md` or project instructions name as dangerous is
    one of these too. For each step the change adds or changes:
    - **What state does a failure at that step leave?** What the earlier steps did and the later
      ones did not, and whether the parts it touched are left mismatched.
@@ -304,7 +304,7 @@ where GitHub shows it. So do not state a verdict of your own: what decides it is
 record, not what your prose calls it.
 
 Quote the code or check result each finding rests on, and name in the finding's own text what it
-rests on: a criterion id, a rule in `CLAUDE.md`, `CODING_STANDARDS.md` or `GLOSSARY.md`, a check
+rests on: a criterion id, a rule in your project instructions, `CODING_STANDARDS.md` or `GLOSSARY.md`, a check
 result, a concrete input that fails, or, for a risk that no criterion or rule covers, a described way
 the change fails or can be abused. A reader should be able to check you without re-deriving your reasoning. A finding that
 can name none of these is a preference (a style choice, a "consider…", a rename you would accept

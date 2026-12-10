@@ -112,7 +112,7 @@ saying it again here is the same problem read twice.
   conditional notes. It is what tells a reader how much weight
   this review carries. It is posted on every review.
 - **`title`**: the pull request's title, one line, true of the change as it now stands, in the
-  commit convention `CLAUDE.md` names or conventional-commit style otherwise. The type comes from
+  commit convention your project instructions name or conventional-commit style otherwise. The type comes from
   what the diff does, not from the issue's title. Cut at 100 characters.
 - **`summary`**: the pull request's summary, in Markdown: zero, one or two sketches drawn from the
   diff, each in a fenced code block beside the text it supports, then what the change does, the

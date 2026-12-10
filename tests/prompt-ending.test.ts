@@ -40,7 +40,7 @@ describe.each(["implement/prompt.md", "implement-prd/prompt.md"])("%s verifies b
   });
 
   it("runs the verify command before committing, and states its re-run only at the commit", () => {
-    expect(text).toContain("Run the verify command `CLAUDE.md` names before committing. It must pass.");
+    expect(text.replace(/\s+/g, " ")).toContain("Run the verify command your project instructions name before committing. It must pass.");
     expect(text).not.toContain("Run it again only if anything changed after it passed.");
   });
 
@@ -56,19 +56,20 @@ it("implement searches a saved test run rather than running the tests again to s
 });
 
 /**
- * `claude -p` loads `CLAUDE.md` itself (#272), so implement says it is in
- * context rather than asking for a second copy, and keeps the reason it
- * defers to it. `GLOSSARY.md` is not loaded, so that read stays.
+ * `claude -p` loads `CLAUDE.md` itself (#272), so implement says the project
+ * instructions are in context rather than asking for a second copy, and keeps
+ * the reason it defers to them. It names no file for them (#960): an adopter's
+ * may live in `AGENTS.md`, behind a one-line `CLAUDE.md`. `GLOSSARY.md` is not loaded, so that read stays.
  */
-describe("implement treats CLAUDE.md as already loaded", () => {
+describe("implement treats its project instructions as already loaded", () => {
   const text = read("implement/prompt.md");
 
-  it("says CLAUDE.md is already in context and the rules to follow", () => {
-    expect(text).toContain("`CLAUDE.md` is already in your context; do not read it again. It is the rules to follow");
+  it("says the project instructions are already in context and the rules to follow", () => {
+    expect(text.replace(/\s+/g, " ")).toContain("Your project instructions are already in your context; do not read them again. They are the rules to follow");
   });
 
   it("keeps the reason for deferring to it", () => {
-    expect(text).toContain("it is the copy that is kept current");
+    expect(text.replace(/\s+/g, " ")).toContain("they are the copy that is kept current");
   });
 
   it("still asks for GLOSSARY.md to be read", () => {
@@ -81,6 +82,8 @@ describe("implement treats CLAUDE.md as already loaded", () => {
  * checkout, which loads `CLAUDE.md` before the prompt is read, so a prompt
  * asking for it again pays for a second copy on every run. Each says it is
  * already loaded, and none asks for it to be read; the domain model's read stays.
+ * None names `CLAUDE.md` (#960): each says "your project instructions", which
+ * an adopter may keep in `AGENTS.md` behind a one-line `CLAUDE.md`.
  */
 describe.each(Object.keys(RUNNERS).map((runner) => `${runner}/prompt.md`))("%s does not re-read CLAUDE.md", (prompt) => {
   const text = fs.readFileSync(prompt, "utf8");
@@ -92,10 +95,23 @@ describe.each(Object.keys(RUNNERS).map((runner) => `${runner}/prompt.md`))("%s d
     expect(text).not.toMatch(/^\s*- `CLAUDE\.md`:/m);
   });
 
-  it("says CLAUDE.md is already in context, and still asks for the domain model", () => {
-    expect(read(prompt)).toContain("`CLAUDE.md` is already in your context; do not read it again.");
+  it("says the project instructions are already in context, and still asks for the domain model", () => {
+    expect(read(prompt)).toContain("Your project instructions are already in your context; do not read them again.");
     expect(read(prompt)).toMatch(prompt === "review/prompt.md" ? /Read the domain model first/ : /Read `GLOSSARY\.md`/);
   });
+});
+
+/**
+ * The prompts name no instruction file (#960). An adopter may keep its
+ * instructions in `CLAUDE.md`, or in `AGENTS.md` behind a one-line `CLAUDE.md`
+ * holding `@AGENTS.md`; either way the agent has them in context, so every
+ * prompt and extraction file says "your project instructions" instead.
+ */
+it.each([
+  ...Object.keys(RUNNERS).map((runner) => `${runner}/prompt.md`),
+  ...fs.readdirSync(".").filter((dir) => fs.existsSync(`${dir}/extraction.md`)).map((dir) => `${dir}/extraction.md`),
+])("%s names no CLAUDE.md", (file) => {
+  expect(fs.readFileSync(file, "utf8")).not.toContain("CLAUDE.md");
 });
 
 /**

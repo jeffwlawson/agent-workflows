@@ -15,7 +15,7 @@ Words: a **task** is an issue or PRD the loop builds; a **trigger** is the label
 ## Before the first action
 
 1. **Two sources of rules.** They own everything this skill applies, and where they differ from it, they win.
-   - **The repo** (`<owner>/<repo>` from `git remote -v`): its `CLAUDE.md` and its `docs/agents/`, for its verify command, its release steps, its standards (with `CODING_STANDARDS.md` where `CLAUDE.md` points to one) and how to ask the maintainer.
+   - **The repo** (`<owner>/<repo>` from `git remote -v`): its `CLAUDE.md` or `AGENTS.md` and its `docs/agents/`, for its verify command, its release steps, its standards (with `CODING_STANDARDS.md` where that file points to one) and how to ask the maintainer.
    - **The loop**, at the release this repo runs: the `@v<tag>` on the `uses: jeffwlawson/agent-workflows/…` lines of its `.github/workflows/` callers. Read `GLOSSARY.md` and `docs/agents/` at that tag (`gh api 'repos/jeffwlawson/agent-workflows/contents/<path>?ref=v<tag>' -H 'Accept: application/vnd.github.raw'`), and `docs/deploying-the-service.md` where the repo runs on the service. The running loop behaves as its release does, even in agent-workflows, whose `main` is ahead of its pin.
 2. **GitHub access**: [references/github.md](references/github.md), before the first call.
 3. **The ledger and the lock**: [references/ledger.md](references/ledger.md). Read the ledger or start it, and take the lock. A lock another session holds is a question for the maintainer before anything else: one conductor per repository, as one orchestrator per repository.
@@ -97,7 +97,7 @@ At a natural boundary (a release cut, the batch merged, or the context filling):
 
 ## Stop and ask the maintainer
 
-At the four checkpoints, and before taking over a lock. Beyond them, only where the work cannot go on without a decision: a brief that is wrong or contradicts itself; a design question triage did not settle; anything that weakens a sandbox; the loop looks broken rather than the task; any spend on paid evals (say roughly how many runs, on which model); anything on the maintainer's own machines or accounts; the project's direction. Ask in `CLAUDE.md`'s *Asking me to decide* shape, where the repo has one: the stake in one sentence, the question, one recommendation with one reason. Ask about nothing you have not first prepared.
+At the four checkpoints, and before taking over a lock. Beyond them, only where the work cannot go on without a decision: a brief that is wrong or contradicts itself; a design question triage did not settle; anything that weakens a sandbox; the loop looks broken rather than the task; any spend on paid evals (say roughly how many runs, on which model); anything on the maintainer's own machines or accounts; the project's direction. Ask in the *Asking me to decide* shape of the repo's `CLAUDE.md` or `AGENTS.md`, where it has one: the stake in one sentence, the question, one recommendation with one reason. Ask about nothing you have not first prepared.
 
 ## Hard limits
 

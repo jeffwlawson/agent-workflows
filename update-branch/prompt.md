@@ -22,7 +22,7 @@ Resolve every conflict, commit the merge, and describe what you did.
 
 # RESOLUTION POLICY
 
-Read `GLOSSARY.md` first. `CLAUDE.md` is already in your context; do not read it again.
+Read `GLOSSARY.md` first. Your project instructions are already in your context; do not read them again.
 In `GLOSSARY.md`, read the `## Glossary` at the top first, then only the sections below it that
 the change touches; where it has no glossary, read it whole.
 
@@ -47,7 +47,7 @@ compiles and is still wrong.
 
 # VERIFY
 
-Run the verify command `CLAUDE.md` names after resolving. It must pass before you commit.
+Run the verify command your project instructions name after resolving. It must pass before you commit.
 
 A verify failure after your change is yours unless it also fails without your change. To show that,
 run the failing tests, not the whole suite, on `refs/remotes/origin/{{BASE_REF}}` in a separate worktree

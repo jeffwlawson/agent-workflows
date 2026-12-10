@@ -209,8 +209,8 @@ The **Merge Danger**, at a \`## Merge Danger\` heading, is laid out from fields 
 - **\`breaking\`**: one line per change a caller or a user has to act on, saying what they must do.
   An empty list where there is none.
 
-**\`title\`** is one line, true of the change as it now stands. Use the commit convention \`CLAUDE.md\`
-names, if it names one; otherwise conventional-commit style, \`type(scope): subject\`, with the scope
+**\`title\`** is one line, true of the change as it now stands. Use the commit convention your project
+instructions name, if they name one; otherwise conventional-commit style, \`type(scope): subject\`, with the scope
 optional. The **type comes from what the diff does**, not from the issue's title: a change the issue
 called a fix that adds a capability is \`feat\`. It is not the issue's title copied, and a title a
 maintainer edited is input in the same way the block is. A squash merge may land this line as the

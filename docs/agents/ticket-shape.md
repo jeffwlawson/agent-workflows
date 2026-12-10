@@ -226,5 +226,5 @@ workflow trigger label.
 
 **Do not edit the upstream skill files to achieve any of this.** They are installed, not vendored,
 and they get updated; a local edit is lost on the next update without telling anyone. The bridge
-lives in this repo — `CLAUDE.md` and this directory — which is the constraint
+lives in this repo — `AGENTS.md` and this directory — which is the constraint
 jeffwlawson/winget-manifest-lint#87 states and the reason `docs/agents/` exists at all.

@@ -49,7 +49,7 @@ The session's proxy may refuse `git push` to a PR branch, branch deletion (API o
 
 ## Local verify
 
-Run the repo's verify command (its `CLAUDE.md`, else its CI config) on the PR's exact head, yourself. Green CI is a second opinion, not yours.
+Run the repo's verify command (its `CLAUDE.md` or `AGENTS.md`, else its CI config) on the PR's exact head, yourself. Green CI is a second opinion, not yours.
 
 1. **Toolchain.** Use the versions the repo declares (`package.json` `engines`, `.nvmrc`, `.tool-versions`, `pyproject.toml`, `go.mod` and the like). A host toolchain below them fails tests for reasons unrelated to the PR.
 2. **History the tests read.** Fetch what the repo's tests need from git: `git fetch --tags origin` where tests read a tag (agent-workflows' read its pinned release with `git show v<pin>:…`).

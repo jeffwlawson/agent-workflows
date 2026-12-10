@@ -1,7 +1,7 @@
 # GLOSSARY.md
 
 The domain model. Start at the [Glossary](#glossary), then read only the sections a change touches;
-[CLAUDE.md](./CLAUDE.md) has the commands and conventions and points to
+[AGENTS.md](./AGENTS.md) has the commands and conventions and points to
 [CODING_STANDARDS.md](./CODING_STANDARDS.md), [README.md](./README.md) is for people
 installing the package, [docs/ADOPTING.md](./docs/ADOPTING.md) for people installing the loop.
 
@@ -76,7 +76,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Base-controlled | `pull_request_target` reads workflow YAML from the default branch while checking out the PR head. | `@main` in a `uses:` | [Base-controlled](#base-controlled-and-what-that-now-depends-on) |
 | Pin | The version in the YAML that takes the reusable and the package from one release. | | [The version pin](#the-version-pin-keeps-two-halves-in-step) |
 | `self-check`, rescue ref | Two invariants nothing fails on: the job id the CI wait excludes, and the ref a stopped run's commits are kept on. | | [Invariants with no runtime symptom](#invariants-with-no-runtime-symptom) |
-| Coding standards | The judgement calls no check enforces, in a repository's root `CODING_STANDARDS.md`: read by the review from the base branch, and by a writer only where the repository's `CLAUDE.md` points to it. | style guide; lint rules (a mechanical rule is a check); `REVIEW.md` (how the review behaves) | [The trust boundary](#the-trust-boundary) |
+| Coding standards | The judgement calls no check enforces, in a repository's root `CODING_STANDARDS.md`: read by the review from the base branch, and by a writer only where the repository's project instructions (`CLAUDE.md` or `AGENTS.md`) point to it. | style guide; lint rules (a mechanical rule is a check); `REVIEW.md` (how the review behaves) | [The trust boundary](#the-trust-boundary) |
 | Domain model | This file, a repository's root `GLOSSARY.md`, which every runner prompt reads by name: the review reads the base branch's copy, the writers their checkout's. The prompts themselves name no domain. | `CONTEXT.md` (the old name, which nothing reads); `GLOSSARY-MAP.md` (not read) | [The prompts name no domain](#the-prompts-name-no-domain) |
 
 ## What this is
@@ -659,7 +659,7 @@ workflow, with that job's grant and secrets. A **caller file** is the workflow f
 more of them, and the trigger is the file's. A caller's secrets are its own, and so is its grant
 when it declares one; a caller declaring none runs on the file's top-level `permissions:`, shared by
 every such job in the file, and a job-level block replaces that one rather than adding to it
-(`setup/callers.ts`, `permissionsFrom`). Where `CLAUDE.md` says "both caller sets" it means the
+(`setup/callers.ts`, `permissionsFrom`). Where [AGENTS.md](./AGENTS.md) says "both caller sets" it means the
 files: `examples/callers/` and `.github/workflows/agent-*.yml`. A caller an adopter does not have is a workflow they declined, whether the file is missing or only the job.
 
 **The reusable workflow** keeps only what Actions can do: the job graph and its conditions, the
@@ -991,7 +991,8 @@ repo: it runs with repo secrets and write access. Three things close it, and non
 
 The rules a review grades by are read from the base branch, never from the pull request's checkout
 (`review/base-rules.ts`): the root `REVIEW.md` and **coding standards** (`CODING_STANDARDS.md`),
-the base's copy of any `CLAUDE.md` the pull request changes, and the **domain model**, the root
+the base's copy of any `CLAUDE.md` or `AGENTS.md` the pull request changes (#960), with the files it
+loads through a link or an `@` import, and the **domain model**, the root
 `GLOSSARY.md`, which the review reads itself with `git show` from the base's tracking ref, since it
 reads only the sections a change touches (#959). A pull request that edits one is a change under
 review, not an instruction to its own reviewer.
@@ -1225,7 +1226,8 @@ The ones worth knowing because nothing fails when they break:
 
 The runners and prompts must stay free of any consuming repo's vocabulary — a test walks the runner
 surface and fails on it. The gate command is not named either: prompts say *"the verify command
-`CLAUDE.md` names"*, so an adopter writes their gate down once, in their own `CLAUDE.md`. The
+your project instructions name"*, so an adopter writes their gate down once, in their own
+`CLAUDE.md` or the `AGENTS.md` it imports. The prompts name neither file (#960). The
 domain is the adopter's own **domain model**, a root `GLOSSARY.md`, which the prompts read by that
 name only: the review reads the base branch's copy, so a pull request cannot change the model it is
 judged against (#959), and the writers (implement, implement-prd, fix, update-branch) read their

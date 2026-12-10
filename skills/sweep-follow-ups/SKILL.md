@@ -14,7 +14,7 @@ Words, used throughout:
 - **Finding:** one problem a follow-up issue records (the loop's `GLOSSARY.md`: *Minor finding*, *Follow-up*). Say "finding", never "item".
 - **Verdict:** what the check rules on one finding: fixed, obsolete, still real, needs a person, or not worth fixing.
 - **Batch:** batchable findings of one kind and one area, filed as one `ready-for-agent` brief.
-- **Area:** the files a reviewer would read together, usually one top-level folder or a part the repository's `CLAUDE.md` or `GLOSSARY.md` names. Derive areas from the paths of the findings you batch; name none in advance.
+- **Area:** the files a reviewer would read together, usually one top-level folder or a part the repository's `CLAUDE.md`, `AGENTS.md` or `GLOSSARY.md` names. Derive areas from the paths of the findings you batch; name none in advance.
 - **Sweep record:** a new issue this sweep opens, titled *Follow-up sweep, <date>, at <sha>*: its body is the proposal, its comments the decisions.
 - **Marker:** `<!-- sweep-follow-ups: <sha> -->`, carried by every write, with the SHA the sweep checked at.
 
@@ -22,7 +22,7 @@ Words, used throughout:
 
 Read these at run time; where they differ from this skill, they win.
 
-- `<owner>/<repo>` from `git remote -v`, and the repository's `CLAUDE.md` for how to ask the maintainer.
+- `<owner>/<repo>` from `git remote -v`, and the repository's `CLAUDE.md` or `AGENTS.md` for how to ask the maintainer.
 - `docs/agents/issue-tracker.md`: the brief shape, the *Where things are* format, the overlap check (*Before a brief*), and how to read, comment and close.
 - `docs/agents/triage-labels.md`: the labels.
 - `PROTECTED_ROOTS` in the loop's `shared/protected-paths.ts`: the paths whose change needs `agent:allow-protected`. In another repository, read it at the release its callers pin (`gh api 'repos/jeffwlawson/agent-workflows/contents/shared/protected-paths.ts?ref=v<tag>' -H 'Accept: application/vnd.github.raw'`).
@@ -52,4 +52,4 @@ Read these at run time; where they differ from this skill, they win.
 
 ## Stop and ask the maintainer
 
-A finding whose fix needs a decision is a verdict (*still real*, non-trivial, or *needs a person*), not a question mid-sweep: the summary carries it. Ask mid-sweep only when the sweep cannot go on (the fetch fails, a write is refused), in the shape the repository's `CLAUDE.md` gives (*Asking me to decide*): the stake, the question, one recommendation with one reason.
+A finding whose fix needs a decision is a verdict (*still real*, non-trivial, or *needs a person*), not a question mid-sweep: the summary carries it. Ask mid-sweep only when the sweep cannot go on (the fetch fails, a write is refused), in the shape the repository's `CLAUDE.md` or `AGENTS.md` gives (*Asking me to decide*): the stake, the question, one recommendation with one reason.

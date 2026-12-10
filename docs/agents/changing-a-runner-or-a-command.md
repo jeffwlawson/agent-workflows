@@ -63,4 +63,4 @@ the declaration.
    Nothing checks it: YAML shell steps write those strings as well as TypeScript, with no one call
    shape a test could read, and the record is exactly what a second orchestrator trips on.
 7. **Prompts name no domain.** No consuming repo's vocabulary, and never the gate command — say
-   "the verify command `CLAUDE.md` names". A test enforces both over the runner surface.
+   "the verify command your project instructions name", never `CLAUDE.md` or `AGENTS.md`. A test enforces both over the runner surface.

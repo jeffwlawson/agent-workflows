@@ -18,7 +18,7 @@ execution:
 
 inputs:
   BASE_RULES: |-
-    (The base branch has no `REVIEW.md` and no `CODING_STANDARDS.md`, and this pull request changes no `CLAUDE.md`.)
+    (The base branch has no `REVIEW.md` and no `CODING_STANDARDS.md`, and this pull request changes no `CLAUDE.md` or `AGENTS.md`.)
 
     **The domain model** is the repository's `GLOSSARY.md` as `main` has it, not this checkout's copy. Read it with `git show refs/remotes/origin/main:GLOSSARY.md`: its `## Glossary` first, then only the sections below it that the change touches; where it has no glossary, read it whole.
   CI_STATUS: "(CI results were not collected for this run.)"

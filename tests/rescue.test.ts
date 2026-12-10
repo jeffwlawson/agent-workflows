@@ -136,7 +136,7 @@ describe("the resume prompt section", () => {
     expect(section).toContain(`\`${BRANCH}\``);
     expect(section).toContain("3 commit(s)");
     expect(section).toContain("unverified");
-    expect(section).toContain("Run the verify command `CLAUDE.md` names before going further");
+    expect(section).toContain("Run the verify command your project instructions name before going further");
   });
 
   it("is empty where the run did not resume", () => {
@@ -169,7 +169,7 @@ describe.each([
 
   it("asks for a commit as soon as the work first passes the verify command", () => {
     expect(text.replace(/\s+/g, " ")).toContain(
-      "Commit as soon as the work first passes the verify command `CLAUDE.md` names, and make later changes as further commits.",
+      "Commit as soon as the work first passes the verify command your project instructions name, and make later changes as further commits.",
     );
   });
 

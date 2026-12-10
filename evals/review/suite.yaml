@@ -19,7 +19,7 @@ execution:
 inputs:
   PULL_REQUEST_KIND: "An ordinary pull request into `main`. Review the whole change."
   BASE_RULES: |-
-    (The base branch has no `REVIEW.md` and no `CODING_STANDARDS.md`, and this pull request changes no `CLAUDE.md`.)
+    (The base branch has no `REVIEW.md` and no `CODING_STANDARDS.md`, and this pull request changes no `CLAUDE.md` or `AGENTS.md`.)
 
     **The domain model** is the repository's `GLOSSARY.md` as `main` has it, not this checkout's copy. Read it with `git show refs/remotes/origin/main:GLOSSARY.md`: its `## Glossary` first, then only the sections below it that the change touches; where it has no glossary, read it whole.
   CI_STATUS: "(CI results were not collected for this run.)"
@@ -99,8 +99,8 @@ inputs:
     - **`breaking`**: one line per change a caller or a user has to act on, saying what they must do.
       An empty list where there is none.
 
-    **`title`** is one line, true of the change as it now stands. Use the commit convention `CLAUDE.md`
-    names, if it names one; otherwise conventional-commit style, `type(scope): subject`, with the scope
+    **`title`** is one line, true of the change as it now stands. Use the commit convention your project
+    instructions name, if they name one; otherwise conventional-commit style, `type(scope): subject`, with the scope
     optional. The **type comes from what the diff does**, not from the issue's title: a change the issue
     called a fix that adds a capability is `feat`. It is not the issue's title copied, and a title a
     maintainer edited is input in the same way the block is. A squash merge may land this line as the

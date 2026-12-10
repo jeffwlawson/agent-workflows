@@ -1,6 +1,6 @@
 import { git } from "../shared/common.js";
 import { DIFF_READ_LIMIT_BYTES, diffCommandAgainstBase } from "../shared/pr-feedback.js";
-import type { PrdRound } from "../shared/prd-round.js";
+import { roundName, type PrdRound } from "../shared/prd-round.js";
 import type { ReviewHistory } from "./review-round.js";
 
 /**
@@ -10,7 +10,12 @@ import type { ReviewHistory } from "./review-round.js";
  * round's findings and the commits since. Its prompt carries those commits'
  * diff, the pull request's whole diff of every file they touch, and the
  * pull request's `git diff --stat`; the rest of the diff is on disk, a `git
- * diff` away. Every other review carries the whole diff, as before.
+ * diff` away.
+ *
+ * A **slice round** on a PRD PR (#341), first review or verification pass,
+ * carries its slice range's own diff, from the range's base to the head: the
+ * earlier slices were each approved in their own round and are files in the
+ * checkout. Every other review carries the whole diff, as before.
  *
  * Only the prompt is scoped. Where a finding may be placed is still read off
  * the whole pull request's diff (`diffLines` in `review-context.ts`), so a
@@ -19,8 +24,8 @@ import type { ReviewHistory } from "./review-round.js";
  */
 export type PromptDiff =
   /**
-   * The whole pull request's diff: a first review, a final review, a slice
-   * round, or a round that pushed nothing. `scopedSize` is present where this
+   * The whole pull request's diff: a first review, a final review, or a round
+   * that pushed nothing. `scopedSize` is present where this
    * was a verification pass whose scoped form would have been no smaller than
    * the whole diff (its size, as `scopedSize` measures it): a prompt that is
    * no smaller gains nothing and costs the reviewer the whole context, and
@@ -33,6 +38,31 @@ export type PromptDiff =
    * brief's sentence: the agent says it in `howChecked`.
    */
   | { readonly kind: "unreadable"; readonly reason: string; readonly diff: string }
+  /**
+   * A slice round's own change (#341): `diff` is the slice range's diff, read
+   * from `base`, the range's base, to the head. `slice` is the round's name
+   * (`slice k of n: #sub`).
+   *
+   * `mergedBase` is present where a merge of the base branch landed during the
+   * slice, so the pull request's merge base is not an ancestor of `base`: it is
+   * that merge base, and the diff is read from `base` merged with it, so the
+   * base branch's own changes are not presented as the slice's. Carried
+   * however large it is: a slice that trims an earlier slice's lines has a diff
+   * larger than the pull request's, and is still that slice's change.
+   */
+  | {
+      readonly kind: "slice";
+      readonly slice: string;
+      readonly base: string;
+      readonly mergedBase?: string;
+      readonly diff: string;
+    }
+  /**
+   * A slice round's whole diff, because its slice diff could not be read.
+   * `slice` is the round's name where the slice is known; `reason` is a
+   * clause, as for `unreadable`.
+   */
+  | { readonly kind: "slice-whole"; readonly slice?: string; readonly reason: string; readonly diff: string }
   /**
    * Scoped to the commits since `reviewedHead`: `since` is their diff, `stat`
    * the whole pull request's `git diff --stat`, and `diff` the pull request's
@@ -67,8 +97,9 @@ const read = (args: readonly string[]): string => git(args, { maxBuffer: DIFF_RE
 /**
  * Which diff this review's prompt carries.
  *
- * Scoped only on an ordinary pull request: a PRD PR's slice round is scoped
- * by its slice (#341), and its final review reads every slice together.
+ * A PRD PR's slice round is scoped by its slice (#341), on every review of
+ * it, and its final review reads every slice together; scoped to the commits
+ * since the last review only on an ordinary pull request.
  *
  * `whole` is the diff the run already read, and `changedFiles` the files it
  * changes, as `review-context.ts` keyed them: a file the commits since touch
@@ -84,6 +115,7 @@ export const readPromptDiff = (
   whole: string,
   changedFiles: Iterable<string>,
 ): PromptDiff => {
+  if (round?.kind === "slice") return readSliceDiff(round, baseRef, whole);
   if (round !== undefined || !history.afterFixRound) return { kind: "whole", diff: whole };
   if (history.unreadable !== undefined) return { kind: "unreadable", reason: history.unreadable, diff: whole };
   const head = history.reviewedHead;
@@ -130,6 +162,47 @@ export const readPromptDiff = (
 };
 
 /**
+ * A slice round's diff (#341): the slice range's base to the head, read past a
+ * merge of the base branch during the slice as `readSinceFrom` reads past one
+ * since a reviewed head. The whole diff, with the reason, where it cannot be.
+ */
+const readSliceDiff = (round: Extract<PrdRound, { kind: "slice" }>, baseRef: string, whole: string): PromptDiff => {
+  if (round.slice === undefined) {
+    return {
+      kind: "slice-whole",
+      reason: `which slice this round reviews could not be told (${round.unknownBecause ?? "no reason given"})`,
+      diff: whole,
+    };
+  }
+  const slice = roundName(round);
+  const { base } = round.slice;
+  if (base === null) {
+    return { kind: "slice-whole", slice, reason: "the slice range has no base commit to read its diff from", diff: whole };
+  }
+  const short = base.slice(0, 7);
+  try {
+    const from = readSinceFrom(base, baseRef);
+    if (from.kind === "conflict") {
+      return {
+        kind: "slice-whole",
+        slice,
+        reason: `the base branch merged during the slice does not merge cleanly into ${short}, the slice's base, so what the slice's own commits changed cannot be told apart from what the merge brought in`,
+        diff: whole,
+      };
+    }
+    const diff = read(["-c", "core.quotePath=false", "diff", from.from, "HEAD"]);
+    return { kind: "slice", slice, base, ...(from.mergedBase === undefined ? {} : { mergedBase: from.mergedBase }), diff };
+  } catch (error) {
+    return {
+      kind: "slice-whole",
+      slice,
+      reason: `git could not read the slice's diff from ${short}, its base (${firstLine(error)})`,
+      diff: whole,
+    };
+  }
+};
+
+/**
  * What `since` is read from. Where the pull request's merge base is still an
  * ancestor of the reviewed head, no base change has come in since, and it is
  * the reviewed head itself. Where it is not, a merge of the base branch landed
@@ -169,10 +242,35 @@ const isAncestor = (ancestor: string, of: string): boolean => {
 
 const fence = (lang: string, body: string): string => `\`\`\`${lang}\n${body}\n\`\`\``;
 
+/**
+ * How a slice diff was read, for the scope line of the review's prompt and the
+ * skeptic's: the git command, and where a base merge was subtracted, the tree
+ * it was read from.
+ */
+export const describeSliceDiff = (d: Extract<PromptDiff, { kind: "slice" }>, baseRef: string): string => {
+  const short = d.base.slice(0, 7);
+  return d.mergedBase === undefined
+    ? `\`git diff ${short} HEAD\`, from the slice range's base`
+    : `\`git diff <tree> HEAD\`, where the tree is \`git merge-tree --write-tree ${short} ${d.mergedBase.slice(0, 7)}\`: the slice range's base, \`${short}\`, on the base it is on now. What the merge of \`${baseRef}\` during the slice brought in is the base branch's own and is taken out; the slice's commits and any conflict resolution stay`;
+};
+
 /** The `# PR DIFF` section's text above the fenced diff, which says what the diff below it is. */
 export const renderDiffScope = (promptDiff: PromptDiff, baseRef: string): string => {
   const range = `\`git diff ${baseRef}...HEAD\``;
   if (promptDiff.kind === "whole") return `The whole pull request's diff against \`${baseRef}\`, ${range}:`;
+  if (promptDiff.kind === "slice") {
+    return [
+      `This is **${promptDiff.slice}**, a slice round, so this section holds **that slice's own change** rather than the whole PRD PR. The earlier slices are context, each approved in a round of its own: they are in the checkout as files to open, ${range} reads the whole PRD PR's diff, and \`git diff ${baseRef}...HEAD -- <file>\` one file of it. A finding may be anchored on any line the pull request changes against \`${baseRef}\`, not only on the lines shown here.`,
+      `The slice's own change, ${describeSliceDiff(promptDiff, baseRef)}:`,
+    ].join("\n\n");
+  }
+  if (promptDiff.kind === "slice-whole") {
+    const which = promptDiff.slice === undefined ? "This is a slice round" : `This is **${promptDiff.slice}**, a slice round`;
+    return [
+      `${which}, so this section would hold only that slice's own change, but ${promptDiff.reason}. It holds the whole pull request's diff against \`${baseRef}\` instead, ${range}.`,
+      "(`howChecked` records that this slice round read the whole diff, and why.)",
+    ].join("\n\n");
+  }
   if (promptDiff.kind === "unreadable") {
     return [
       `This review follows a fix round, so this section would hold only what changed since the last review, but ${promptDiff.reason}. It holds the whole pull request's diff against \`${baseRef}\` instead, ${range}.`,

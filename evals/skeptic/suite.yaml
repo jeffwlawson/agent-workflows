@@ -7,6 +7,8 @@
 # CI_STATUS are the review suite's, as review/review.ts renders them for a
 # base with a root GLOSSARY.md and no CI results collected. Each case sets its
 # own CANDIDATES and ACCEPTANCE_CRITERIA, and the run takes PR_DIFF.
+# DIFF_SCOPE is the line skepticDiff (review/skeptic.ts) puts above the whole
+# pull request's diff, which every case here replays.
 #
 # Every keep case replays a finding at the head it was raised on, and its drop
 # case the same finding, word for word, at the head that fixed it.
@@ -22,6 +24,7 @@ inputs:
 
     **The domain model** is the repository's `GLOSSARY.md` as `main` has it, not this checkout's copy. Read it with `git show refs/remotes/origin/main:GLOSSARY.md`: its `## Glossary` first, then only the sections below it that the change touches; where it has no glossary, read it whole.
   CI_STATUS: "(CI results were not collected for this run.)"
+  DIFF_SCOPE: "The whole pull request's diff against its base:"
 
 # Appended after the rendered prompt. The runner's second phase, which turns
 # the rulings into structured output, does not run here, so the rulings have

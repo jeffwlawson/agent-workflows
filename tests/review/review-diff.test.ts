@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUBPROCESS_TIMEOUT } from "../../vitest.config.js";
 import { readPromptDiff, renderDiffScope, scopedSize, type PromptDiff } from "../../review/review-diff.js";
 import type { ReviewHistory } from "../../review/review-round.js";
+import type { PrdRound } from "../../shared/prd-round.js";
+import { sliceRanges, type BranchCommit } from "../../shared/slice-ranges.js";
 import { keyedByChangedFiles, parseDiffLines, parseNameStatus } from "../../shared/diff-lines.js";
 import { changedFilesCommandAgainstBase, diffCommandAgainstBase } from "../../shared/pr-feedback.js";
 import { placeFindings } from "../../shared/review-findings.js";
@@ -344,22 +346,16 @@ describe("readPromptDiff after a merge of the base branch", () => {
 
 describe("readPromptDiff on any other review", () => {
   it(
-    "carries the whole diff on a first review, a final review and a slice round",
+    "carries the whole diff on a first review and a final review",
     () => {
       const built = FIXTURES[0]![1]();
       const { whole, changed } = pullRequest();
 
       const first = readPromptDiff({ afterFixRound: false, unreviewedCommits: true }, undefined, "main", whole, changed);
       const final = readPromptDiff(afterFixRound(built.reviewed), { kind: "final", parent: "7" }, "main", whole, changed);
-      const slice = readPromptDiff(
-        afterFixRound(built.reviewed),
-        { kind: "slice", parent: "7", slice: undefined, unknownBecause: "no slice" },
-        "main",
-        whole,
-        changed,
-      );
+      const finalFirst = readPromptDiff({ afterFixRound: false, unreviewedCommits: true }, { kind: "final", parent: "7" }, "main", whole, changed);
 
-      for (const d of [first, final, slice]) {
+      for (const d of [first, final, finalFirst]) {
         expect(d).toEqual({ kind: "whole", diff: whole });
         expect(renderDiffScope(d, "main")).toBe("The whole pull request's diff against `main`, `git diff main...HEAD`:");
       }
@@ -382,6 +378,266 @@ describe("readPromptDiff on any other review", () => {
   );
 });
 
+/**
+ * A slice round on a PRD PR (#341): its prompt carries the slice range's own
+ * diff, from the range's base to the head, so its size follows the slice
+ * rather than the chain. Each PRD branch is built by git, with the trailers
+ * `implement-prd` gives its commits, and the range's base is read off its
+ * first-parent log by `sliceRanges`, as `readSliceRound` reads it.
+ */
+describe("readPromptDiff on a slice round", () => {
+  const SUBS = [10, 11, 12] as const;
+
+  /** The PRD branch's first-parent log, as `readPrdBranch` reads it. */
+  const branchLog = (): BranchCommit[] =>
+    g("log", "--first-parent", "--format=%H%x1f%P%x1f%B%x1e")
+      .split("\x1e")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "")
+      .map((entry) => {
+        const [sha = "", parents = "", body = ""] = entry.split("\x1f");
+        const slice = /^Agent-Slice: #(\d+)$/m.exec(body)?.[1];
+        return {
+          sha,
+          parents: parents.split(" ").filter(Boolean),
+          slice: slice === undefined ? null : Number(slice),
+          catchUp: /^Agent-Catch-Up:/m.test(body),
+        };
+      });
+
+  /** The round of the latest slice on the branch, its base read off the branch. */
+  const currentRound = (): Extract<PrdRound, { kind: "slice" }> => {
+    const ranges = sliceRanges(branchLog(), SUBS.map((number) => ({ number, state: "OPEN" as const })));
+    const current = ranges.current!;
+    const range = ranges.slices.find((x) => x.subIssue === current.subIssue)!.range!;
+    return {
+      kind: "slice",
+      parent: "222",
+      slice: { ...current, base: range.base, commits: range.commits.map((sha) => ({ sha, subject: "", merge: false, resolution: "" })) },
+    };
+  };
+
+  const onMain = (file: string, text: string): void => {
+    g("checkout", "-q", "main");
+    write(file, text);
+    commitAll(`main: ${file}`);
+    g("checkout", "-q", "agent/issue-1-change");
+  };
+
+  /** Slice 1 (#10), a change of `main` caught up with, and slice 2 (#11) begun. */
+  const twoSlices = (): { readonly catchUp: string } => {
+    write("src/a.ts", lines("a", 40).replace("a line 7", "a, slice one line 7"));
+    write("src/one.ts", lines("one", 300));
+    commitAll("feat: slice one\n\nAgent-Slice: #10");
+    onMain("docs/c.md", lines("c, on main", 80));
+    g("merge", "-q", "--no-edit", "-m", "Merge main\n\nAgent-Catch-Up: #11", "main");
+    const catchUp = g("rev-parse", "HEAD").trim();
+    write("src/b.ts", lines("b", 120).replace("b line 5", "b, slice two line 5"));
+    commitAll("feat: slice two\n\nAgent-Slice: #11");
+    return { catchUp };
+  };
+
+  it.each([
+    ["its first review", { afterFixRound: false, unreviewedCommits: true } as ReviewHistory, false],
+    ["a review after a fix commit in it", undefined, true],
+  ] as const)(
+    "carries only the slice's own change on %s, and says how to read the rest",
+    (_name, history, fixed) => {
+      const { catchUp } = twoSlices();
+      const reviewed = g("rev-parse", "HEAD").trim();
+      if (fixed) {
+        write("src/b.ts", lines("b", 120).replace("b line 5", "b, slice two line 5").replace("b line 9", "b, fixed line 9"));
+        commitAll("fix: a finding");
+      }
+      const { whole, changed } = pullRequest();
+      const round = currentRound();
+      expect(round.slice?.base).toBe(catchUp);
+
+      const d = readPromptDiff(history ?? afterFixRound(reviewed), round, "main", whole, changed);
+
+      expect(d.kind).toBe("slice");
+      if (d.kind !== "slice") return;
+      expect(d.diff).toBe(g("-c", "core.quotePath=false", "diff", catchUp, "HEAD"));
+      expect(d.diff).toContain("b, slice two line 5");
+      if (fixed) expect(d.diff).toContain("b, fixed line 9");
+      // Not the earlier slice's commits, nor the catch-up merge's base changes.
+      expect(d.diff).not.toContain("src/one.ts");
+      expect(d.diff).not.toContain("slice one");
+      expect(d.diff).not.toContain("on main");
+      expect(whole).toContain("src/one.ts");
+      const scope = renderDiffScope(d, "main");
+      expect(scope).toContain("**slice 2 of 3: #11**");
+      expect(scope).toContain(`\`git diff ${catchUp.slice(0, 7)} HEAD\``);
+      expect(scope).toContain("in the checkout as files to open");
+      expect(scope).toContain("`git diff main...HEAD` reads the whole PRD PR's diff");
+      expect(scope).toContain("may be anchored on any line the pull request changes against `main`");
+    },
+    ceiling,
+  );
+
+  it(
+    "gives two slices of the same size the same size of section, however long the chain before them",
+    () => {
+      const first = { afterFixRound: false, unreviewedCommits: true } as const;
+      write("src/s1.ts", lines("s1", 200));
+      commitAll("feat: slice one\n\nAgent-Slice: #10");
+      write("src/s2.ts", lines("s2", 50));
+      commitAll("feat: slice two\n\nAgent-Slice: #11");
+      const second = readPromptDiff(first, currentRound(), "main", pullRequest().whole, []);
+      write("src/s3.ts", lines("s3", 50));
+      commitAll("feat: slice three\n\nAgent-Slice: #12");
+      const third = readPromptDiff(first, currentRound(), "main", pullRequest().whole, []);
+
+      expect(second.kind).toBe("slice");
+      expect(third.kind).toBe("slice");
+      expect(section(third).length).toBe(section(second).length);
+      // The whole diff grew by the third slice; the prompt's section did not.
+      expect(pullRequest().whole.length).toBeGreaterThan(section(third).length * 3);
+    },
+    ceiling,
+  );
+
+  it(
+    "leaves out what a merge of the base branch during the slice brought in, and keeps its conflict resolution",
+    () => {
+      twoSlices();
+      // `main` changes the line slice two changed, and a file of its own.
+      g("checkout", "-q", "main");
+      write("src/b.ts", lines("b", 120).replace("b line 5", "b, on main line 5"));
+      write("src/other.ts", lines("other, on main", 60));
+      commitAll("main: b and other");
+      g("checkout", "-q", "agent/issue-1-change");
+      try {
+        g("merge", "-q", "--no-edit", "main");
+      } catch {
+        // The conflict this case is about, resolved as a person would.
+      }
+      write("src/b.ts", lines("b", 120).replace("b line 5", "b, resolved line 5"));
+      commitAll("Merge main");
+      write("src/b.ts", lines("b", 120).replace("b line 5", "b, resolved line 5").replace("b line 9", "b, slice two line 9"));
+      commitAll("feat: more of slice two");
+      const { whole, changed } = pullRequest();
+
+      const d = readPromptDiff({ afterFixRound: false, unreviewedCommits: true }, currentRound(), "main", whole, changed);
+
+      expect(d.kind).toBe("slice");
+      if (d.kind !== "slice") return;
+      expect(d.mergedBase).toBe(g("merge-base", "main", "HEAD").trim());
+      expect(d.diff).toContain("b, resolved line 5");
+      expect(d.diff).toContain("b, slice two line 9");
+      expect(d.diff).not.toContain("src/other.ts");
+      expect(d.diff).not.toContain("src/one.ts");
+      expect(renderDiffScope(d, "main")).toContain(`git merge-tree --write-tree ${d.base.slice(0, 7)} ${d.mergedBase!.slice(0, 7)}`);
+    },
+    ceiling,
+  );
+
+  it(
+    "carries the whole diff, and asks howChecked to say why, where the merge during the slice conflicts with its base",
+    () => {
+      twoSlices();
+      // `main` changes the line slice one changed, which is in the slice's base.
+      g("checkout", "-q", "main");
+      write("src/a.ts", lines("a", 40).replace("a line 7", "a, on main line 7"));
+      commitAll("main: a");
+      g("checkout", "-q", "agent/issue-1-change");
+      try {
+        g("merge", "-q", "--no-edit", "main");
+      } catch {
+        // Resolved below.
+      }
+      write("src/a.ts", lines("a", 40).replace("a line 7", "a, resolved line 7"));
+      commitAll("Merge main");
+      const { whole, changed } = pullRequest();
+      const round = currentRound();
+
+      const d = readPromptDiff({ afterFixRound: false, unreviewedCommits: true }, round, "main", whole, changed);
+
+      expect(d).toMatchObject({ kind: "slice-whole", slice: "slice 2 of 3: #11", diff: whole });
+      const scope = renderDiffScope(d, "main");
+      expect(scope).toContain("**slice 2 of 3: #11**, a slice round");
+      expect(scope).toContain(`does not merge cleanly into ${round.slice!.base!.slice(0, 7)}, the slice's base`);
+      expect(scope).toContain("It holds the whole pull request's diff against `main` instead");
+      expect(scope).toContain("(`howChecked` records that this slice round read the whole diff, and why.)");
+    },
+    ceiling,
+  );
+
+  it(
+    "carries the slice's own change where it trims an earlier slice, though that is larger than the whole diff",
+    () => {
+      twoSlices();
+      g("rm", "-q", "src/one.ts");
+      write("src/b.ts", lines("b", 120));
+      commitAll("refactor: slice two drops what slice one added");
+      const { whole, changed } = pullRequest();
+
+      const d = readPromptDiff({ afterFixRound: false, unreviewedCommits: true }, currentRound(), "main", whole, changed);
+
+      expect(d.kind).toBe("slice");
+      expect(d.diff).toContain("deleted file mode");
+      expect(d.diff).toContain("-one line 300");
+      expect(d.diff.length).toBeGreaterThan(whole.length);
+    },
+    ceiling,
+  );
+
+  it(
+    "places findings off the whole pull request's diff: an earlier slice's line, and neither a line the pull request no longer changes nor an untouched file",
+    () => {
+      twoSlices();
+      g("rm", "-q", "src/one.ts");
+      commitAll("refactor: slice two drops what slice one added");
+      const { whole, changed } = pullRequest();
+      const d = readPromptDiff({ afterFixRound: false, unreviewedCommits: true }, currentRound(), "main", whole, changed);
+      expect(d.diff).not.toContain("a, slice one line 7");
+      expect(d.diff).toContain("-one line 12");
+
+      const finding = (path: string, line: number) => ({ title: path, path, line, body: "**Fix before merge.** x", severity: "medium" as const });
+      const { placed, unanchored } = placeFindings(
+        [finding("src/a.ts", 7), finding("src/one.ts", 12), finding("docs/untouched.md", 1)],
+        keyedByChangedFiles(parseDiffLines(whole), changed),
+      );
+
+      // The earlier slice's line, left out of the prompt, the pull request still changes.
+      expect(placed.map((p) => [p.finding.path, p.placement])).toEqual([["src/a.ts", "line"]]);
+      // A line only the slice's diff shows, and a file nothing changes, go to the body.
+      expect(unanchored.map((f) => f.path)).toEqual(["src/one.ts", "docs/untouched.md"]);
+    },
+    ceiling,
+  );
+
+  const fallbacks: readonly (readonly [string, (round: Extract<PrdRound, { kind: "slice" }>) => Extract<PrdRound, { kind: "slice" }>, string])[] = [
+    ["the slice could not be told", () => ({ kind: "slice", parent: "222", slice: undefined, unknownBecause: "the log could not be read" }), "which slice this round reviews could not be told (the log could not be read)"],
+    ["the slice range has no base", (round) => ({ ...round, slice: { ...round.slice!, base: null } }), "the slice range has no base commit to read its diff from"],
+    [
+      "git cannot read the slice's diff",
+      (round) => ({ ...round, slice: { ...round.slice!, base: "0123456789abcdef0123456789abcdef01234567" } }),
+      "git could not read the slice's diff from 0123456, its base",
+    ],
+  ];
+
+  it.each(fallbacks)(
+    "carries the whole diff, and asks howChecked to say why, where %s",
+    (_name, alter, reason) => {
+      twoSlices();
+      const { whole, changed } = pullRequest();
+
+      const d = readPromptDiff({ afterFixRound: false, unreviewedCommits: true }, alter(currentRound()), "main", whole, changed);
+
+      expect(d.kind).toBe("slice-whole");
+      expect(d.diff).toBe(whole);
+      const scope = renderDiffScope(d, "main");
+      expect(scope).toMatch(/^This is (a slice round|\*\*slice 2 of 3: #11\*\*, a slice round), so this section would hold only that slice's own change, but /);
+      expect(scope).toContain(reason);
+      expect(scope).toContain("It holds the whole pull request's diff against `main` instead, `git diff main...HEAD`.");
+      expect(scope).toContain("(`howChecked` records that this slice round read the whole diff, and why.)");
+      expect(scope).not.toMatch(/say so in `howChecked`/i);
+    },
+    ceiling,
+  );
+});
+
 describe("the review runner and its prompt", () => {
   const RUNNER = fs.readFileSync(path.join(import.meta.dirname, "../../review/review.ts"), "utf8");
   const PROMPT = fs.readFileSync(path.join(import.meta.dirname, "../../review/prompt.md"), "utf8");
@@ -395,6 +651,20 @@ describe("the review runner and its prompt", () => {
 
   it("logs both sizes where the scoped form was no smaller than the whole", () => {
     expect(RUNNER).toContain("because the scoped form would be ${promptDiff.scopedSize} bytes");
+  });
+
+  it("logs a slice diff by the slice and both sizes, and a slice round's fallback by its reason", () => {
+    expect(RUNNER).toContain("`Prompt diff: ${promptDiff.slice}'s own, ${promptDiff.diff.length} bytes, against the whole pull request's ${context.diff.length}.`");
+    expect(RUNNER).toContain('promptDiff.kind === "unreadable" || promptDiff.kind === "slice-whole"');
+  });
+
+  it("hands the skeptic the diff skepticDiff chose from the review's", () => {
+    expect(RUNNER).toContain("...skepticDiff(promptDiff, context.diff, BASE_REF)");
+    expect(RUNNER).not.toMatch(/PR_DIFF: context\.diff/);
+  });
+
+  it("asks howChecked for a whole diff of a verification pass or a slice round", () => {
+    expect(PROMPT).toContain("that *PR DIFF* holds the whole diff of a verification pass or slice round, and why;");
   });
 
   it("places findings off the whole pull request's diff, not the prompt's", () => {

@@ -46,6 +46,7 @@ import { renderDiffScope } from "../review/review-diff.js";
 import { renderFixDiffScope } from "../fix/fix-diff.js";
 import { describeHistory } from "../review/review-round.js";
 import { renderSinceBriefForReview } from "../review/since-brief.js";
+import { skepticDiff } from "../review/skeptic.js";
 import { renderBaseRulesForReview } from "../review/base-rules.js";
 import { SUBPROCESS_TIMEOUT } from "../vitest.config.js";
 
@@ -456,6 +457,7 @@ describe("the inputs the suites fix", () => {
     skeptic: {
       BASE_RULES: () => expect(skeptic["BASE_RULES"]).toBe(review["BASE_RULES"]),
       CI_STATUS: () => expect(skeptic["CI_STATUS"]).toBe(review["CI_STATUS"]),
+      DIFF_SCOPE: () => expect(skeptic["DIFF_SCOPE"]).toBe(skepticDiff({ kind: "whole", diff: "" }, "", "main").DIFF_SCOPE),
     },
   };
 

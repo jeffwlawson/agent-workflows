@@ -4509,10 +4509,11 @@ describe("the review brief asks for howChecked once, as one ordered contract", (
    * test reading prompt.md alone cannot see it, so it is held to the same
    * rule here (#750's review).
    */
-  it("is asked for nowhere in the text the runner writes into the brief either", () => {
-    const scope = plain(
-      renderDiffScope({ kind: "unreadable", reason: "the commits since the last review could not be listed", diff: "" }, "main"),
-    );
+  it.each([
+    ["a verification pass", { kind: "unreadable", reason: "the commits since the last review could not be listed", diff: "" }],
+    ["a slice round (#341)", { kind: "slice-whole", slice: "slice 2 of 3: #11", reason: "the slice range has no base commit", diff: "" }],
+  ] as const)("is asked for nowhere in the text the runner writes into the brief either, on %s's whole diff", (_name, promptDiff) => {
+    const scope = plain(renderDiffScope(promptDiff, "main"));
     const mentions = [...scope.matchAll(/.?`howChecked`/g)].map((m) => m[0]);
 
     expect(mentions.length).toBeGreaterThan(0);

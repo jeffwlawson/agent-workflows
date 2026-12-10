@@ -1019,12 +1019,14 @@ const threeDotRange = (baseRef: string | undefined): string => {
  * The most of a three-dot patch the review reads: 4 MiB.
  *
  * It was `execFileSync`'s default buffer, 1 MiB, which nobody chose, and a PRD
- * PR reaches that by its eleventh slice, because every slice round reads the
- * whole PRD's diff against its base (#424 stopped at 1,101,424 bytes). The
- * diff goes into the agent's prompt whole, so the ceiling is the model's
- * context rather than the buffer: 4 MiB is already around a million tokens,
- * and a refusal that names the size reads better than a prompt that will not
- * fit.
+ * PR reached that by its eleventh slice, when every slice round's prompt
+ * carried the whole PRD's diff against its base (#424 stopped at 1,101,424
+ * bytes). A slice round's prompt now carries its slice's own diff (#341), but
+ * every review still reads the whole diff here to place its findings, and a
+ * final review or an ordinary pull request puts it into the prompt whole, so
+ * the ceiling is the model's context rather than the buffer: 4 MiB is already
+ * around a million tokens, and a refusal that names the size reads better than
+ * a prompt that will not fit.
  */
 export const DIFF_READ_LIMIT_BYTES = 4 * 1024 * 1024;
 

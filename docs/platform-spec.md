@@ -3117,7 +3117,7 @@ diffing, which the orchestrator prepares, and `RESCUE_REF` fetched to
 >   the failed checkout, in an empty workspace, and fails there with a reason that names the
 >   missing repository rather than the checkout. The service names the cause instead, as every
 >   run function with a checkout before publish does.
-> - **No run link, and the download is a success** wherever the agent's job ran: the hand-over is
+> - **No run link beyond `fix:gate`'s start comment, and the download is a success** wherever the agent's job ran: the hand-over is
 >   on the worker's disk. The run id is unset and the links' base set, as for implement (§6), so a
 >   parked round's status line links its replies and a rescue's diff is linked.
 > - **The mint is the `push` token's.** One not granted is `MINT_OUTCOME` `failure`, and nothing is
@@ -3192,7 +3192,7 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 | `POST_POLL_SECONDS` | optional | `"10"` | How often it asks meanwhile. |
 | `LOOP_TOKEN` | optional | `""` | The loop's token, read with and never written with: who added `agent:allow-protected` where a change is staged, and their permission (#903). Empty where it was not minted, and an approval then stops the command. |
 | `LOOP_TOKEN_SOURCE` | optional | `""` | Where `LOOP_TOKEN` came from: `app`, `pat` or `workflow`. |
-| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts, a comma-separated list, recognised beside `github-actions[bot]` (§4.1). Empty is that one alone. Read only for the staged-change marker, honoured only in a comment one of them posted. |
+| `AGENT_LOOP_LOGINS` | optional | `""` | The loop's accounts, a comma-separated list, recognised beside `github-actions[bot]` (§4.1). Empty is that one alone. Read for two things: the staged-change marker, honoured only in a comment one of them posted; and, for the start comment's scope (#932), which comments and reviews are the loop's own, through `isTrustedAuthor` (§4.1) as the runner reads them. |
 
 #### Outputs
 

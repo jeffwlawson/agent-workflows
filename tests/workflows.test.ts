@@ -1752,6 +1752,8 @@ describe("agent-fix's gate is `fix:gate`, handed the event's head", () => {
     expect(COMMANDS["fix:gate"].inputs.LOOP_TOKEN).toEqual({ required: false, default: "" });
     expect(gateStep()?.env?.["LOOP_TOKEN"]).toBe("${{ steps.token.outputs.token }}");
     expect(gateStep()?.env?.["LOOP_TOKEN_SOURCE"]).toBe("${{ steps.token.outputs.source }}");
+    // The run the start comment links (#932).
+    expect(gateStep()?.env?.["RUN_URL"]).toBe("${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}");
     const mint = (gate.steps ?? []).find((s) => s.id === "token");
     expect(mint?.["continue-on-error"]).toBe(true);
     for (const step of (gate.steps ?? []).filter((s) => s.id !== "token")) {

@@ -653,7 +653,8 @@ has is a **column**:
 
 | Label | Lifecycle | Cleared by |
 |---|---|---|
-| `agent:review`, `agent:fix`, `agent:update-branch` | **on while its run works** | the run, as it ends |
+| `agent:review`, `agent:update-branch` | **on while its run works** | the run, as it ends |
+| `agent:fix` on a pull request, whose round works on every open finding and maintainer comment, and on the minor findings as its work when nothing bigger is open (otherwise only where cheap, and not at all outside a scope a maintainer's comment limits it to); its start comment says which | **on while its run works** | the run, as it ends |
 | `agent:implement` on an ordinary issue | **on while its run works** | the run, as it ends |
 | `agent:setup-check` on an issue | **on while its run works** | the check's report, as it ends, however the check went |
 | `agent:implement` on a PRD parent | **cursor** | each run, as it ends, and put back by review's advance when a slice round on the PRD PR ends on an approval, which never happens after the final review |
@@ -1074,9 +1075,13 @@ open on the pull request, its own findings and the earlier ones it found still o
 
 `high` is never below any threshold, and a finding with no rating, or an acceptance criterion the
 review ruled unmet, counts as at it whatever its rating, so a missing rating can only hold an approval
-up. A later review rules on each minor finding by id and drops the ones a commit fixed, so only what
-is still there is filed; one is never posted as a thread again. To have the minor findings fixed
-before you merge, add `agent:fix`: the round is handed them as its work. To keep every finding fixed
+up. A later review rules on each minor finding by id: it drops the ones a commit fixed, and
+**narrows** one a commit partly fixed, keeping its id but replacing its location and text with what
+is still there, so only what is still there is filed; one is never posted as a thread again. To have
+the minor findings fixed before you merge, add `agent:fix`: where nothing bigger is open the round is
+handed them as its work, and its start comment, `` **`agent:fix` started:** ``, says so. Beside open
+findings or a comment of yours, it fixes them only where cheap, and where your comment limits what
+it may change ("change nothing else"), not outside that. To keep every finding fixed
 before merge, as before this setting, set the variable to `low`.
 
 **Upgrading changes this.** A repository that sets nothing gets `medium` from the first review after
@@ -1243,7 +1248,9 @@ empty:
   their text is in the record the filing reads. Folded, and **not** in `**Findings:** N`, since none
   of them blocks the merge. Filed together as one issue on merge, and removing the `agent:follow-ups`
   label declines that, as for *Follow-ups*. In the place *Open* has when nothing is open. A later
-  review drops one a commit fixed, and says so under *How this was checked*.
+  review drops one a commit fixed, and says so under *How this was checked*; one a commit partly
+  fixed it narrows, listing it with the location and text of what is left, marked *narrowed*, and
+  the merge files that text.
 - **Previously missed** — findings this review made in code an earlier review had already read.
   They count toward the verdict exactly like the rest, and they say the record was wrong about this
   pull request rather than that the pull request got worse. Expanded, and rendered exactly like an

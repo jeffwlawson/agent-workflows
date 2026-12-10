@@ -3620,6 +3620,8 @@ describe("the run's link, on the service (#604)", () => {
     ["implement", { ...IMPLEMENT_JOB, id: ID }, IMPLEMENT_ORDINARY],
     ["implement-prd", { ...PRD_JOB, id: ID }, PRD_BUILD],
     ["follow-ups", { ...FOLLOW_UPS_JOB, id: ID }, {}],
+    // `fix:gate` alone, which links it from its start comment (#932).
+    ["fix", { ...FIX_JOB, id: ID }, FIX_ORDINARY],
   ] as const)("names, for a %s job, the id its run's summary holds, in every subcommand handed it", async (_kind, job, canned) => {
     const s = setup(canned);
     await runJob(job, s.edges);
@@ -3634,7 +3636,6 @@ describe("the run's link, on the service (#604)", () => {
 
   it.each([
     ["review", JOB, ORDINARY],
-    ["fix", FIX_JOB, FIX_ORDINARY],
     ["update-branch", UPDATE_BRANCH_JOB, UB_CLEAN],
   ] as const)("is handed to no subcommand of a %s job, whose commands take none on the service", async (_kind, job, canned) => {
     const s = setup(canned);
@@ -3642,6 +3643,13 @@ describe("the run's link, on the service (#604)", () => {
 
     expect(s.launched.length).toBeGreaterThan(0);
     expect(s.launched.filter((launch) => "RUN_URL" in launch.env)).toEqual([]);
+  });
+
+  it("is handed, of a fix job's subcommands, to fix:gate alone, for its start comment (#932)", async () => {
+    const s = setup(FIX_ORDINARY);
+    await runJob(FIX_JOB, s.edges);
+
+    expect(s.launched.filter((launch) => "RUN_URL" in launch.env).map((launch) => launch.subcommand)).toEqual(["fix:gate"]);
   });
 });
 

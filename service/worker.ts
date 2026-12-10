@@ -306,8 +306,9 @@ export const IMPLEMENT_PRD_POSTING_MINUTES = 15;
  * shared secret. The implement, implement-prd and follow-ups commands require
  * it, and link it from the start comment, the pull request's frame, the link
  * on the issue and the failure comment, where Actions links the workflow run.
- * Review, fix and update-branch take no `RUN_URL`: on the service they post
- * no run link.
+ * `fix:gate` takes it too, optional, and links it from its start comment
+ * (#932). Review, update-branch and the rest of fix take no `RUN_URL`: on the
+ * service they post no run link.
  */
 export const serviceRunUrl = (appLogin: string, jobId: string): string =>
   `https://github.com/apps/${appLogin.replace(/\[bot\]$/, "")}#job-${encodeURIComponent(jobId)}`;
@@ -1667,7 +1668,17 @@ const runFix = async (job: FixJob, edges: JobEdges): Promise<readonly Phase[]> =
       // The loop's token, the App's as the claiming one is, for the labeller
       // an approval of a staged change is read for (#903), as the gate job's
       // mint hands it on Actions.
-      { ...common, GH_TOKEN: claiming, LOOP_TOKEN: claiming, LOOP_TOKEN_SOURCE: TOKEN_SOURCE, HEAD_SHA: job.headSha, PR_STATE: job.state, PR_MERGED: String(job.merged) },
+      // The run its start comment links (#932), as the gate job's `RUN_URL` on Actions.
+      {
+        ...common,
+        GH_TOKEN: claiming,
+        LOOP_TOKEN: claiming,
+        LOOP_TOKEN_SOURCE: TOKEN_SOURCE,
+        HEAD_SHA: job.headSha,
+        PR_STATE: job.state,
+        PR_MERGED: String(job.merged),
+        RUN_URL: serviceRunUrl(job.appLogin, job.id),
+      },
       edges.runDir,
       gateLimit.signal,
     );

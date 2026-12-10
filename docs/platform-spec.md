@@ -577,7 +577,7 @@ string the agent wrote, so the agent cannot forge one of those through a review.
 | `<!-- agent-fix:out-of-scope {…} -->` | A note on a finding the fix judged out of scope. | `fix:publish`, from `fix`'s `out_of_scope_notes.json` | `review`, which rules on it; `fix`, to not repeat it |
 | `<!-- agent-fix:top-level -->` | A top-level comment the fix posted. Read on a trusted author's post too. | `fix:publish`, from `fix`'s `top_level_comments.json` | `review`, `fix`, to leave the loop's own comments out of the feedback |
 | `<!-- agent-fix:conversation-outcomes -->` | The comment saying what the fix did with the conversation. | `fix:publish`, from `fix`'s `conversation_outcomes.json` | `review`, `fix`, the same |
-| `<!-- agent-follow-ups {…} -->` | A review body that recorded out-of-scope findings and minor findings: `version` (`1`), `dropped`, `moved`, `cap`, `cut` where not zero, `followUps`, and `resolved`, the ids of every carried follow-up a round on a PRD PR, or carried minor finding a review on any pull request, ruled resolved (#495, #616), written where not empty, so a later round carries none of them from an older review. Each entry of `followUps` is `title`, `location`, `body`, `severity`, `id`, and `kind`: `minor` for a minor finding (#616), a finding in this pull request's own code below `AGENT_FIX_MIN_SEVERITY`, and absent for one out of scope, which is every entry written before kinds. Minor findings lead the list, inside the exempt prefix `moved` counts, so no cap reaches them. The workflow writes `kind` and `id`, never the model. A reader that does not know a field ignores it, and an entry with a `kind` it does not know is out of scope. An edited review's is refused. | `review:publish`, from `review`'s `review_body.json` | `review`, to not record one twice; `follow-ups:file`, to file them |
+| `<!-- agent-follow-ups {…} -->` | A review body that recorded out-of-scope findings and minor findings: `version` (`1`), `dropped`, `moved`, `cap`, `cut` where not zero, `followUps`, and `resolved`, the ids of every carried follow-up a round on a PRD PR, or carried minor finding a review on any pull request, ruled resolved (#495, #616), written where not empty, so a later round carries none of them from an older review. Each entry of `followUps` is `title`, `location`, `body`, `severity`, `id`, and `kind`: `minor` for a minor finding (#616), a finding in this pull request's own code below `AGENT_FIX_MIN_SEVERITY`, and absent for one out of scope, which is every entry written before kinds; and `narrowed`, `true` on a carried entry a later review ruled narrowed (#932), whose `location`, `title` and `body` are then that review's, and absent otherwise. Minor findings lead the list, inside the exempt prefix `moved` counts, so no cap reaches them. The workflow writes `kind`, `id` and `narrowed`, never the model. A reader that does not know a field ignores it, and an entry with a `kind` it does not know is out of scope. An edited review's is refused. | `review:publish`, from `review`'s `review_body.json` | `review`, to not record one twice; `follow-ups:file`, to file them |
 | `<!-- agent-red-tests {…} -->` | A slice round's review body: the red check's tests. | `review:publish`, from `review`'s `review_body.json` | `review`, on the PRD PR's final review |
 | `<!-- agent-maintainer-only <id> … -->` | A review body: the ids of the open findings it flagged maintainer-only, which no fix round can close (#974). Written only where there is one. | `review:publish`, from `review`'s `review_body.json` | `review`, as the flag the last review ruled; `fix`, to leave those threads out of what the agent is handed; `fix:publish`, to mark them in the hand-back comment |
 | `<summary><b>Acceptance criteria</b>` | A review body's criteria group, its `- **Changed:**` and `- **Unmet:**` lines. | `review:publish`, from `review`'s `review_body.json` | `review`, on later rounds of the same slice |
@@ -2224,8 +2224,10 @@ follow-up of kind `minor`, with its title, location, severity, body and an id), 
 still open is resolved as `MINOR` with a reply saying why, and nothing is open, so the verdict is
 the checks': *approval recommended* on green, *needs a closer look* otherwise. Every review is shown
 the minor findings the newest earlier review recorded (on a PRD PR, every earlier round's), rules on
-each by id in `followUpRulings` as it does a PRD PR's carried follow-ups, keeps the open ones and
-drops one ruled fixed; a carried minor finding is never threaded again. With `low` nothing is ever
+each by id in `followUpRulings` as it does a PRD PR's carried follow-ups, `open`, `narrowed` or
+`resolved`, keeps the open ones, replaces a narrowed one's location and text with the review's
+(#932), marked *narrowed* in the body and filed with that text, and drops one ruled fixed; a carried
+minor finding is never threaded again. With `low` nothing is ever
 below, and the review is the one it always was.
 
 **When the verdict asks for a fix round.** On *changes recommended*, where `AUTO_FIX` is `true` and
@@ -2986,7 +2988,9 @@ the **minor findings** (`# MINOR FINDINGS`), the entries of kind `minor` in the 
 follow-ups payload, each with its id, severity, location, title and body. A minor finding has no
 thread, so no outcome is owed on it: in a round a finding at or above the threshold started the
 agent fixes the ones in files it is already changing or otherwise cheap and in scope, and in a round
-a person started over an approval it records them as its work; the next review rules on each by id.
+a person started over an approval it records them as its work; where a maintainer's comment limits
+what the round may change, that limit overrides both, and it leaves the minor findings outside it
+alone (#932); the next review rules on each by id.
 A pull request whose only work is minor findings is not one with nothing to do. Preconditions: the head checked out as `BRANCH` and its base, `BASE_REF`, fetched for
 diffing, which the orchestrator prepares, and `RESCUE_REF` fetched to
 `refs/rescue/<name>` where it exists, which `fix:prepare` does.
@@ -3066,7 +3070,8 @@ diffing, which the orchestrator prepares, and `RESCUE_REF` fetched to
 > `OUTPUT_DIR` of its own and an environment built from its declaration, and writes nothing to the
 > record itself. It answers an `agent:fix` from a person who can write and from its own App alike,
 > since the App adds one only under the budget (ADR 0008). It asks the dispatcher for a `write`
-> token and runs `fix:gate` with the head commit, state and merged flag the label's event carried:
+> token and runs `fix:gate` with the head commit, state and merged flag the label's event carried,
+> and `RUN_URL` the job's link (`serviceRunUrl`, as §6 gives it for `implement`), which its start comment links (#932):
 > the gate writes, its refusal and its permission probe, as the gate job's token does with
 > `pull-requests: write`. A refusal ends the run there, as on Actions it skips the publish job:
 > no token is asked for after it, `fix:publish` and `fix:conclude` do not run, and the run's
@@ -3155,6 +3160,16 @@ runs no model and needs no checkout. In order:
   and a protected change is staged on `refs/agent-staged/fix-<pr>`, whether that is an approval of
   it (§4.2, #903): the approved commit into `gate.json` as `approved`, or, where it cannot be one,
   the command fails with a sentence saying why, with `allowProtected` `false`.
+- **The start comment** (#932), tolerated, on a run it claims and never on a refusal:
+  `` **`agent:fix` started:** `` and what the round will work on, then `[Workflow run](<RUN_URL>)`
+  where `RUN_URL` is set. Where it approved a staged change, it says it pushes that change and no
+  agent runs. Otherwise it reads the pull request's feedback, as the runner does, with the same
+  query, and counts what the runner's prompt is handed as work: the threads it answers, a
+  maintainer's conversation comments and review bodies, and the minor findings. It names the open
+  findings and the maintainer's comments or review, and the minor findings as the work where
+  nothing bigger is open, or as fixed only where cheap beside something bigger. Where there is
+  nothing to act on it posts none, and the runner posts its note. Where the feedback cannot be
+  read, it says it started and claims no scope.
 
 Every write is made with `GH_TOKEN`: none of them has to start a run. A refusal is a decision, and
 the command succeeds. `gate.json` is written the moment the run is refused or claimed, ahead of the
@@ -3172,6 +3187,7 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 | `HEAD_SHA` | required | | The head the event that asked for the run named, which the tip has to be. |
 | `PR_STATE` | required | | The pull request's state as the event saw it: `open` or `closed`. |
 | `PR_MERGED` | optional | `""` | `true` where the event saw it merged. |
+| `RUN_URL` | optional | `""` | The run, which the start comment links (#932). Empty links none. |
 | `POST_WAIT_SECONDS` | optional | `"600"` | How long it waits while a review is posting: a review's posting job's own time limit. |
 | `POST_POLL_SECONDS` | optional | `"10"` | How often it asks meanwhile. |
 | `LOOP_TOKEN` | optional | `""` | The loop's token, read with and never written with: who added `agent:allow-protected` where a change is staged, and their permission (#903). Empty where it was not minted, and an approval then stops the command. |
@@ -3195,6 +3211,9 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 - Where it carries `agent:allow-protected`: the tip of `refs/agent-staged/fix-<pr>`; who last added
   the label, when, and their permission, with `LOOP_TOKEN`; and the pull request's comments, for
   the staged-change marker in one the loop's accounts posted and when it was posted (#928).
+- Where it claims the run and approved no staged change: the pull request's feedback, as the
+  runner reads it (§9's *What it reads from the record*), through `isTrustedAuthor` (§4.1), for the
+  start comment's scope (#932).
 
 **`doctor` cannot check this.** The record is written by the orchestrator's posting code, for the reason §4.3 gives.
 
@@ -3202,7 +3221,8 @@ failed after that; the adapter reads either as undecided, an empty `refused`.
 > checked out yet, and the loop's token minted, `continue-on-error`, whose token and source are
 > `LOOP_TOKEN` and `LOOP_TOKEN_SOURCE`, empty where the mint failed (#903); no adopter step runs in
 > that job. `HEAD_SHA`, `PR_STATE` and `PR_MERGED` are the
-> label's event's, and `GH_TOKEN` is the job's own, with `pull-requests: write`. `OUTPUT_DIR` is
+> label's event's, and `GH_TOKEN` is the job's own, with `pull-requests: write`. `RUN_URL` is the
+> workflow run's page. `OUTPUT_DIR` is
 > `runner.temp`. A glue step copies `gate.json` into the step output `proceed`, `always()`, and the
 > job's `refused` output is `false` where it is `true`, `true` where it is `false`, and empty where
 > there is none: a gate that died before deciding, which `fix:conclude` reads as such. The same

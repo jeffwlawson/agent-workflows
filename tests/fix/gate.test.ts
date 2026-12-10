@@ -7,6 +7,7 @@ import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
 import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, REVIEW_LABEL, withoutStagedSection } from "../../shared/record.js";
 import { UNAPPROVED_STOP, stopParts } from "../../shared/staging.js";
+import { followUpsPayload, type FollowUp } from "../../shared/review-output.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
 /** #931, #928: what an agent is handed of a stop comment on `reason`, which names the flag or the staged ref: `opening` alone. */
@@ -82,6 +83,7 @@ const INPUTS = (over: Partial<Inputs> = {}): Inputs => ({
   PR_MERGED: "false",
   POST_WAIT_SECONDS: "600",
   POST_POLL_SECONDS: "0",
+  RUN_URL: "",
   ...over,
 });
 
@@ -501,5 +503,164 @@ describe("fix:gate on a staged protected change", () => {
     await run();
 
     expect(decided).toEqual({ proceed: "true", allowProtected: "true" });
+  });
+});
+
+/**
+ * #932: the start comment says what the round will work on, read off the
+ * same surfaces and by the same functions the fix runner builds its prompt
+ * from: the threads it answers, a maintainer's comments and review bodies, and
+ * the minor findings the newest review recorded.
+ */
+describe("fix:gate's start comment", () => {
+  const RUN = "https://github.com/o/r/actions/runs/42";
+  const AGENT = { author: { login: "github-actions[bot]" }, authorAssociation: "NONE" };
+  const MAINTAINER = { author: { login: "maintainer" }, authorAssociation: "OWNER" };
+  const thread = (id: string): unknown => ({
+    id,
+    isResolved: false,
+    comments: { nodes: [{ path: "src/a.ts", line: 3, body: "The lock is never released.", ...AGENT }] },
+  });
+  const minor = (n: number): FollowUp => ({
+    title: `Minor ${n}`,
+    location: `src/m${n}.ts:1`,
+    body: "Small.",
+    severity: "low",
+    id: `fu-m${n}`,
+    kind: "minor",
+  });
+  const feedback = (parts: { threads?: number; comments?: number; review?: boolean; minor?: number }): void => {
+    const minors = Array.from({ length: parts.minor ?? 0 }, (_, n) => minor(n));
+    github.feedback.set(PR, {
+      comments: {
+        nodes: Array.from({ length: parts.comments ?? 0 }, (_, n) => ({ id: `IC_${n}`, body: "Only change the parser. Change nothing else.", ...MAINTAINER })),
+        pageInfo: { hasNextPage: false },
+      },
+      reviews: {
+        nodes: [
+          ...(minors.length === 0 ? [] : [{ body: `## Agent review\n\n${followUpsPayload(minors, 0, minors.length)}`, state: "COMMENTED", ...AGENT }]),
+          ...(parts.review === true ? [{ body: "Please rename the flag.", state: "CHANGES_REQUESTED", ...MAINTAINER }] : []),
+        ],
+      },
+      reviewThreads: { nodes: Array.from({ length: parts.threads ?? 0 }, (_, n) => thread(`PRRT_${n}`)) },
+    });
+  };
+  const started = (scope: string): string => `**\`${FIX_LABEL}\` started:** ${scope}.`;
+
+  it.each([
+    ["open findings alone", { threads: 2 }, "working on 2 findings"],
+    ["open findings with minor findings", { threads: 3, minor: 2 }, "working on 3 findings; 2 minor findings only where cheap"],
+    ["minor findings alone", { minor: 2 }, "working on 2 minor findings (nothing bigger is open, so they're the work)"],
+    ["one minor finding alone", { minor: 1 }, "working on 1 minor finding (nothing bigger is open, so it's the work)"],
+    ["a maintainer's comment alone", { comments: 1 }, "working on the maintainer's comment"],
+    ["a maintainer's review alone", { review: true }, "working on the maintainer's review"],
+    ["a maintainer's comment with minor findings", { comments: 1, minor: 1 }, "working on the maintainer's comment; 1 minor finding only where cheap"],
+    ["open findings and maintainer comments", { threads: 1, comments: 2, minor: 3 }, "working on 1 finding and 2 maintainer comments; 3 minor findings only where cheap"],
+  ])("names the scope on %s", async (_case, parts, scope) => {
+    feedback(parts);
+
+    await run();
+
+    expect(comments()).toEqual([started(scope)]);
+    expect(logged).toContain(`Scope: ${scope}.`);
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+
+  it("links the run where it was handed one", async () => {
+    feedback({ threads: 1 });
+
+    await run(INPUTS({ RUN_URL: RUN }));
+
+    expect(comments()).toEqual([`${started("working on 1 finding")} [Workflow run](${RUN})`]);
+  });
+
+  /** Read after the wait and the grant, so it is the last write, and the only comment. */
+  it("posts it last, after the probe and the block coming off", async () => {
+    feedback({ threads: 1 });
+    github.pullRequests.get(PR)?.labels.push(BLOCKED_LABEL);
+
+    await run();
+
+    expect(writes()).toEqual([`workflow addLabel ${FIX_LABEL}`, `workflow removeLabel ${BLOCKED_LABEL}`, `workflow comment ${started("working on 1 finding")}`]);
+  });
+
+  /** Nothing to act on is the runner's to say, with its note: the gate posts nothing. */
+  it("posts none where the feedback holds nothing to act on", async () => {
+    feedback({});
+
+    await run();
+
+    expect(comments()).toEqual([]);
+    expect(logged).toContain("Scope: nothing to act on, so no start comment; the run says so.");
+  });
+
+  /** A maintainer-only thread and one awaiting its close are not handed to the round, so not counted. */
+  it("counts no thread the round is not asked to answer, nor the loop's own notes", async () => {
+    github.feedback.set(PR, {
+      comments: { nodes: [{ id: "IC_bot", body: "A status note.", ...AGENT }], pageInfo: { hasNextPage: false } },
+      reviews: { nodes: [] },
+      reviewThreads: { nodes: [{ id: "PRRT_done", isResolved: true, comments: { nodes: [{ body: "Fixed.", ...AGENT }] } }] },
+    });
+
+    await run();
+
+    expect(comments()).toEqual([]);
+  });
+
+  /** "Could not read it" is never "nothing to act on", and never a guess at a scope. */
+  it("claims no scope where the feedback could not be read, and still starts", async () => {
+    const unreadable: GitHubReader = {
+      ...reader,
+      pullRequestFeedback: async () => {
+        throw new GitHubError("graphql: FORBIDDEN: Resource not accessible");
+      },
+    };
+
+    await run(INPUTS({ RUN_URL: RUN }), unreadable);
+
+    expect(comments()).toEqual([`**\`${FIX_LABEL}\` started:** [Workflow run](${RUN})`]);
+    expect(logged.some((l) => l.startsWith(`::warning::Could not read PR #${PR}'s feedback, so the start comment names no scope.`))).toBe(true);
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+
+  it("goes ahead where the start comment cannot be posted", async () => {
+    feedback({ threads: 1 });
+    github.fails = (write) => write.type === "comment";
+
+    await run();
+
+    expect(logged).toContain(`::warning::Could not post the start comment on PR #${PR}. The run goes on.`);
+    expect(decided).toEqual({ proceed: "true", allowProtected: "false" });
+  });
+
+  it("posts none on a refusal", async () => {
+    feedback({ threads: 1 });
+    github.branches.set(BRANCH, MOVED);
+
+    await run();
+
+    expect(comments().some((c) => c.includes("started:"))).toBe(false);
+    expect(reads.map((r) => r.method)).not.toContain("pullRequestFeedback");
+  });
+
+  /** #903: an approved staged change is pushed with no agent run, and the comment says that, not a scope. */
+  it("says it pushes an approved staged change, without reading the feedback", async () => {
+    const SHOWN = "d".repeat(40);
+    github.pullRequests.get(PR)?.labels.push(ALLOW_PROTECTED_LABEL);
+    github.branches.set(`refs/agent-staged/fix-${PR}`, SHOWN);
+    github.labelled.set(PR, [{ label: ALLOW_PROTECTED_LABEL, at: "2026-12-02T10:00:00Z", by: "maintainer" }]);
+    github.permissions.set("maintainer", "write");
+    github.discussion.set(PR, [{ body: `stopped\n\n<!-- agent:staged ${SHOWN} -->`, author: "github-actions[bot]", association: "NONE", createdAt: "2026-12-02T09:00:00Z" }]);
+    feedback({ threads: 1 });
+
+    await run();
+
+    expect(comments()).toEqual([started("pushing the approved protected change; no agent runs")]);
+    expect(reads.map((r) => r.method)).not.toContain("pullRequestFeedback");
+    expect(decided).toEqual({ proceed: "true", allowProtected: "true", approved: SHOWN });
+  });
+
+  it("declares RUN_URL optional, empty by default", () => {
+    expect(COMMANDS["fix:gate"].inputs.RUN_URL).toEqual({ required: false, default: "" });
   });
 });

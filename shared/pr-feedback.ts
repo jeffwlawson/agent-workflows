@@ -862,6 +862,63 @@ export const refusalReason = (feedback: PullRequestFeedback): string | undefined
 };
 
 /**
+ * What a fix round will work on (#932), counted off the four surfaces its
+ * prompt renders as work: the threads it is asked to answer, a maintainer's
+ * conversation comments owed an answer, a maintainer's review bodies, and the
+ * minor findings the newest review recorded. `hasFeedback` is true exactly
+ * where one of them is.
+ */
+export interface FixRoundWork {
+  /** The unresolved threads it answers (`threadIds`): not one awaiting its close, nor one flagged maintainer-only. */
+  readonly findings: number;
+  /** A maintainer's conversation comments owed an answer (`conversationComments`). */
+  readonly comments: number;
+  /** Whether a maintainer left a review body (`humanSummaries`). */
+  readonly review: boolean;
+  /** The minor findings the newest review recorded (`minorFindings`). */
+  readonly minorFindings: number;
+}
+
+export const fixRoundWork = (
+  feedback: Pick<FeedbackRead, "threadIds" | "conversationComments" | "humanSummaries" | "minorFindings">,
+): FixRoundWork => ({
+  findings: feedback.threadIds.length,
+  comments: feedback.conversationComments.length,
+  review: feedback.humanSummaries !== "",
+  minorFindings: feedback.minorFindings.length,
+});
+
+const counted = (n: number, one: string, many: string): string => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+/**
+ * What a fix round will work on, as `fix:gate`'s start comment and the fix
+ * runner's log say it (#932), or `undefined` where there is nothing.
+ *
+ * The rule `# MINOR FINDINGS` in the fix brief gives, read from the same
+ * counts: the minor findings are the work where nothing bigger is open (no
+ * thread, and nothing a maintainer said), and otherwise are fixed only where
+ * cheap. So a person deciding whether to add `agent:fix` to an approved pull
+ * request can see what the round took on.
+ */
+export const fixRoundScope = (work: FixRoundWork): string | undefined => {
+  const maintainer =
+    work.comments === 0
+      ? work.review
+        ? "the maintainer's review"
+        : undefined
+      : `${work.comments === 1 ? "the maintainer's comment" : `${work.comments} maintainer comments`}${work.review ? " and review" : ""}`;
+  const bigger = [work.findings === 0 ? undefined : counted(work.findings, "finding", "findings"), maintainer].filter(
+    (part): part is string => part !== undefined,
+  );
+  if (work.minorFindings === 0) return bigger.length === 0 ? undefined : `working on ${bigger.join(" and ")}`;
+  const minor = counted(work.minorFindings, "minor finding", "minor findings");
+  if (bigger.length === 0) {
+    return `working on ${minor} (nothing bigger is open, so ${work.minorFindings === 1 ? "it's" : "they're"} the work)`;
+  }
+  return `working on ${bigger.join(" and ")}; ${minor} only where cheap`;
+};
+
+/**
  * Whether a fix run has nothing to act on: every surface was read, and none of
  * it is a comment it owes an answer on (#253).
  *
@@ -1369,6 +1426,29 @@ export const fetchPullRequestFeedback = (
     ]),
   );
 
+  return {
+    ...readPullRequestFeedback(pr, prNumber, accounts),
+    diff: readDiff(prNumber, baseRef),
+    changedFiles: parseNameStatus(git(changedFilesCommandAgainstBase(baseRef))),
+    status,
+    unreadable,
+  };
+};
+
+/**
+ * What a pull request's feedback is, read off the `pullRequest` a feedback
+ * query answered with: every surface but the diff, and nothing about how the
+ * read went. It reads nothing itself, so the two readers of one pull
+ * request's feedback derive it the same way (#932): the fix runner, which renders its prompt from it,
+ * and `fix:gate`, which says on the pull request what the round will work on
+ * (`fixRoundScope`). `undefined`, or anything that is not an object, is a
+ * pull request nothing was read from.
+ */
+export type FeedbackRead = Omit<PullRequestFeedback, "diff" | "changedFiles" | "status" | "unreadable">;
+
+export const readPullRequestFeedback = (raw: unknown, prNumber: string, accounts: LoopAccounts): FeedbackRead => {
+  const pr = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as GqlPullRequest) : undefined;
+
   // Our own top-level comments are split off before rendering rather than
   // filtered by author: `github-actions` is trusted on purpose (that is what
   // makes the review → fix handoff work), so an author-based filter would be
@@ -1670,8 +1750,6 @@ export const fetchPullRequestFeedback = (
     priorTopLevelComments,
     outOfScopeNotes,
     priorOutOfScopeNotes,
-    diff: readDiff(prNumber, baseRef),
-    changedFiles: parseNameStatus(git(changedFilesCommandAgainstBase(baseRef))),
     // Deliberately **not** computed from `all` (#160). What is rendered and
     // what is owed an answer came apart in #133 and #159: a thread awaiting its
     // close and this loop's own unmarked status notes are shown for their
@@ -1683,7 +1761,5 @@ export const fetchPullRequestFeedback = (
     // A minor finding counts too (#616): it is work a fix run is handed, with
     // no thread and no comment to carry it.
     hasFeedback: humanSummaries !== "" || answerable.length > 0 || conversationComments.length > 0 || minorFindings.length > 0,
-    status,
-    unreadable,
   };
 };

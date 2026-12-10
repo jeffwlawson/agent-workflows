@@ -7169,6 +7169,28 @@ describe("Dependabot watches the caller pins no test here can reach", () => {
  * §3 never names is a label an adopter never creates, and a label that does not
  * exist makes its transition a silent no-op — the failure §3 opens by naming.
  */
+/**
+ * #932: what a fix round works on, said where a maintainer decides whether to
+ * add `agent:fix`, and a narrowed minor finding said where the body is read.
+ */
+describe("the adoption doc on a fix round's scope and narrowed findings", () => {
+  const ADOPTING = fs.readFileSync(path.join("docs", "ADOPTING.md"), "utf8");
+  const plain = (text: string): string => text.replace(/\s+/g, " ");
+
+  it("states in the agent:fix row of the label table what a round works on, and when minor findings are the work", () => {
+    const row = ADOPTING.split("\n").find((line) => line.startsWith("| `agent:fix`")) ?? "";
+
+    expect(row).toContain("**on while its run works**");
+    expect(row).toMatch(/works on every open finding and maintainer comment, and on the minor findings as its work when nothing bigger is open/);
+    expect(row).toMatch(/not at all outside a scope a maintainer's comment limits it to/);
+  });
+
+  it("says a later review narrows a partly fixed minor finding, and the merge files the narrowed text", () => {
+    expect(plain(ADOPTING)).toMatch(/\*\*narrows\*\* one a commit partly fixed, keeping its id but replacing its location and text with what is still there/);
+    expect(plain(ADOPTING)).toMatch(/one a commit partly fixed it narrows, listing it with the location and text of what is left, marked \*narrowed\*, and the merge files that text/);
+  });
+});
+
 describe("the adoption doc gives every label a lifecycle, in a column", () => {
   const ADOPTING = path.join("docs", "ADOPTING.md");
   const TRIAGE = path.join("docs", "agents", "triage-labels.md");

@@ -139,6 +139,12 @@ export interface FakeGitHub {
   readonly filed: Map<number, FakeFiledIssue>;
   /** Per pull request, its review history, oldest first. A pull request not here has none. */
   readonly reviewHistory: Map<number, ReviewHistoryEntry[]>;
+  /**
+   * Per pull request, its feedback as the GraphQL query answers it (#932): the
+   * raw `pullRequest` object. A pull request not here has none, read as
+   * empty comments, reviews and threads.
+   */
+  readonly feedback: Map<number, unknown>;
   /** The labels the repository has. */
   readonly repoLabels: string[];
   /**
@@ -211,6 +217,7 @@ export const fakeGitHub = (pullRequests: readonly Partial<FakePullRequest>[] = [
   labelled: new Map(),
   filed: new Map(),
   reviewHistory: new Map(),
+  feedback: new Map(),
   repoLabels: [],
   fails: () => false,
 });
@@ -379,6 +386,11 @@ export const fakeReader = (github: FakeGitHub): { readonly reader: GitHubReader;
           author: review.token,
           ...(review.submittedAt === undefined ? {} : { submittedAt: review.submittedAt }),
         }));
+    },
+    pullRequestFeedback: async (number) => {
+      reads.push({ method: "pullRequestFeedback", args: [number] });
+      pullRequestOf(github, number);
+      return github.feedback.get(number) ?? { comments: { nodes: [] }, reviews: { nodes: [] }, reviewThreads: { nodes: [] } };
     },
     reviewHistory: async (number) => {
       reads.push({ method: "reviewHistory", args: [number] });

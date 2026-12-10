@@ -15,8 +15,10 @@ import { placeFindings } from "../../shared/review-findings.js";
 /**
  * The diff a review's prompt carries (#641): on a verification pass, what
  * changed since the last review plus the pull request's hunks of the files
- * that touched and its `--stat`; on every other review, the whole diff. Read
- * from a real repository, as the runner reads its checkout.
+ * that touched and its `--stat`; on a PRD PR's slice round, first review or
+ * verification pass, the slice range's own diff (#341); on every other
+ * review, the whole diff. Read from a real repository, as the runner reads
+ * its checkout.
  */
 
 /** Where the reader's git runs. */

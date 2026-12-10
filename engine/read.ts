@@ -287,6 +287,16 @@ export interface GitHubReader {
   /** Every review on the pull request, oldest first, as the endpoint documents. */
   reviews(number: number): Promise<readonly Review[]>;
   /**
+   * The pull request's feedback as one GraphQL query answers it (#932): its
+   * first 100 conversation comments, its newest 50 reviews and its first 100
+   * review threads, each with its body, author and author association, and a
+   * thread with whether it is resolved, by whom, and its comments. Raw, the
+   * `pullRequest` object as GitHub returned it: what any of it means is the
+   * caller's. An answer with errors throws, as every GraphQL read here does,
+   * and so does one that holds no pull request.
+   */
+  pullRequestFeedback(number: number): Promise<unknown>;
+  /**
    * The newest 100 reviews on the pull request, oldest first, each with when
    * it was last edited: GraphQL, because REST gives no edit time. An answer
    * with no review list throws rather than reading as a pull request with no
@@ -496,6 +506,35 @@ const CONVERSATION_COMMENTS = `query($owner:String!,$name:String!,$number:Int!,$
   repository(owner:$owner,name:$name){pullRequest(number:$number){
     comments(first:100,after:$after){nodes{id url author{login}} pageInfo{hasNextPage endCursor}}
   }}
+}`;
+
+/**
+ * The feedback a fix run reads (#932), selected as `shared/pr-feedback.ts`'s
+ * `QUERY` selects it, so a reader over either gets the same fields:
+ * `tests/pr-feedback.test.ts` holds the two equal.
+ */
+export const PULL_REQUEST_FEEDBACK = `
+query($owner:String!,$repo:String!,$number:Int!) {
+  repository(owner:$owner,name:$repo) {
+    pullRequest(number:$number) {
+      comments(first:100) { nodes { id url body createdAt author { login } authorAssociation } pageInfo { hasNextPage } }
+      reviews(last:50) { nodes { body state submittedAt author { login } authorAssociation } }
+      reviewThreads(first:100) {
+        nodes {
+          id
+          isResolved
+          subjectType
+          resolvedBy { login }
+          comments(first:50) {
+            nodes {
+              url path line startLine originalLine originalStartLine
+              body author { login } authorAssociation
+            }
+          }
+        }
+      }
+    }
+  }
 }`;
 
 /**
@@ -816,6 +855,16 @@ export const githubReader = (repo: string, transport: Transport): GitHubReader =
         );
         if (raw.length < 100) return reviews;
       }
+    },
+    pullRequestFeedback: async (number) => {
+      const data = (await transport.graphql(PULL_REQUEST_FEEDBACK, { owner, repo: name, number })) as
+        | { readonly repository?: { readonly pullRequest?: unknown } | null }
+        | undefined;
+      const pullRequest = data?.repository?.pullRequest;
+      if (typeof pullRequest !== "object" || pullRequest === null) {
+        throw new Error(`The feedback on #${number} could not be read: the GraphQL response held no pull request.`);
+      }
+      return pullRequest;
     },
     reviewHistory: async (number) => {
       const data = (await transport.graphql(REVIEW_HISTORY, { owner, repo: name, number })) as

@@ -6,6 +6,7 @@ import type { LoopReadingIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { loopAccounts } from "../shared/loop-accounts.js";
+import { fixRoundScope, fixRoundWork, readPullRequestFeedback } from "../shared/pr-feedback.js";
 import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FIX_LABEL, fixStagedRef } from "../shared/record.js";
 import { stagedApproval } from "../shared/staging.js";
 import { waitForReviewPosting } from "../shared/review-posting.js";
@@ -22,7 +23,8 @@ type Io = LoopReadingIo<Declared["outputs"]>;
  * wait for a review's posting to finish; and whether the pull request carries
  * `agent:allow-protected` (#891), and if a protected change is staged on it,
  * whether that is a person's approval of it (#903), handed on as `approved`,
- * the commit publish pushes with no agent run.
+ * the commit publish pushes with no agent run. Last, on a run it claims, the
+ * start comment, saying what the round will work on (#932).
  *
  * `gate.json` is its decision, `proceed`, `true` or `false`, which the
  * adapter copies into the job's `refused`. It is written as soon as it is
@@ -113,8 +115,44 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
       if (approval.kind === "approved") decided.approved = approval.sha;
     }
     io.outputs.writeJson("gate.json", decided);
+
+    const scope = decided.approved === undefined ? await roundScope(pr, io.github, accounts) : APPROVED;
+    if (scope !== NOTHING) {
+      const link = inputs.RUN_URL === "" ? "" : ` [Workflow run](${inputs.RUN_URL})`;
+      await tolerated(`Could not post the start comment on PR #${pr}. The run goes on.`, () =>
+        workflow.comment(pr, `**\`${FIX_LABEL}\` started:**${scope === UNREAD ? "" : ` ${scope}.`}${link}`),
+      );
+    }
   } finally {
     io.outputs.writeJson("gate.json", decided);
+  }
+};
+
+/** What the start comment says where the run pushes a staged change a person approved (#903). */
+const APPROVED = "pushing the approved protected change; no agent runs";
+/** Where the feedback could not be read: the comment claims no scope it could not see. */
+const UNREAD = Symbol("unread");
+/** Where it was read and holds nothing to act on: no start comment, and the runner posts its note. */
+const NOTHING = Symbol("nothing");
+
+/**
+ * What the round will work on (#932), read off the same surfaces and by the
+ * same functions the fix runner builds its prompt from
+ * (`readPullRequestFeedback`, `fixRoundWork`, `fixRoundScope`), so the start
+ * comment and the prompt cannot disagree.
+ *
+ * Read after the wait, so a review that was posting is in it. A read that
+ * fails, or answers with an error for any part of it, is `UNREAD`, never
+ * nothing to act on: the runner reads again, and refuses where it must.
+ */
+const roundScope = async (pr: number, github: GitHubReader, accounts: ReturnType<typeof loopAccounts>): Promise<string | typeof UNREAD | typeof NOTHING> => {
+  try {
+    const scope = fixRoundScope(fixRoundWork(readPullRequestFeedback(await github.pullRequestFeedback(pr), String(pr), accounts)));
+    console.log(`Scope: ${scope ?? "nothing to act on, so no start comment; the run says so"}.`);
+    return scope ?? NOTHING;
+  } catch (error) {
+    console.log(`::warning::Could not read PR #${pr}'s feedback, so the start comment names no scope. ${describe(error)}`);
+    return UNREAD;
   }
 };
 
@@ -194,7 +232,8 @@ const refuse = async (pr: number, workflow: Writer, refusal: Refusal): Promise<v
 /**
  * What the gate may write, and how many of each (ADR 0005). A refusal is one
  * comment, `agent:fix` off and `agent:blocked` on; a run that goes ahead is
- * the probe's `agent:fix` and `agent:blocked` off. Never both.
+ * the probe's `agent:fix`, `agent:blocked` off, and its start comment. Never
+ * both.
  */
 const LIMITS: Limits = { comment: 1, removeLabel: 1, addLabel: 1 };
 

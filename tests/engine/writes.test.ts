@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { gitWrites } from "../../engine/git.js";
 import { GitHubError, isServerError, type RestRequest, type Transport } from "../../engine/github.js";
-import { githubReader, LABELLED_ISSUES_LIMIT } from "../../engine/read.js";
+import { githubReader, LABELLED_ISSUES_LIMIT, PULL_REQUEST_FEEDBACK } from "../../engine/read.js";
 import { ADD_REVIEW, githubWrites, MARK_READY, REPLY_TO_THREAD, RESOLVE_THREAD } from "../../engine/writes.js";
 import { createWriters, ReadBackFailed, WriteFailed, type PullRequestEdit } from "../../engine/writer.js";
 import { fakeGitHub, fakeWriters } from "./fakes.js";
@@ -901,6 +901,29 @@ describe("githubReader", () => {
 
       await expect(githubReader(REPO, transport).reviewHistory(7)).rejects.toThrow(
         "A review on #7 came back without `lastEditedAt`, so whether it was edited cannot be established.",
+      );
+    });
+  });
+
+  /** #932: the feedback `fix:gate` reads for its start comment's scope, raw, as the runner's query answers it. */
+  describe("pullRequestFeedback", () => {
+    it("sends the feedback query and hands back the pull request as GitHub answered it", async () => {
+      const pullRequest = { comments: { nodes: [{ id: "IC_1", body: "b" }] }, reviews: { nodes: [] }, reviewThreads: { nodes: [] } };
+      const { transport, sent } = recording(() => ({ repository: { pullRequest } }));
+
+      expect(await githubReader(REPO, transport).pullRequestFeedback(7)).toEqual(pullRequest);
+      expect(sent).toEqual([{ query: PULL_REQUEST_FEEDBACK, variables: { owner: "o", repo: "r", number: 7 } }]);
+    });
+
+    it.each([
+      ["a null pull request", { repository: { pullRequest: null } }],
+      ["no repository", { repository: null }],
+      ["no data", undefined],
+    ])("throws on an answer with %s, rather than reading it as no feedback", async (_case, answer) => {
+      const { transport } = recording(() => answer);
+
+      await expect(githubReader(REPO, transport).pullRequestFeedback(7)).rejects.toThrow(
+        "The feedback on #7 could not be read: the GraphQL response held no pull request.",
       );
     });
   });

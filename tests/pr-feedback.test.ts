@@ -30,9 +30,12 @@ import { renderOutOfScopeNote } from "../shared/fix-notes.js";
 import {
   DIFF_READ_LIMIT_BYTES,
   fetchPullRequestFeedback,
+  fixRoundScope,
+  fixRoundWork,
   humanSummariesText,
   inlineForFixText,
   nothingToActOn,
+  readPullRequestFeedback,
   refusalReason,
   renderMinorFindingsForFix,
   surfaceText,
@@ -3121,6 +3124,48 @@ describe("the minor findings a fix run is handed", () => {
 
     expect(fetchPullRequestFeedback("o/r", "12", "main", ACCOUNTS).minorFindings).toEqual([]);
     expect(renderMinorFindingsForFix([])).toBe("(none)");
+  });
+});
+
+/**
+ * **One reading of a fix round's scope** (#932). `fix:gate` reads the
+ * feedback through the engine's reader and the fix runner through `gh`, and
+ * both derive what the round works on by `readPullRequestFeedback` and
+ * `fixRoundWork`: so the start comment cannot name a scope the prompt is not
+ * handed. Held here by the query each sends, and by the reading each gets.
+ */
+describe("the scope a fix round's start comment names", () => {
+  const AGENT = { author: { login: "github-actions[bot]" }, authorAssociation: "NONE" };
+  const MINOR: FollowUp = { title: "The log names the wrong field", location: "src/a.ts:1", body: "Small.", severity: "low", id: "fu-m1", kind: "minor" };
+  const squeezed = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+  it("is read by the gate with the query the runner sends", () => {
+    const query = (file: string, name: string): string =>
+      new RegExp(`\\bconst ${name} = \`([^\`]*)\``).exec(fs.readFileSync(file, "utf8"))?.[1] ?? `no ${name} in ${file}`;
+
+    expect(squeezed(query("engine/read.ts", "PULL_REQUEST_FEEDBACK"))).toBe(squeezed(query("shared/pr-feedback.ts", "QUERY")));
+  });
+
+  it("is the same reading from the runner's fetch and from the gate's raw answer", () => {
+    const pr = pullRequest({
+      reviews: { nodes: [REVIEW_SUMMARY, { body: `## Agent review\n\n${followUpsPayload([MINOR], 0, 1)}`, state: "COMMENTED", ...AGENT }] },
+      comments: { nodes: [{ id: "IC_1", ...CONVERSATION_COMMENT }] },
+    });
+    ghAnswers(() => response(pr));
+
+    const { diff: _diff, changedFiles: _files, status: _status, unreadable: _unreadable, ...fetched } = fetchPullRequestFeedback("o/r", "12", "main", ACCOUNTS);
+    const read = readPullRequestFeedback(pr, "12", ACCOUNTS);
+
+    expect(read).toEqual(fetched);
+    expect(fixRoundWork(read)).toEqual({ findings: 1, comments: 1, review: true, minorFindings: 1 });
+    expect(fixRoundScope(fixRoundWork(read))).toBe("working on 1 finding and the maintainer's comment and review; 1 minor finding only where cheap");
+  });
+
+  it("is nothing exactly where the runner finds nothing to act on", () => {
+    const empty = { comments: { nodes: [] }, reviews: { nodes: [] }, reviewThreads: { nodes: [] } };
+    expect(fixRoundScope(fixRoundWork(readPullRequestFeedback(empty, "12", ACCOUNTS)))).toBeUndefined();
+    expect(readPullRequestFeedback(empty, "12", ACCOUNTS).hasFeedback).toBe(false);
+    expect(readPullRequestFeedback(undefined, "12", ACCOUNTS).hasFeedback).toBe(false);
   });
 });
 

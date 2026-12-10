@@ -1299,6 +1299,8 @@ export const COMMANDS = {
       PR_MERGED: EMPTY,
       POST_WAIT_SECONDS: { required: false, default: "600" },
       POST_POLL_SECONDS: { required: false, default: "10" },
+      // The run the start comment links (#932), where the orchestrator has one.
+      RUN_URL: EMPTY,
     },
     outputs: [...EVERY_SUBCOMMAND_OUTPUTS, "gate.json", WRITE_LOG],
   },

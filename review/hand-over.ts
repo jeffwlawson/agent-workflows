@@ -276,8 +276,19 @@ const skeptic = refine(
   },
 );
 
-/** A follow-up, out of scope or, with its `kind`, a minor finding (#616). */
-const followUp = object({ title: text, location: text, body: text, severity: SEVERITY, id: optional(ID), kind: optional(choice(["minor"])) });
+/**
+ * A follow-up, out of scope or, with its `kind`, a minor finding (#616); with
+ * `narrowed`, one a review narrowed to the part that still holds (#932).
+ */
+const followUp = object({
+  title: text,
+  location: text,
+  body: text,
+  severity: SEVERITY,
+  id: optional(ID),
+  kind: optional(choice(["minor"])),
+  narrowed: optional(choice([true])),
+});
 
 /**
  * Why the review was or was not handed criteria (#435): a choice, and the

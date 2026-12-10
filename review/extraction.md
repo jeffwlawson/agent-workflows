@@ -225,10 +225,19 @@ round's follow-ups are listed there, and on any pull request the minor findings 
 recorded, which are findings in this pull request's own code. Never raise a minor finding again in
 `findings`: it is already recorded, and ruling it `resolved` is how one a commit fixed drops off.
 
-- `open`: it still holds at the head you reviewed. The workflow keeps carrying it, unchanged.
+- `open`: it still holds as written at the head you reviewed. The workflow keeps carrying it,
+  unchanged.
+- `narrowed`: a commit since it was recorded fixed part of it, and a smaller problem still holds.
+  Carries a `location`, where what is left is now (`path` or `path:line`), and a `text`, saying
+  only what is left. Both are required, and a narrowing missing either is refused. The workflow
+  carries it under the same id with your location and text in place of the old ones, marks it
+  narrowed, and files your text when the pull request merges.
 - `resolved`: a commit since it was recorded fixed it, so it no longer holds. Carries a `reason`,
   one line saying what fixed it, which the review body shows beside the follow-up's title. A
   resolution with no reason is refused. The workflow drops it, and it is not filed.
+
+Rule one `narrowed` or `resolved` only where the review read the code at the head it reviewed and
+found the fix there.
 
 A follow-up you omit is kept, and so is one listed with no id, so omitting one is not a way to
 drop it.
@@ -305,6 +314,7 @@ so, and never reads it as no run. It changes no verdict.
   ],
   "followUpRulings": [
     { "id": "fu-1a2b3c4d", "status": "open" },
+    { "id": "fu-9c0d1e2f", "status": "narrowed", "location": "src/report.ts:31", "text": "The old field name is still used in the report's column header; the parser and its tests were renamed." },
     { "id": "fu-5e6f7a8b", "status": "resolved", "reason": "A later commit corrected the description this follow-up said was wrong." }
   ],
   "criteria": [

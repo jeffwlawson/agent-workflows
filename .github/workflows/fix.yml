@@ -225,7 +225,8 @@ jobs:
       # the event's (#188); the permission probe, the label write a short
       # token feels first, which fails the run before the agent's job starts;
       # `agent:blocked` off; and the bounded wait while a review is posting
-      # (#257). `fix/gate.ts` says why each is as it is, an unreadable head
+      # (#257); then, on a run it claims, the start comment naming what the
+      # round will work on (#932). `fix/gate.ts` says why each is as it is, an unreadable head
       # refusing where review's gate proceeds included. Each refusal is said
       # on the pull request, `agent:fix` comes off, and the two a maintainer
       # has to act on add `agent:blocked`.
@@ -246,6 +247,8 @@ jobs:
           # Read with, never written with: empty where the mint failed.
           LOOP_TOKEN: ${{ steps.token.outputs.token }}
           LOOP_TOKEN_SOURCE: ${{ steps.token.outputs.source }}
+          # The run the start comment links (#932).
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         # `npm exec --prefix` rather than a bare `npx`: see the long note on
         # the runner step below.
         run: npm exec --prefix "$RUNNER_TEMP" --yes --package=@jeffwlawson/agent-workflows@0.9.27 -- agent-workflows fix:gate

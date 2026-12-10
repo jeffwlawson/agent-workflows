@@ -1874,6 +1874,57 @@ describe("review:publish over a review whose open findings are all below the thr
 });
 
 /**
+ * #932: a carried minor finding, and a PRD PR's carried out-of-scope
+ * follow-up, a commit partly fixed. The review rules each `narrowed` with what
+ * still holds; publish lists each with that location and text, marked
+ * *narrowed*, and writes the narrowed entry into the payload the merge files
+ * from, with none of the stale wording.
+ */
+describe("review:publish over carried follow-ups the review narrowed", () => {
+  const STALE_MINOR: FollowUp = { title: "Comments still describe the old rescue location", location: "shared/contract.ts:997", body: "Stale wording.", severity: "low", id: "fu-minor1", kind: "minor" };
+  const STALE_OOS: FollowUp = { title: "Retries swallow every error", location: "src/api.ts:4", body: "Out of scope, stale.", severity: "medium", id: "fu-oos1" };
+
+  it("lists each with its narrowed location and text, marked narrowed, and writes it into the payload", async () => {
+    const recorded = recordFollowUps([], [], [], {
+      carried: [{ minor: [STALE_MINOR], moved: [], rest: [STALE_OOS] }],
+      rulings: [
+        { id: "fu-minor1", status: "narrowed", location: "shared/rescue.ts:12", text: "The phrase side branch is still in shared/rescue.ts." },
+        { id: "fu-oos1", status: "narrowed", location: "src/retry.ts:8", text: "Only the retry path still swallows the error." },
+      ],
+    });
+    const decisions: ReviewDecisions = {
+      verdict: VERDICTS["approval recommended"],
+      output: output(),
+      placed: [],
+      movedToFollowUps: 0,
+      stillOpen: [],
+      resolved: [],
+      followUps: recorded.followUps,
+      minorFindings: recorded.minor,
+      droppedFollowUps: 0,
+    };
+    handOver({ decisions, resolutions: [] });
+
+    await run();
+
+    const body = posted()?.body ?? "";
+    expect(group(body, "Minor findings")).toEqual([
+      `- ${severityBadge("low")} [\`shared/rescue.ts:12\`](https://github.com/o/r/blob/${SHA}/shared/rescue.ts#L12) The phrase side branch is still in shared/rescue.ts. *narrowed*`,
+    ]);
+    expect(group(body, "Follow-ups")).toEqual([
+      `- ${severityBadge("medium")} **Only the retry path still swallows the error.** · \`src/retry.ts:8\` *narrowed*`,
+    ]);
+    expect(parseFollowUpsBlock(body)?.followUps).toEqual([
+      { title: "The phrase side branch is still in shared/rescue.ts.", location: "shared/rescue.ts:12", body: "The phrase side branch is still in shared/rescue.ts.", severity: "low", id: "fu-minor1", kind: "minor", narrowed: true },
+      { title: "Only the retry path still swallows the error.", location: "src/retry.ts:8", body: "Only the retry path still swallows the error.", severity: "medium", id: "fu-oos1", narrowed: true },
+    ]);
+    for (const stale of ["shared/contract.ts:997", "old rescue location", "src/api.ts:4", "Retries swallow every error"]) {
+      expect(body, stale).not.toContain(stale);
+    }
+  });
+});
+
+/**
  * #974: an earlier finding ruled `open` and said changed keeps its id and its
  * thread: publish replies there with what changed, and the *Open* list marks
  * it *updated*. One ruled `open` and not changed gets nothing posted. Where

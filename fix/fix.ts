@@ -17,6 +17,8 @@ import { filterConversationOutcomes, filterOutcomes, filterTopLevelComments, fix
 import {
   describeUnreadable,
   fetchPullRequestFeedback,
+  fixRoundScope,
+  fixRoundWork,
   humanSummariesText,
   inlineForFixText,
   nothingToActOn,
@@ -108,6 +110,9 @@ try {
     process.exit(0);
   }
   console.log(`Minor findings handed over: ${feedback.minorFindings.length}.`);
+  // The scope `fix:gate`'s start comment named (#932), by the same function
+  // over the same surfaces, as this run's prompt is handed them.
+  console.log(`Scope: ${fixRoundScope(fixRoundWork(feedback)) ?? "nothing to act on"}.`);
 
   const header = readFixHeader();
   console.log(`Header: ${header ?? "none, since the rounds could not be read"}.`);

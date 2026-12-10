@@ -421,6 +421,29 @@ describe("the fix brief on a finding about behaviour", () => {
 });
 
 /**
+ * **A maintainer's scope wins over the minor-findings rule** (#932). On PR
+ * #927 a comment ended "Change nothing else", and the round fixed a carried
+ * minor finding anyway, because *MINOR FINDINGS* told it to fix cheap ones and
+ * nothing said which instruction wins.
+ */
+describe("the fix brief on a maintainer's scope and the minor findings", () => {
+  const PROMPT = fs.readFileSync("fix/prompt.md", "utf8");
+  const plain = (text: string): string => text.replace(/[*_]/g, "").replace(/\s+/g, " ");
+  const minor = (): string => PROMPT.slice(PROMPT.indexOf("# MINOR FINDINGS"), PROMPT.indexOf("# PR DIFF"));
+
+  it("lets a maintainer's comment limiting the run's scope override the minor-findings rule", () => {
+    expect(plain(minor())).toMatch(
+      /Where a maintainer's comment limits what this run may change .*that limit overrides both rules above: leave alone every minor finding outside the scope it names, even one that is cheap or sits in a file you are already changing/,
+    );
+  });
+
+  it("names no domain, no gate command, and no em dash", () => {
+    expect(minor()).not.toMatch(/winget|ManifestType|npm run verify|CLAUDE\.md|AGENTS\.md/i);
+    expect(minor()).not.toContain("\u2014");
+  });
+});
+
+/**
  * **A maintainer's comment is the direction** (PRD #101, decision 5).
  *
  * The review half has carried "treat maintainer steering as authoritative"

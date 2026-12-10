@@ -90,7 +90,7 @@ transition, near enough:
 | `agent:implement` on an **issue** | `implement` | branch, implement, open a draft PR, request review |
 | `agent:implement` on a **PRD parent** | `implement-prd` | once the PRD PR's head carries an approval, merge the default branch into the PRD branch if it has moved, build the next sub-issue as commits on the PRD branch, open the PRD PR as a draft the first time, request the slice's round on it; or, with no sub-issue left, hand the PRD PR over |
 | `agent:review` on a **PR** | `review` | wait for CI, review the diff, verify what earlier rounds found and resolve what landed, mark ready |
-| `agent:fix` on a **PR** | `fix` | act on review feedback, reply to every thread it is asked about and close none, record what it did with the conversation comments, ask for a re-review if it pushed or left an out-of-scope note |
+| `agent:fix` on a **PR** | `fix` | say in its start comment what the round works on; act on review feedback (every open finding and maintainer comment, and the minor findings as the work where nothing bigger is open), reply to every thread it is asked about and close none, record what it did with the conversation comments, ask for a re-review if it pushed or left an out-of-scope note |
 | `agent:update-branch` on a **PR** | `update-branch` | merge the base branch in, resolve conflicts, carry the verdict over or ask for a re-review |
 | `agent:merge` on a **PR** | `merge` | the maintainer's merge decision for the head it was added at (the **arm**): merge it once that head is current with its base, green and approved; ask for `agent:update-branch` where it is behind; disarm where the head gained anything but a clean merge of the base ([ADR 0009](./docs/adr/0009-agent-merge-executes-the-human-decision.md)) |
 | `agent:follow-ups` on a **merged PR** | `follow-ups` | file the out-of-scope findings and the minor findings its review recorded, as `needs-triage` issues (a stub each out of scope, and one issue for the minor findings); on **every** merge, labelled or not, post the linked briefs' *After merge, by a human* checklist |
@@ -458,10 +458,17 @@ findings* directly after *Open*; a carried thread still open is resolved by `rev
 `MINOR`, with a reply saying why, and becomes a minor finding under its own id. Nothing is open, so the
 verdict is the checks': *approval recommended* on green, and with it the green status, the ready
 mark and the PRD chain's advance. A minor finding is carried and ruled by id on **every** pull
-request, as #495 carries a PRD PR's follow-ups: one a later commit fixed is ruled resolved and drops
-off, and one is never threaded again, in a later mixed review or otherwise. The fix agent is handed
-them in a section of their own (`# MINOR FINDINGS`), beside the threads, owing no outcome on them;
-a pull request whose only work is minor findings is not one with nothing to do. They are filed at
+request, as #495 carries a PRD PR's follow-ups: one a later commit fixed is ruled **resolved** and
+drops off; one a commit partly fixed is ruled **narrowed** (#932), with the location and text of what
+still holds, which replace the old ones under the same id, marked *narrowed* in the body and filed
+at merge in place of the stale text; and one is never threaded again, in a later mixed review or
+otherwise. A carried PRD follow-up is ruled the same three ways, and a round after the one that
+narrowed it carries the newest copy. A narrowed or resolved ruling rests on the code at the reviewed
+head. The fix agent is handed them in a section of their own (`# MINOR FINDINGS`), beside the
+threads, owing no outcome on them: the work where nothing bigger is open, fixed only where cheap
+beside something bigger, and left alone outside a scope a maintainer's comment limits the round to,
+which overrides that rule. `fix:gate`'s start comment names which, from the same counts the prompt
+is built from. A pull request whose only work is minor findings is not one with nothing to do. They are filed at
 merge. The approval's fixed line says nothing blocks the merge, never that nothing is left (#105,
 #124).
 
@@ -615,8 +622,9 @@ with a pure function (`docs/parity.md` §10). On a PRD chain it fires once, at t
 merges into the PRD branch through a pull request any more (#247). That PR's newest review carries
 forward, de-duplicated by the id the workflow gave each entry, every follow-up an earlier round on
 it recorded, because each round there is scoped to one slice and none restates another's. The
-review rules on each carried entry, still open or resolved at the head it reviewed (#495): one
-ruled resolved is dropped, named with its reason under *How this was checked*, and its id goes
+review rules on each carried entry, still open, narrowed or resolved at the head it reviewed (#495,
+#932): one ruled narrowed keeps its id and takes the location and text of what still holds, marked
+*narrowed*, and a later round carries that newest copy; one ruled resolved is dropped, named with its reason under *How this was checked*, and its id goes
 into the payload so no later round carries it back from an older review; one ruled open, not ruled
 on, or from before ids, stays. And the cap is **three per landed slice**, recorded in the payload and re-applied by the filing end. A
 regular pull request is one slice, so its cap stays three and its review still restates its list

@@ -139,7 +139,7 @@ try {
   // Before the agent's first pass (#1003): a rescue holding a merge of the
   // base replayed as copies would be refused again after a paid pass, run
   // after run, so it is refused here, naming how to get past it.
-  if (resume.kind === "resumed") checkResumedRescue(process.cwd(), { since: before, base: INPUTS.BASE_REF, rescue: RESCUE_REF });
+  if (resume.kind === "resumed") checkResumedRescue(process.cwd(), { since: before, base: INPUTS.BASE_REF, rescue: RESCUE_REF, pullRequest: true });
 
   // The diff of the files the open findings name, and a stat of the rest
   // (#642): the run works in a checkout at the head, a `git diff` from the
@@ -185,7 +185,7 @@ try {
 
   // Before any outcome is written (#1003): a copy-out that lost the agent's
   // commits would otherwise post them as addressed, with nothing pushed.
-  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF });
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF, pullRequest: true });
 
   const outcomes = filterOutcomes(result.output.threadOutcomes, feedback.threadIds);
   writeJson("thread_outcomes.json", outcomes);

@@ -111,7 +111,7 @@ try {
   // Before the agent's first pass (#1003): a rescue holding a merge of the
   // base replayed as copies would be refused again after a paid pass, run
   // after run, so it is refused here, naming how to get past it.
-  if (resume.kind === "resumed") checkResumedRescue(process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF });
+  if (resume.kind === "resumed") checkResumedRescue(process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF, pullRequest: false });
 
   const result = await USAGE.pass("work", claudeAgent("implement-prd", INPUTS), (agent) =>
     sandcastle.run({
@@ -134,7 +134,7 @@ try {
   );
 
   // Before anything reads the commits (#1003); see implement.ts.
-  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF });
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, pullRequest: false });
 
   // Before the commit count, and whatever it finds; see implement.ts.
   const stale = staleReason(result.stdout);

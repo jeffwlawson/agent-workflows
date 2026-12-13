@@ -504,30 +504,30 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
     });
     expect(status).not.toBe(0);
     expect(git("rev-parse", "HEAD")).toBe(since);
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow(
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow(
       "The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done,",
     );
   });
 
   it("throws where only Sandcastle's patch directory is left, with no `am` in progress", () => {
     fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "20261213-170500"), { recursive: true });
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow("didn't come out of its sandbox");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow("didn't come out of its sandbox");
   });
 
   it("throws, naming agent:update-branch, where a new commit repeats one the base already has: a merge replayed as copies", () => {
     commit("g", "g\n", "main adds g");
     commit("h", "fix\n", "fix");
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow(
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow(
       "A merge with `main` didn't survive the agent's sandbox: commit `",
     );
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow("`agent:update-branch`");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow("`agent:update-branch`");
   });
 
   it("passes ordinary new commits, and none", () => {
-    checkCopyOut(isolated(), repo, { since, base: "main" });
+    checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true });
     commit("h", "fix\n", "fix");
     commit("i", "test\n", "test");
-    checkCopyOut(isolated(), repo, { since, base: "main" });
+    checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true });
   });
 
   it("passes with no sandbox, where there is no copy-out: the agent's own merge of the base is a merge", () => {
@@ -535,7 +535,7 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
     fs.writeFileSync(path.join(repo, "f"), "feat and main\n");
     git("commit", "--quiet", "-am", "Merge main");
     fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "x"), { recursive: true });
-    checkCopyOut(none(), repo, { since, base: "main" });
+    checkCopyOut(none(), repo, { since, base: "main", pullRequest: true });
   });
 
   /**
@@ -546,7 +546,7 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
   const rescueOfCopies = (): string => {
     commit("h", "fix\n", "fix");
     git("cherry-pick", "main");
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow("repeats a change `main` already has");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow("repeats a change `main` already has");
     git("update-ref", "refs/rescue/fix-1", "HEAD");
     git("reset", "--quiet", "--hard", since);
     git("merge", "--ff-only", "--quiet", "refs/rescue/fix-1");
@@ -555,30 +555,66 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
 
   it("checkResumedRescue throws, before the agent runs, where a resumed rescue holds the copies an earlier run was refused over", () => {
     const rescue = rescueOfCopies();
-    expect(() => checkResumedRescue(repo, { since, base: "main", rescue })).toThrow(
+    expect(() => checkResumedRescue(repo, { since, base: "main", rescue, pullRequest: true })).toThrow(
       "The commits an earlier run saved on `refs/agent-rescue/fix-1` hold a merge with `main` that didn't survive its sandbox: commit `",
     );
-    expect(() => checkResumedRescue(repo, { since, base: "main", rescue })).toThrow("`agent:update-branch`");
-    expect(() => checkResumedRescue(repo, { since, base: "main", rescue })).toThrow("`git push origin :refs/agent-rescue/fix-1`");
+    expect(() => checkResumedRescue(repo, { since, base: "main", rescue, pullRequest: true })).toThrow("`agent:update-branch`");
+    expect(() => checkResumedRescue(repo, { since, base: "main", rescue, pullRequest: true })).toThrow("`git push origin :refs/agent-rescue/fix-1`");
   });
 
   it("checkResumedRescue passes a rescue of ordinary commits, a rescue with a real merge of the base, and none", () => {
     const rescue = "refs/agent-rescue/fix-1";
-    checkResumedRescue(repo, { since, base: "main", rescue });
+    checkResumedRescue(repo, { since, base: "main", rescue, pullRequest: true });
     commit("h", "fix\n", "fix");
-    checkResumedRescue(repo, { since, base: "main", rescue });
+    checkResumedRescue(repo, { since, base: "main", rescue, pullRequest: true });
     spawnSync("git", ["merge", "--no-edit", "main"], { cwd: repo, timeout: SUBPROCESS_TIMEOUT });
     fs.writeFileSync(path.join(repo, "f"), "feat and main\n");
     git("commit", "--quiet", "-am", "Merge main");
-    checkResumedRescue(repo, { since, base: "main", rescue });
+    checkResumedRescue(repo, { since, base: "main", rescue, pullRequest: true });
   });
 
   it("names agent:update-branch as the next step where the copy-out did not finish, and no path in the runner's checkout", () => {
     fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "20261213-170500"), { recursive: true });
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow(
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow(
       "that conflict is `agent:update-branch`'s to resolve, so run it on the pull request, then add this label again.",
     );
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).not.toThrow(".sandcastle");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).not.toThrow(".sandcastle");
+  });
+
+  /**
+   * `implement` has no pull request for `agent:update-branch` to run on, and
+   * `implement-prd`'s run merges the base in itself before its agent starts:
+   * each of the three refusals names a step that exists there instead.
+   */
+  describe("with no pull request to run agent:update-branch on", () => {
+    const noUpdateBranch = (run: () => void, next: string): void => {
+      expect(run).toThrow(next);
+      expect(run).not.toThrow("agent:update-branch");
+      expect(run).not.toThrow("pull request");
+    };
+
+    it("an unfinished copy-out names adding the label again, and no merge as its cause", () => {
+      fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "20261213-170500"), { recursive: true });
+      const run = (): void => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: false });
+      noUpdateBranch(run, "The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done, and they are lost with the runner. Add this label again to run it afresh.");
+      expect(run).not.toThrow("merge");
+    });
+
+    it("copies of the base's commits name adding the label again", () => {
+      commit("g", "g\n", "main adds g");
+      noUpdateBranch(
+        () => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: false }),
+        "Add this label again to run it afresh, without merging `main` in.",
+      );
+    });
+
+    it("a resumed rescue of copies names deleting the rescue", () => {
+      const rescue = rescueOfCopies();
+      noUpdateBranch(
+        () => checkResumedRescue(repo, { since, base: "main", rescue, pullRequest: false }),
+        "Delete the rescue with `git push origin :refs/agent-rescue/fix-1`, then add this label again.",
+      );
+    });
   });
 });
 
@@ -606,7 +642,7 @@ describe("the runners with Sandcastle's default copy-out run checkCopyOut before
         "try {",
         "const before = ",
         "await runWithExtraction(",
-        "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF });",
+        "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF, pullRequest: true });",
         'writeJson("thread_outcomes.json"',
         'writeJson("conversation_outcomes.json"',
         "} catch (error) {\n  fail(",
@@ -614,10 +650,10 @@ describe("the runners with Sandcastle's default copy-out run checkCopyOut before
     );
   });
 
-  for (const [file, pass, base] of [
-    ["fix/fix.ts", "await runWithExtraction(", "INPUTS.BASE_REF"],
-    ["implement/implement.ts", "sandcastle.run(", "BASE_REF"],
-    ["implement-prd/implement-prd.ts", "sandcastle.run(", "BASE_REF"],
+  for (const [file, pass, base, pullRequest] of [
+    ["fix/fix.ts", "await runWithExtraction(", "INPUTS.BASE_REF", true],
+    ["implement/implement.ts", "sandcastle.run(", "BASE_REF", false],
+    ["implement-prd/implement-prd.ts", "sandcastle.run(", "BASE_REF", false],
   ] as const) {
     it(`${file}: refuses a resumed rescue of copies after resuming, before the agent's first pass`, () => {
       sorted(
@@ -626,7 +662,7 @@ describe("the runners with Sandcastle's default copy-out run checkCopyOut before
           "try {",
           "const before = ",
           "resumeFromRescue(RESCUE_REF)",
-          `checkResumedRescue(process.cwd(), { since: before, base: ${base}, rescue: RESCUE_REF });`,
+          `checkResumedRescue(process.cwd(), { since: before, base: ${base}, rescue: RESCUE_REF, pullRequest: ${pullRequest} });`,
           pass,
           "} catch (error) {\n  fail(",
         ),
@@ -642,7 +678,7 @@ describe("the runners with Sandcastle's default copy-out run checkCopyOut before
           "try {",
           "const before = ",
           "sandcastle.run(",
-          "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF });",
+          "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, pullRequest: false });",
           "staleReason(result.stdout)",
           "rev-list",
           "} catch (error) {\n  fail(",

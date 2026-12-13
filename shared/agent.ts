@@ -345,7 +345,8 @@ export const concludingMerge = (chosen: AgentSandbox, repoDir: string, name: str
  *   `base`, as `git cherry` finds them: a merge replayed as copies.
  *
  * `concludingMerge` refuses its own unfinished copy-out; `update-branch` does
- * not need this.
+ * not need this. A stopped run's copies saved on its rescue are refused before
+ * the next run's agent by `checkResumedRescue`.
  */
 export const checkCopyOut = (
   chosen: AgentSandbox,
@@ -353,26 +354,66 @@ export const checkCopyOut = (
   { since, base }: { readonly since: string; readonly base: string },
 ): void => {
   if (!("hooks" in chosen)) return;
-  const git = (args: readonly string[]): string => execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }).trim();
-  const applying = existsSync(path.resolve(repoDir, git(["rev-parse", "--git-path", "rebase-apply/applying"])));
+  const gitPath = execFileSync("git", ["rev-parse", "--git-path", "rebase-apply/applying"], { cwd: repoDir, encoding: "utf8" }).trim();
+  const applying = existsSync(path.resolve(repoDir, gitPath));
   const patches = path.join(repoDir, ".sandcastle", "patches");
   const kept = existsSync(patches) && readdirSync(patches).length > 0;
   if (applying || kept) {
+    // Not the patch directory's path: it is in the runner's checkout, gone
+    // once the job ends, so the next step is what the sentence names.
     throw new Error(
-      "The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done." +
-        (kept ? ` Sandcastle kept them under \`${path.relative(repoDir, patches)}\`.` : ""),
+      "The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done, and they are lost with the runner. " +
+        `The usual cause is a merge with \`${base}\` that conflicted on the way out: that conflict is \`agent:update-branch\`'s to resolve, ` +
+        "so run it on the pull request, then add this label again.",
     );
   }
-  const repeated = git(["cherry", base, "HEAD", since])
-    .split("\n")
-    .find((line) => line.startsWith("- "));
-  if (repeated !== undefined) {
-    const sha = repeated.slice(2, 9);
+  const sha = repeatedFrom(repoDir, since, base);
+  if (sha !== undefined) {
     throw new Error(
       `A merge with \`${base}\` didn't survive the agent's sandbox: commit \`${sha}\` repeats a change \`${base}\` already has, ` +
         `so nothing was pushed or posted as done. A conflict with \`${base}\` is \`agent:update-branch\`'s to resolve.`,
     );
   }
+};
+
+/**
+ * The first 7 of the first commit since `since` with the same change as one
+ * reachable from `base`, as `git cherry` finds them, and `undefined` where
+ * there is none.
+ */
+const repeatedFrom = (repoDir: string, since: string, base: string): string | undefined => {
+  const line = execFileSync("git", ["cherry", base, "HEAD", since], { cwd: repoDir, encoding: "utf8" })
+    .split("\n")
+    .find((entry) => entry.startsWith("- "));
+  return line?.slice(2, 9);
+};
+
+/**
+ * Throws a sentence a runner fails with where the rescue it just resumed from
+ * (#303) holds a commit repeating a change `base` already has: a merge of
+ * `base` that came out of an earlier run's sandbox as copies, which
+ * `checkCopyOut` refused and the stopped run's conclude then saved like any
+ * other commits. Call it after `resumeFromRescue`, before the agent's first
+ * pass, with `since` the head before the resume: the copies are already on
+ * `HEAD`, so a run that went on would spend a paid pass and be refused by
+ * `checkCopyOut` over the same commit, and so would every run after it.
+ *
+ * Not gated on a sandbox, unlike `checkCopyOut`: the copies are in the rescue
+ * however this run is sandboxed. A real merge in a rescue is not refused, as
+ * `git cherry` lists no commit reachable from `base`.
+ */
+export const checkResumedRescue = (
+  repoDir: string,
+  { since, base, rescue }: { readonly since: string; readonly base: string; readonly rescue: string },
+): void => {
+  const sha = repeatedFrom(repoDir, since, base);
+  if (sha === undefined) return;
+  throw new Error(
+    `The commits an earlier run saved on \`${rescue}\` hold a merge with \`${base}\` that didn't survive its sandbox: commit \`${sha}\` repeats a change \`${base}\` already has, ` +
+      "so this run stopped before the agent ran rather than be refused over the same commit. " +
+      `Run \`agent:update-branch\` on the pull request, whose merge moves the head past the rescue so the next run sets it aside, ` +
+      `or delete the rescue with \`git push origin :${rescue}\`, then add this label again.`,
+  );
 };
 
 /**

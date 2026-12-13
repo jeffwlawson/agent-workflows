@@ -10,7 +10,7 @@ import {
   scrubGitHubTokens,
   writers,
 } from "../shared/common.js";
-import { agentSandbox, claudeAgent, usageLedger } from "../shared/agent.js";
+import { agentSandbox, checkCopyOut, claudeAgent, usageLedger } from "../shared/agent.js";
 import { RUNNERS } from "../shared/contract.js";
 import { staleFailure, staleReason } from "../shared/stale.js";
 import { rescueRef, resumeFromRescue, resumeSection } from "../shared/rescue.js";
@@ -39,10 +39,11 @@ const SUB_TITLE = INPUTS.SUB_TITLE;
 const BRANCH = INPUTS.BRANCH;
 
 /**
- * The branch the chain is based on. Only the prompt uses it — it is what the
- * agent diffs to see the slices already on this branch — and it is the
- * workflow's `default-branch` input rather than a literal, so the instruction
- * names a ref that exists on a repo whose default branch is not `main`.
+ * The branch the chain is based on. The prompt uses it, as what the agent
+ * diffs to see the slices already on this branch, and so does the copy-out
+ * check (#1003). It is the workflow's `default-branch` input rather than a
+ * literal, so it names a ref that exists on a repo whose default branch is
+ * not `main`.
  */
 const BASE_REF = INPUTS.BASE_REF;
 
@@ -126,6 +127,9 @@ try {
       maxIterations: 1,
     }),
   );
+
+  // Before anything reads the commits (#1003); see implement.ts.
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF });
 
   // Before the commit count, and whatever it finds; see implement.ts.
   const stale = staleReason(result.stdout);

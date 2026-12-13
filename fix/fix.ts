@@ -10,7 +10,7 @@ import {
   sh,
   writers,
 } from "../shared/common.js";
-import { agentSandbox, claudeAgent, runWithExtraction, usageLedger } from "../shared/agent.js";
+import { agentSandbox, checkCopyOut, claudeAgent, runWithExtraction, usageLedger } from "../shared/agent.js";
 import { RUNNERS } from "../shared/contract.js";
 import { filterOutOfScopeNotes } from "../shared/fix-notes.js";
 import { filterConversationOutcomes, filterOutcomes, filterTopLevelComments, fixOutputSchema } from "../shared/fix-output.js";
@@ -177,6 +177,10 @@ try {
     output: sandcastle.Output.object({ tag: "output", schema: fixOutputSchema }),
     extractionPrompt: fs.readFileSync(path.join(import.meta.dirname, "extraction.md"), "utf8"),
   });
+
+  // Before any outcome is written (#1003): a copy-out that lost the agent's
+  // commits would otherwise post them as addressed, with nothing pushed.
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF });
 
   const outcomes = filterOutcomes(result.output.threadOutcomes, feedback.threadIds);
   writeJson("thread_outcomes.json", outcomes);

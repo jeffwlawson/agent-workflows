@@ -6,7 +6,7 @@ import * as sandcastle from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { bwrap, CARRY_HOOKS } from "../engine/bwrap.js";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { agentModel, agentSandbox, claudeAgent, concludingMerge, usageLedger, type AgentSandbox, type SandboxInputs } from "../shared/agent.js";
+import { agentModel, agentSandbox, checkCopyOut, claudeAgent, concludingMerge, usageLedger, type AgentSandbox, type SandboxInputs } from "../shared/agent.js";
 import { SANDBOX } from "../shared/contract.js";
 import type { RunUsage } from "../shared/usage.js";
 import { SUBPROCESS_TIMEOUT } from "../vitest.config.js";
@@ -427,6 +427,166 @@ describe("concludingMerge: the merge in progress, through the agent's sandbox", 
       expectMerged("resolved", "Took both sides.");
     });
   });
+});
+
+describe("checkCopyOut: whether the agent's commits came out of an isolated sandbox whole (#1003)", () => {
+  let scratch: string;
+  let repo: string;
+  let since: string;
+
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: repo, encoding: "utf8", timeout: SUBPROCESS_TIMEOUT }).trim();
+  const commit = (file: string, text: string, message: string): void => {
+    fs.writeFileSync(path.join(repo, file), text);
+    git("add", file);
+    git("commit", "--quiet", "-m", message);
+  };
+  const isolated = (): AgentSandbox => ({
+    sandbox: bwrap({ roBinds: [], path: "/usr/bin:/bin", proxy: "http://127.0.0.1:9", repoDir: repo, homeDir: scratch }),
+    hooks: CARRY_HOOKS,
+  });
+  const none = (): AgentSandbox =>
+    agentSandbox({ AGENT_SANDBOX: "none", AGENT_SANDBOX_RO_BINDS: "", AGENT_SANDBOX_PATH: SANDBOX.AGENT_SANDBOX_PATH.default, AGENT_SANDBOX_PROXY: "" });
+
+  /** `feat` cut from `main`, with a commit of its own; `main` moved on since, conflicting in `f` and adding `g`. */
+  beforeEach(() => {
+    scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "copy-out-")));
+    repo = path.join(scratch, "repo");
+    fs.mkdirSync(repo);
+    git("init", "--quiet", "--initial-branch=main");
+    git("config", "user.name", "loop");
+    git("config", "user.email", "loop@example.com");
+    commit("f", "a\n", "base");
+    git("checkout", "--quiet", "-b", "feat");
+    commit("f", "feat\n", "feat");
+    git("checkout", "--quiet", "main");
+    commit("f", "main\n", "main changes f");
+    commit("g", "g\n", "main adds g");
+    git("checkout", "--quiet", "feat");
+    since = git("rev-parse", "HEAD");
+  });
+  afterEach(() => {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+
+  /**
+   * What Sandcastle's copy-out does with an agent that merged the base: the
+   * merge left out of `git format-patch`, the base's commits written in its
+   * place, and `git am --3way` on the checkout.
+   */
+  const copyOut = (agent: (copy: string) => void): number => {
+    const copy = path.join(scratch, "copy");
+    execFileSync("git", ["clone", "--quiet", repo, copy], { timeout: SUBPROCESS_TIMEOUT });
+    execFileSync("git", ["checkout", "--quiet", "feat"], { cwd: copy, timeout: SUBPROCESS_TIMEOUT });
+    execFileSync("git", ["config", "user.name", "agent"], { cwd: copy });
+    execFileSync("git", ["config", "user.email", "agent@example.com"], { cwd: copy });
+    agent(copy);
+    const patches = path.join(repo, ".sandcastle", "patches", "20261213-170500");
+    fs.mkdirSync(patches, { recursive: true });
+    execFileSync("git", ["format-patch", `${since}..HEAD`, "-o", patches], { cwd: copy, timeout: SUBPROCESS_TIMEOUT });
+    const files = fs.readdirSync(patches).map((name) => path.join(patches, name));
+    const am = spawnSync("git", ["am", "--3way", ...files], { cwd: repo, timeout: SUBPROCESS_TIMEOUT });
+    if (am.status === 0) fs.rmSync(path.join(repo, ".sandcastle"), { recursive: true, force: true });
+    return am.status ?? -1;
+  };
+  const inCopy = (copy: string, ...args: string[]): void => {
+    spawnSync("git", args, { cwd: copy, timeout: SUBPROCESS_TIMEOUT });
+  };
+
+  it("throws where the copy-out stopped mid-`am`, its patches left behind: nothing came out, so nothing was pushed or posted", () => {
+    const status = copyOut((copy) => {
+      inCopy(copy, "merge", "--no-edit", "origin/main");
+      fs.writeFileSync(path.join(copy, "f"), "feat and main\n");
+      inCopy(copy, "commit", "--quiet", "-am", "Merge main");
+      fs.writeFileSync(path.join(copy, "h"), "fix\n");
+      inCopy(copy, "add", "h");
+      inCopy(copy, "commit", "--quiet", "-m", "fix");
+    });
+    expect(status).not.toBe(0);
+    expect(git("rev-parse", "HEAD")).toBe(since);
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow(
+      "The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done.",
+    );
+  });
+
+  it("throws where only Sandcastle's patch directory is left, with no `am` in progress", () => {
+    fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "20261213-170500"), { recursive: true });
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow("didn't come out of its sandbox");
+  });
+
+  it("throws, naming agent:update-branch, where a new commit repeats one the base already has: a merge replayed as copies", () => {
+    commit("g", "g\n", "main adds g");
+    commit("h", "fix\n", "fix");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow(
+      "A merge with `main` didn't survive the agent's sandbox: commit `",
+    );
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main" })).toThrow("`agent:update-branch`");
+  });
+
+  it("passes ordinary new commits, and none", () => {
+    checkCopyOut(isolated(), repo, { since, base: "main" });
+    commit("h", "fix\n", "fix");
+    commit("i", "test\n", "test");
+    checkCopyOut(isolated(), repo, { since, base: "main" });
+  });
+
+  it("passes with no sandbox, where there is no copy-out: the agent's own merge of the base is a merge", () => {
+    spawnSync("git", ["merge", "--no-edit", "main"], { cwd: repo, timeout: SUBPROCESS_TIMEOUT });
+    fs.writeFileSync(path.join(repo, "f"), "feat and main\n");
+    git("commit", "--quiet", "-am", "Merge main");
+    fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "x"), { recursive: true });
+    checkCopyOut(none(), repo, { since, base: "main" });
+  });
+});
+
+/**
+ * Each runner that takes Sandcastle's default copy-out runs the check after
+ * the agent's last pass and before any hand-over file that reports work,
+ * asserted over the source: importing a runner starts a run. The check throws
+ * inside the runner's `try`, whose `catch` is `fail()`, so what follows it is
+ * never written.
+ */
+describe("the runners with Sandcastle's default copy-out run checkCopyOut before reporting work (#1003)", () => {
+  const order = (file: string, ...marks: string[]): number[] => {
+    const source = fs.readFileSync(file, "utf8");
+    return marks.map((mark) => {
+      expect(source, `${file}: ${mark}`).toContain(mark);
+      return source.indexOf(mark);
+    });
+  };
+  const sorted = (positions: number[]): void => expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+
+  it("fix: after its passes, before the thread and conversation outcomes are written", () => {
+    sorted(
+      order(
+        "fix/fix.ts",
+        "try {",
+        "const before = ",
+        "await runWithExtraction(",
+        "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF });",
+        'writeJson("thread_outcomes.json"',
+        'writeJson("conversation_outcomes.json"',
+        "} catch (error) {\n  fail(",
+      ),
+    );
+  });
+
+  for (const file of ["implement/implement.ts", "implement-prd/implement-prd.ts"]) {
+    it(`${file}: after its pass, before the commits are read`, () => {
+      sorted(
+        order(
+          file,
+          "try {",
+          "const before = ",
+          "sandcastle.run(",
+          "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF });",
+          "staleReason(result.stdout)",
+          "rev-list",
+          "} catch (error) {\n  fail(",
+        ),
+      );
+    });
+  }
 });
 
 /**

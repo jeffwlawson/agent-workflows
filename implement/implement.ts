@@ -10,7 +10,7 @@ import {
   scrubGitHubTokens,
   writers,
 } from "../shared/common.js";
-import { agentSandbox, claudeAgent, usageLedger } from "../shared/agent.js";
+import { agentSandbox, checkCopyOut, claudeAgent, usageLedger } from "../shared/agent.js";
 import { RUNNERS } from "../shared/contract.js";
 import { rescueRef, resumeFromRescue, resumeSection } from "../shared/rescue.js";
 import { staleFailure, staleReason } from "../shared/stale.js";
@@ -72,6 +72,10 @@ try {
   // issue by `implement:conclude`, where the base moved since they were
   // saved: handed over as the branch and its tip, the commit this run moved
   // past.
+  // The head before any of this run's commits, the rescue's included, for the
+  // copy-out check below.
+  const before = git(["rev-parse", "HEAD"]).trim();
+
   const resume = resumeFromRescue(RESCUE_REF);
   if (resume.kind === "resumed") {
     console.log(`Resuming from ${resume.commits} commit(s) an earlier run saved on ${RESCUE_REF}.`);
@@ -97,6 +101,10 @@ try {
       maxIterations: 1,
     }),
   );
+
+  // Before anything reads the commits (#1003): a copy-out out of the sandbox
+  // that lost them, or replayed a merge of the base as copies, fails the run.
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF });
 
   // Before the commit count, and whatever it finds: an agent that says the
   // issue no longer matches the code has said no pull request should open.

@@ -323,6 +323,59 @@ export const concludingMerge = (chosen: AgentSandbox, repoDir: string, name: str
 };
 
 /**
+ * Throws a sentence a runner fails with where the agent's commits did not
+ * come out of an isolated sandbox whole (#1003): call it once the agent's last
+ * pass has ended, before any hand-over file that reports work is written.
+ * `since` is the head before the agent's first pass; `base` the branch the
+ * work is based on. With no sandbox there is no copy-out, and it passes.
+ *
+ * A workaround for Sandcastle's copy-out, reported upstream. It hands the
+ * agent's commits back as `git format-patch base..HEAD` in the sandbox and
+ * `git am --3way` in the checkout. `format-patch` leaves a merge commit out and
+ * writes every other commit the merge brought in, so an agent's merge of the
+ * base comes back as the base's commits replayed one by one. Where that replay
+ * conflicts, `am` fails and Sandcastle only logs it: the run returns normally,
+ * the checkout's branch where it was, an `am` in progress and the patches
+ * kept under `.sandcastle/patches/`. Where it applies, the branch holds
+ * copies of the base's commits rather than a merge. So it refuses:
+ *
+ * - a copy-out that did not finish: an `am` in progress, or a patch
+ *   directory Sandcastle kept, which it removes only on success;
+ * - a commit since `since` with the same change as one reachable from
+ *   `base`, as `git cherry` finds them: a merge replayed as copies.
+ *
+ * `concludingMerge` refuses its own unfinished copy-out; `update-branch` does
+ * not need this.
+ */
+export const checkCopyOut = (
+  chosen: AgentSandbox,
+  repoDir: string,
+  { since, base }: { readonly since: string; readonly base: string },
+): void => {
+  if (!("hooks" in chosen)) return;
+  const git = (args: readonly string[]): string => execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }).trim();
+  const applying = existsSync(path.resolve(repoDir, git(["rev-parse", "--git-path", "rebase-apply/applying"])));
+  const patches = path.join(repoDir, ".sandcastle", "patches");
+  const kept = existsSync(patches) && readdirSync(patches).length > 0;
+  if (applying || kept) {
+    throw new Error(
+      "The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done." +
+        (kept ? ` Sandcastle kept them under \`${path.relative(repoDir, patches)}\`.` : ""),
+    );
+  }
+  const repeated = git(["cherry", base, "HEAD", since])
+    .split("\n")
+    .find((line) => line.startsWith("- "));
+  if (repeated !== undefined) {
+    const sha = repeated.slice(2, 9);
+    throw new Error(
+      `A merge with \`${base}\` didn't survive the agent's sandbox: commit \`${sha}\` repeats a change \`${base}\` already has, ` +
+        `so nothing was pushed or posted as done. A conflict with \`${base}\` is \`agent:update-branch\`'s to resolve.`,
+    );
+  }
+};
+
+/**
  * A run's usage ledger (#637): each pass of the agent is started through
  * `pass`, which reads what it spent once it ends, however it ends, and hands
  * the run's usage so far, every pass's, to `write`, which a runner points at

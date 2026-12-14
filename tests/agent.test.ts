@@ -616,6 +616,93 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
       );
     });
   });
+
+  /** Whether bubblewrap runs here with a network of its own, as `tests/engine/bwrap.test.ts` asks. */
+  const bwrapRuns = (): boolean =>
+    spawnSync("bwrap", ["--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "true"], { timeout: SUBPROCESS_TIMEOUT }).status === 0;
+
+  /**
+   * Sandcastle's default strategy, as the runners take it: the copy-out runs
+   * in a working copy of its own under `.sandcastle/worktrees/`, so a failed
+   * `am` leaves its state there, in that working copy's git directory and
+   * patch directory, and not in the checkout's.
+   */
+  describe.skipIf(!bwrapRuns())("through Sandcastle's default strategy and a real bwrap sandbox (skipped where bwrap cannot run)", () => {
+    const agent = (command: string): sandcastle.AgentProvider => ({
+      name: "shell",
+      env: {},
+      captureSessions: false,
+      buildPrintCommand: () => ({ command }),
+      parseStreamLine: (line) => [{ type: "text", text: line }],
+    });
+
+    it("throws where the agent's conflicting merge of origin/main, resolved and followed by a fix, did not come out", async () => {
+      git("update-ref", "refs/remotes/origin/main", "main");
+      const work = [
+        "git config user.name agent",
+        "git config user.email agent@example.com",
+        "{ git merge --no-edit origin/main || true; }",
+        `test "$(git diff --name-only --diff-filter=U)" = f`,
+        "printf 'feat and main\\n' > f",
+        "git add f",
+        "git commit --quiet --no-edit",
+        "printf 'fix\\n' > h",
+        "git add h",
+        "git commit --quiet -m fix",
+      ].join(" && ");
+      await sandcastle
+        .run({
+          ...isolated(),
+          agent: agent(work),
+          cwd: repo,
+          prompt: "Merge origin/main and fix.",
+          maxIterations: 1,
+          name: "fix-pr-1",
+          logging: { type: "file", path: path.join(scratch, "sandcastle.log") },
+        })
+        .catch(() => undefined);
+      expect(git("rev-list", "--count", `${since}..HEAD`)).toBe("0");
+      const check = (): void => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true });
+      expect(check).toThrow("The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done,");
+
+      // Each of what Sandcastle left there is refused on its own.
+      const [copy = ""] = git("worktree", "list", "--porcelain")
+        .split("\n")
+        .filter((line) => line.startsWith("worktree ") && line.includes(`${path.sep}.sandcastle${path.sep}worktrees${path.sep}`))
+        .map((line) => line.slice("worktree ".length));
+      const kept = path.join(copy, ".sandcastle", "patches");
+      const saved = path.join(scratch, "patches");
+      fs.renameSync(kept, saved);
+      expect(check).toThrow("didn't come out of its sandbox");
+      spawnSync("git", ["am", "--abort"], { cwd: copy, timeout: SUBPROCESS_TIMEOUT });
+      check();
+      fs.renameSync(saved, kept);
+      expect(check).toThrow("didn't come out of its sandbox");
+    });
+
+    it("passes where the agent's commits came out and Sandcastle kept its working copy only for a file left uncommitted", async () => {
+      const work = [
+        "git config user.name agent",
+        "git config user.email agent@example.com",
+        "printf 'fix\\n' > h",
+        "git add h",
+        "git commit --quiet -m fix",
+        "echo scratch > notes",
+      ].join(" && ");
+      await sandcastle.run({
+        ...isolated(),
+        agent: agent(work),
+        cwd: repo,
+        prompt: "Fix.",
+        maxIterations: 1,
+        name: "fix-pr-1",
+        logging: { type: "file", path: path.join(scratch, "sandcastle.log") },
+      });
+      expect(git("log", "-1", "--format=%s")).toBe("fix");
+      expect(git("worktree", "list", "--porcelain")).toContain(`${path.sep}.sandcastle${path.sep}worktrees${path.sep}`);
+      checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true });
+    });
+  });
 });
 
 /**

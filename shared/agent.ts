@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import * as sandcastle from "@ai-hero/sandcastle";
@@ -344,7 +344,9 @@ export const concludingMerge = (chosen: AgentSandbox, repoDir: string, name: str
  * copies of the base's commits rather than a merge. So it refuses:
  *
  * - a copy-out that did not finish: an `am` in progress, or a patch
- *   directory Sandcastle kept, which it removes only on success;
+ *   directory Sandcastle kept, which it removes only on success, in the
+ *   checkout or in a working copy of Sandcastle's under
+ *   `.sandcastle/worktrees/`, where its default strategy runs the `am`;
  * - a commit since `since` with the same change as one reachable from
  *   `base`, as `git cherry` finds them: a merge replayed as copies.
  *
@@ -360,9 +362,7 @@ export const checkCopyOut = (
   if (!("hooks" in chosen)) return;
   const gitPath = execFileSync("git", ["rev-parse", "--git-path", "rebase-apply/applying"], { cwd: repoDir, encoding: "utf8" }).trim();
   const applying = existsSync(path.resolve(repoDir, gitPath));
-  const patches = path.join(repoDir, ".sandcastle", "patches");
-  const kept = existsSync(patches) && readdirSync(patches).length > 0;
-  if (applying || kept) {
+  if (applying || keptPatches(repoDir) || unfinishedWorkingCopy(repoDir)) {
     // Not the patch directory's path: it is in the runner's checkout, gone
     // once the job ends, so the next step is what the sentence names.
     // With no pull request, no merge of the base is named as the cause:
@@ -386,6 +386,38 @@ export const checkCopyOut = (
           : `Add this label again to run it afresh, without merging \`${base}\` in.`),
     );
   }
+};
+
+/** Whether Sandcastle kept a patch directory under `dir`, which it removes only once the patches applied. */
+const keptPatches = (dir: string): boolean => {
+  const patches = path.join(dir, ".sandcastle", "patches");
+  return existsSync(patches) && readdirSync(patches).length > 0;
+};
+
+/**
+ * Whether a working copy of Sandcastle's under `.sandcastle/worktrees/`, where
+ * its default strategy applies the patches before merging its branch into the
+ * checkout, holds a copy-out that did not finish: an `am` in progress in it,
+ * or its patches kept.
+ *
+ * Not every registered working copy: Sandcastle keeps one where the agent
+ * left anything uncommitted, after its commits came out and were merged.
+ */
+const unfinishedWorkingCopy = (repoDir: string): boolean => {
+  const root = path.join(repoDir, ".sandcastle", "worktrees");
+  if (!existsSync(root)) return false;
+  // As `git worktree list` prints it.
+  const real = realpathSync(root);
+  const registered = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: repoDir, encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice("worktree ".length))
+    .filter((dir) => dir.startsWith(real + path.sep) && existsSync(dir));
+  const amInProgress = registered.some((dir) => {
+    const applying = execFileSync("git", ["rev-parse", "--git-path", "rebase-apply/applying"], { cwd: dir, encoding: "utf8" }).trim();
+    return existsSync(path.resolve(dir, applying));
+  });
+  return amInProgress || readdirSync(root).some((name) => keptPatches(path.join(root, name)));
 };
 
 /**

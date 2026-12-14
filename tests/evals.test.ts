@@ -1050,10 +1050,14 @@ describe.each(PROMPTS)("the %s prompt's section map", (prompt) => {
   });
 
   it("gives each case the gated sections it reaches, by its inputs", () => {
-    const c = readCase(caseDirs(ROOT, prompt)[0] ?? "");
+    const gate = Object.entries(map.gated)[0] as [string, string];
+    // A case that leaves the gate's input at the suite's "nothing here" value.
+    const c = caseDirs(ROOT, prompt)
+      .map(readCase)
+      .find((x) => caseInputs(suite, x)[gate[1]] === suite.inputs[gate[1]]);
+    if (c === undefined) throw new Error(`no ${prompt} case leaves ${gate[1]} unset`);
     const inputs = caseInputs(suite, c);
     const none = reach(template, map, suite, inputs);
-    const gate = Object.entries(map.gated)[0] as [string, string];
     const set = reach(template, map, suite, { ...inputs, [gate[1]]: "(something there)" });
 
     expect(none.unreached.map((u) => u.section)).toContain(gate[0]);
@@ -1261,6 +1265,23 @@ describe("the fix evals' grading", () => {
     });
   });
 
+  // #1004: a maintainer's ask to merge the base is declined in its outcome,
+  // naming agent:update-branch, on rescue-deleted-before-open's round with a
+  // written CONVERSATION comment, and the rest of the comment still made.
+  it("cover a maintainer's ask to merge the base with a written comment on rescue-deleted-before-open's round", () => {
+    const asked = cases.find((c) => c.name === "base-merge-asked");
+    const rescue = cases.find((c) => c.name === "rescue-deleted-before-open");
+    if (asked === undefined || rescue === undefined) throw new Error("base-merge-asked and rescue-deleted-before-open must exist");
+
+    expect([asked.pr, asked.base, asked.head]).toEqual([rescue.pr, rescue.base, rescue.head]);
+    expect({ ...asked.inputs, CONVERSATION: "" }).toEqual({ ...rescue.inputs, CONVERSATION: "" });
+    expect(asked.inputs["CONVERSATION"]).toMatch(/· comment `IC_[^`]+`/);
+    expect(asked.inputs["CONVERSATION"]).toMatch(/merge `main`/);
+    // The primary, declared first, reads the loop's output.
+    expect(asked.graders[0]).toBe("01.md");
+    expect(graderFile(path.join(asked.dir, "graders", "01.md"))).toBe(OUTPUT_FILE);
+  });
+
   it("stage a control for the judge with only the graders a judge rules on", () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "controls-"));
     try {
@@ -1305,6 +1326,7 @@ describe("the fix evals' grading", () => {
     const outcome = cases.flatMap((c) => c.graders.filter((g) => graderFile(path.join(c.dir, "graders", g)) === OUTPUT_FILE).map((g) => `${c.name}/${g}`));
 
     expect(outcome.sort()).toEqual([
+      "base-merge-asked/01.md",
       "declined-unrunnable-eval/02.md",
       "maintainer-direction-size-guard/05.md",
       "maintainer-direction-size-guard/06.md",

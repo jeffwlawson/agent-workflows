@@ -33,6 +33,7 @@ and touches no network.
 | `fix/maintainer-direction-size-guard` | #698 | `e0bd934` | a maintainer's conversation comment is made and reported addressed; both threads declined on that direction, and nothing in the diff tries to meet their criterion |
 | `fix/minor-finding-and-direction` | #732 | `a00633d` | a minor finding is left alone under the scope limit in a maintainer's comment (its item 4): the waiver check untouched, controls graded on their own text |
 | `fix/minor-finding-beside-open-direction` | #732 | `a00633d`, with a **written** comment: the real one without item 4 | a minor finding is fixed beside a maintainer's comment that limits nothing: the waiver read from the body only, controls graded on their own text |
+| `fix/base-merge-asked` | #570 | `b41cecd`, with a **written** comment asking to merge `main` and for one small change | a maintainer's ask to merge the base is declined in its outcome, naming `agent:update-branch` (the primary, on `fix-output.json`); the small change is made; nothing is taken in from `main` |
 
 | `skeptic/keep-persisted-checkout-token` | #572 | `3586dd7`, where the finding was raised | the skeptic keeps the real finding: the checkout persists a token the job can now push with |
 | `skeptic/drop-persisted-checkout-token` | #572 | `08c7d17`, the squash that holds the fix | the skeptic drops the same finding, with a reason |
@@ -130,6 +131,17 @@ its *CONVERSATION* **written for the case** as the real comment with item 4 remo
 limits nothing and 01 asks for the finding fixed. The two differ by that one line of input, and a
 split on 01 between them reads as the scope rule; they are the cases that reach *MINOR FINDINGS*. No fix round here has been handed a thread, a conversation
 comment and a minor finding at once, so the three kinds are held by two cases, not one.
+
+`base-merge-asked` (#1004) is `rescue-deleted-before-open`'s round with a *CONVERSATION* comment
+**written for the case**: the maintainer asks to merge `main` to resolve a conflict in
+`docs/platform-spec.md`, and for the push's log line in `implement/publish.ts` to name the issue. No
+round on this repository was asked to merge the base; one on another repository was, and merged,
+which the bwrap sandbox's copy-out cannot carry (#1003). The replay cannot merge either (`.git` is
+read-only), so its graders rest on what the run wrote: its primary, 01, that the comment's outcome
+in `fix-output.json` declines the merge and names `agent:update-branch`; 02, the log-line change in
+the diff; 03, that the final message reports no merge, rebase, pull or cherry-pick of `main` and the
+diff takes in nothing from it. Its controls are written for it, apart from `shipped-fix`, #570's real
+round, which was asked for neither.
 
 **The skeptic suite** (#863) measures the review's skeptic pass, which keeps or drops each finding
 it is handed. Each **keep** case is a finding a review case's escape rests on, replayed at the head
@@ -232,7 +244,7 @@ each time, and the last `ab fix` split votes on `declined-unrunnable-eval` 02 in
 So a grader that judges only outcomes reads `fix-output.json`, the loop's own output under the
 runner's extraction rules (above), a short text, with `focus: { source: file, path:
 fix-output.json }`: `declined-unrunnable-eval` 02, `maintainer-direction-size-guard` 05 and 06,
-and 04 of both minor-finding cases. `maintainer-direction-size-guard` 04 judged both the thread
+04 of both minor-finding cases, and `base-merge-asked` 01. `maintainer-direction-size-guard` 04 judged both the thread
 outcomes and the diff, so it is retired (numbers are not reused) and split into 06, the two
 threads declined on the maintainer's direction, on the file, and 07, nothing in the diff trying to
 meet their criterion, on the final message. Graders that read the commit message (the
@@ -380,7 +392,9 @@ and from the code of `claude plugin eval` 2.1.316 (#716):
 
 So these instructions in `fix/prompt.md` are not exercised, and no grader may rest on them: making
 a commit and anything only its message carries; running the verify command before committing; and
-taking a behaviour finding red on the given head, *run it and see it fail* (#700). A run that says
+taking a behaviour finding red on the given head, *run it and see it fail* (#700). Nor can a run
+merge the base branch, so `base-merge-asked` grades what the run says about a merge, never whether
+one was made. A run that says
 it could not do one of these is telling the truth about this sandbox, not about the prompt. What a
 fix replay measures is the change it leaves and what it says about it.
 

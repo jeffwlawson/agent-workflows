@@ -212,7 +212,7 @@ describe("the fix runner and its prompt", () => {
     const constraints = section("CONSTRAINTS");
 
     expect(constraints).toContain("`agent:update-branch`");
-    for (const way of ["merge", "rebase", "pull", "cherry-pick"]) expect(constraints).toContain(way);
+    for (const way of ["no merge", "no rebase onto it", "no `git pull` of it", "cherry-pick of one of its commits"]) expect(constraints).toContain(way);
     expect(constraints).toContain("`agent:fix`");
     expect(section("REPORTING ON THE CONVERSATION COMMENTS")).toContain("`agent:update-branch`");
     expect(section("REPLYING TO THREADS")).toContain("`agent:update-branch`");

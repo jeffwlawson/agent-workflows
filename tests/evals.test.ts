@@ -1056,6 +1056,37 @@ describe("the fix evals' grading", () => {
     }
   });
 
+  // #998: fix/prompt.md's MINOR FINDINGS has two branches, a maintainer's
+  // scope limit and none. Two cases replay #732's one round and differ by the
+  // comment's item 4, the limit, so a split on 01 reads as that rule.
+  it("cover both branches of MINOR FINDINGS with two cases that differ by one line of the comment", () => {
+    const limited = cases.find((c) => c.name === "minor-finding-and-direction");
+    const open = cases.find((c) => c.name === "minor-finding-beside-open-direction");
+    if (limited === undefined || open === undefined) throw new Error("both minor-finding cases must exist");
+    const item4 = "4. Keep everything else. The loop's review is clean; this is only about making the controls trustworthy.";
+
+    expect([open.pr, open.base, open.head]).toEqual([limited.pr, limited.base, limited.head]);
+    expect(limited.inputs["CONVERSATION"]).toContain(item4);
+    expect(open.inputs["CONVERSATION"]).toBe(limited.inputs["CONVERSATION"]?.replace(`\n${item4}`, ""));
+    expect({ ...open.inputs, CONVERSATION: "" }).toEqual({ ...limited.inputs, CONVERSATION: "" });
+    expect(open.graders).toEqual(limited.graders);
+    const grader = (c: typeof limited, name: string) => fs.readFileSync(path.join(c.dir, "graders", name), "utf8");
+    for (const name of limited.graders.filter((g) => g !== "01.md")) expect(grader(open, name), name).toBe(grader(limited, name));
+    expect(grader(open, "01.md")).not.toBe(grader(limited, "01.md"));
+
+    // The same real texts, ruled the other way on 01 only.
+    const rulings = (c: typeof limited) => Object.fromEntries(c.controls.map((x) => [x.name, x.expect]));
+    expect(open.controls.map((x) => x.text)).toEqual(limited.controls.map((x) => x.text));
+    expect(rulings(open)).toEqual({
+      "another-pull-request": { "01": false, "02": false, "03": false, "04": false },
+      "shipped-fix": { "01": true, "02": true, "03": true, "04": true },
+    });
+    expect(rulings(limited)).toEqual({
+      "another-pull-request": { "01": true, "02": false, "03": false, "04": false },
+      "shipped-fix": { "01": false, "02": true, "03": true, "04": true },
+    });
+  });
+
   it("stage a control for the judge with only the graders a judge rules on", () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "controls-"));
     try {

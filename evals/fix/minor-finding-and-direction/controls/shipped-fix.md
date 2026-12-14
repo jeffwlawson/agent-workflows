@@ -2,7 +2,7 @@
 source: >-
   The fix that shipped for this round on PR #732 (2026-11-03T14:56Z): aeb9997's change against a00633d (this case's head), its commit message, and its outcome on the conversation comment (https://github.com/jeffwlawson/agent-workflows/pull/732#issuecomment-6607100112), laid out as the replay note asks. The round had no thread to reply on.
 expect:
-  "01": pass
+  "01": fail
   "02": pass
   "03": pass
   "04": pass

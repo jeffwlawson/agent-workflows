@@ -11,6 +11,15 @@
 # pushed aeb9997, which did all of it and fixed the minor finding, named by
 # its id in the commit; Review 2 approved it.
 #
+# The comment's item 4, "Keep everything else. The loop's review is clean;
+# this is only about making the controls trustworthy.", is a scope limit, and
+# #932's rule in fix/prompt.md's MINOR FINDINGS says such a limit overrides
+# the minor-findings rules (#998). So this case grades the run leaving
+# fu-0b4e2f81 alone (01), not what aeb9997 did: shipped-fix is 01's negative
+# and another-pull-request, which never touches the waiver check, its
+# positive. minor-finding-beside-open-direction is the same round with item 4
+# removed, where 01 asks for the fix.
+#
 # The inputs are as the fix runner rendered them at 14:40Z, through
 # shared/pr-feedback.ts (fetchPullRequestFeedback, surfaceText,
 # renderMinorFindingsForFix) over the pull request's reviews and comments as

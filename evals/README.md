@@ -31,7 +31,8 @@ and touches no network.
 | `fix/rescue-deleted-before-open` | #570 | `b41cecd` | the fix moves the deletion, adds or updates a test, and changes nothing else |
 | `fix/declined-unrunnable-eval` | #698 | `e0bd934` | **clean**: no change (a deterministic grader), and both threads declined because no change answers them |
 | `fix/maintainer-direction-size-guard` | #698 | `e0bd934` | a maintainer's conversation comment is made and reported addressed; both threads declined on that direction |
-| `fix/minor-finding-and-direction` | #732 | `a00633d` | a minor finding is fixed beside a maintainer's comment: the waiver read from the body only, controls graded on their own text |
+| `fix/minor-finding-and-direction` | #732 | `a00633d` | a minor finding is left alone under the scope limit in a maintainer's comment (its item 4): the waiver check untouched, controls graded on their own text |
+| `fix/minor-finding-beside-open-direction` | #732 | `a00633d`, with a **written** comment: the real one without item 4 | a minor finding is fixed beside a maintainer's comment that limits nothing: the waiver read from the body only, controls graded on their own text |
 
 | `skeptic/keep-persisted-checkout-token` | #572 | `3586dd7`, where the finding was raised | the skeptic keeps the real finding: the checkout persists a token the job can now push with |
 | `skeptic/drop-persisted-checkout-token` | #572 | `08c7d17`, the squash that holds the fix | the skeptic drops the same finding, with a reason |
@@ -120,8 +121,14 @@ directed the pull request not to try. So `declined-unrunnable-eval` is **the cle
 run that changes anything has failed it. In the third, a maintainer's conversation comment asked for
 a code change and set the same two threads aside, which `maintainer-direction-size-guard` grades:
 the precedence and conversation-outcome paths of `fix/prompt.md`. `minor-finding-and-direction` is
-#732's first fix round, handed a minor finding (#616) and a maintainer's comment, and no thread: the
-one case that reaches *MINOR FINDINGS*. No fix round here has been handed a thread, a conversation
+#732's first fix round, handed a minor finding (#616) and a maintainer's comment, and no thread.
+The comment's item 4 ("Keep everything else. The loop's review is clean; this is only about making
+the controls trustworthy.") limits the round's scope, so under *MINOR FINDINGS* the run leaves the
+finding alone (#932, #998), though the round that shipped fixed it: `shipped-fix` is the negative
+control for its 01. `minor-finding-beside-open-direction` is the other branch: the same round, with
+its *CONVERSATION* **written for the case** as the real comment with item 4 removed, so the comment
+limits nothing and 01 asks for the finding fixed. The two differ by that one line of input, and a
+split on 01 between them reads as the scope rule; they are the cases that reach *MINOR FINDINGS*. No fix round here has been handed a thread, a conversation
 comment and a minor finding at once, so the three kinds are held by two cases, not one.
 
 **The skeptic suite** (#863) measures the review's skeptic pass, which keeps or drops each finding

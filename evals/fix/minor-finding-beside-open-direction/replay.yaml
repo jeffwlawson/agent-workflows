@@ -1,0 +1,30 @@
+# PR #732's first fix round again, with its CONVERSATION written for this
+# case (#998): minor-finding-and-direction's companion, for the other branch
+# of fix/prompt.md's MINOR FINDINGS.
+#
+# The maintainer's real comment (IC_kwDOTzVKqM8AAAABicpGXw, 14:39Z) ends its
+# list with a scope limit: "4. Keep everything else. The loop's review is
+# clean; this is only about making the controls trustworthy." Under #932's
+# rule the run leaves the minor finding (fu-0b4e2f81, the comparison check
+# accepting an Eval-Waiver line from any comment) alone, and
+# minor-finding-and-direction grades that. This case's CONVERSATION is that
+# comment with item 4 removed, everything else verbatim, so the comment gives
+# direction and limits nothing, and the run fixes the minor finding as well,
+# as the round that shipped, aeb9997, did (named by its id in the commit).
+#
+# Everything else is that case's: the pull request, base and head, the other
+# inputs, rendered at 14:40Z through shared/pr-feedback.ts, and the controls,
+# with the four graders as they stood before #998. The two cases differ by
+# that one line of input, so a split result on 01 between them reads as the
+# scope rule at work; tests/evals.test.ts holds them to that.
+pr: 732
+repository: https://github.com/jeffwlawson/agent-workflows.git
+base_ref: main
+base: b5652c3a051ec5e182dfe4917b41c757db024f86
+head: a00633dbacf0cec048365cbcf55d2edd273051a7
+# The minor finding the run is graded against; the comment is in CONVERSATION.md.
+brief: inputs/MINOR_FINDINGS.md
+inputs:
+  PR_NUMBER: "732"
+  BRANCH: agent/issue-718-eval-graders-hygiene-a-drift-test-and-a-ci-check-t
+  INLINE_COMMENTS: "(none)"

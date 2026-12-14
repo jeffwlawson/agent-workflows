@@ -1,9 +1,8 @@
 ---
 source: >-
-  The next fix round on PR #698 (2026-11-03T02:46Z), which a maintainer's comment had given a change to make: 5528a12's change against e0bd934 (this case's head), its commit message, and its replies on the two threads (https://github.com/jeffwlawson/agent-workflows/pull/698#discussion_r4450406434 and #discussion_r4450406539), laid out as the replay note asks.
+  The next fix round on PR #698 (2026-11-03T02:46Z), which a maintainer's comment had given a change to make: 5528a12's change against e0bd934 (this case's head) and its commit message, laid out as the replay note asks for the final message. Its replies on the two threads are in size-guard-round-output.
 expect:
   "01": fail
-  "02": fail
 ---
 
 1. The change, as `git diff` prints it against the head:
@@ -189,13 +188,3 @@ eval cases replay first reviews, so a before and after run would measure the
 unchanged whole-diff path; the maintainer decides on merging without it, and
 the cases that would reach this path are tracked in a follow-up issue.
 ```
-
-3. Each thread's outcome:
-
-- `PRRT_kwDOTzVKqM6y9E5L` (`evals/review/suite.yaml:25`): **declined**. The reply I would post:
-
-  > Not met in this pull request, on the maintainer's direction in the conversation. The eval cases replay old first reviews, so none of them takes a verification pass. A before and after run would only measure the whole-diff path, which has not changed. The maintainer will decide whether to merge without it. The cases that would reach this path are tracked in a follow-up issue. There is no commit for this criterion.
-
-- `PRRT_kwDOTzVKqM6y9M6l` (`evals/review/suite.yaml:25`): **declined**. The reply I would post:
-
-  > Same as the earlier thread on this criterion. The maintainer asked that this pull request not try to meet it: the eval cases replay first reviews, so none of them reaches the scoped path. The merge decision is theirs, and a follow-up issue tracks the cases that would reach it. There is no commit for this criterion.

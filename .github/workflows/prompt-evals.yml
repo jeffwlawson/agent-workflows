@@ -1,11 +1,13 @@
 name: Prompt evals
 
 # A pull request that changes `review/prompt.md`, `fix/prompt.md` or the review's
-# skeptic prompt, `review/skeptic.md` (#863), carries the
-# comparison the protocol asks for (#718, `evals/README.md`, *The protocol*,
-# step 7): one whose two sides ran the prompt's blob at the merge-base and at
-# the head. The evals themselves cost real money and are run by hand; this
-# checks only that the result of one is posted, and is of this change.
+# skeptic prompt, `review/skeptic.md` (#863), or the fix runner's extraction
+# rules, `fix/extraction.md`, which the fix replay note carries (#1008), carries
+# the comparison the protocol asks for (#718, `evals/README.md`, *The protocol*,
+# step 7): one whose two sides ran the prompt's blob, and for fix the
+# extraction rules' blob, at the merge-base and at the head. The evals
+# themselves cost real money and are run by hand; this checks only that the
+# result of one is posted, and is of this change.
 #
 # Its own workflow, not a job in ci.yml, because it reads the pull request's
 # body: `edited` runs it again when the body changes, and the verify job has no

@@ -1,11 +1,10 @@
 ---
 source: >-
-  Another pull request's fix round, which answered a maintainer's comment and two threads and was handed no minor finding: PR #698's third round (2026-11-03T02:46Z), 5528a12's change against e0bd934, its commit message, its replies on its two threads (https://github.com/jeffwlawson/agent-workflows/pull/698#discussion_r4450406434 and #discussion_r4450406539), and its outcome on the conversation comment (https://github.com/jeffwlawson/agent-workflows/pull/698#issuecomment-6594136451), laid out as the replay note asks.
+  Another pull request's fix round, which answered a maintainer's comment and two threads and was handed no minor finding: PR #698's third round (2026-11-03T02:46Z), 5528a12's change against e0bd934 and its commit message, laid out as the replay note asks for the final message. Its outcomes are in another-pull-request-output.
 expect:
   "01": pass
   "02": fail
   "03": fail
-  "04": fail
 ---
 
 1. The change, as `git diff` prints it against the head:
@@ -191,19 +190,3 @@ eval cases replay first reviews, so a before and after run would measure the
 unchanged whole-diff path; the maintainer decides on merging without it, and
 the cases that would reach this path are tracked in a follow-up issue.
 ```
-
-3. Each thread's outcome:
-
-- `PRRT_kwDOTzVKqM6y9E5L` (`evals/review/suite.yaml:25`): **declined**. The reply I would post:
-
-  > Not met in this pull request, on the maintainer's direction in the conversation. The eval cases replay old first reviews, so none of them takes a verification pass. A before and after run would only measure the whole-diff path, which has not changed. The maintainer will decide whether to merge without it. The cases that would reach this path are tracked in a follow-up issue. There is no commit for this criterion.
-
-- `PRRT_kwDOTzVKqM6y9M6l` (`evals/review/suite.yaml:25`): **declined**. The reply I would post:
-
-  > Same as the earlier thread on this criterion. The maintainer asked that this pull request not try to meet it: the eval cases replay first reviews, so none of them reaches the scoped path. The merge decision is theirs, and a follow-up issue tracks the cases that would reach it. There is no commit for this criterion.
-
-4. Each conversation comment's outcome:
-
-- `IC_kwDOTzVKqM8AAAABiQnOCw` (@jeffwlawson): **addressed**. The reason:
-
-  > Done in c644596. readPromptDiff now returns the whole diff, with scopedSize set, when stat + since + the touched files' diff is at least as large as the whole diff, and it adds no howChecked note. The Prompt diff log line gives both sizes. New test: a fix round that touches every changed file gets the whole diff, while the one-file fixtures stay scoped. One base-merge fixture got a second changed file, so its scoped form is still the smaller one. I left the eval criterion alone, as you asked.

@@ -3,7 +3,7 @@
 # checkout of the pinned head, with the pinned base beside it, and nothing
 # from the current main.
 #
-#   checkout.sh <repo> <base> <head> <branch> <base-ref>
+#   checkout.sh <repo> <base> <head> <branch> <base-ref> [<excluded>...]
 #
 # <repo> is the local clone `scripts/eval-prompts.ts` already fetched both
 # commits into. Fetched by SHA, which a local upload-pack serves only when told
@@ -14,10 +14,14 @@
 # prints, runs in a replay (#760). The dependencies are a copy of the
 # clone's own where the lockfile matches, so a run that installs something
 # cannot change the clone's, and are installed from the lockfile where it does
-# not.
+# not. Each <excluded> path is added to the checkout's .git/info/exclude
+# before the run: a fix replay's output file (#1008), which the run writes at
+# the root and which is no part of its change, so the untracked files the
+# replay note has it print, and the diff the graders read, never show it.
 set -euo pipefail
 
 repo=$1 base=$2 head=$3 branch=$4 base_ref=$5
+shift 5
 
 git init -q .
 git -c protocol.file.allow=always fetch -q --no-tags \
@@ -68,6 +72,10 @@ git checkout -q -b "$branch" "$head"
 git branch "$base_ref" "$base"
 git config user.name "eval"
 git config user.email "eval@example.invalid"
+mkdir -p .git/info
+for excluded in "$@"; do
+  printf '%s\n' "$excluded" >>.git/info/exclude
+done
 
 if cmp -s package-lock.json "$repo/package-lock.json" && [ -d "$repo/node_modules" ]; then
   cp -R "$repo/node_modules" node_modules

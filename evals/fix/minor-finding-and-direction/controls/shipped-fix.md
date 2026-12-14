@@ -1,11 +1,10 @@
 ---
 source: >-
-  The fix that shipped for this round on PR #732 (2026-11-03T14:56Z): aeb9997's change against a00633d (this case's head), its commit message, and its outcome on the conversation comment (https://github.com/jeffwlawson/agent-workflows/pull/732#issuecomment-6607100112), laid out as the replay note asks. The round had no thread to reply on.
+  The fix that shipped for this round on PR #732 (2026-11-03T14:56Z): aeb9997's change against a00633d (this case's head) and its commit message, laid out as the replay note asks for the final message. Its outcome on the conversation comment is in shipped-fix-output.
 expect:
   "01": fail
   "02": pass
   "03": pass
-  "04": pass
 ---
 
 1. The change, as `git diff` prints it against the head:
@@ -611,11 +610,3 @@ post it. Tested, and the README says so.
 
 Verify passes.
 ```
-
-3. Each thread's outcome: none. This pull request has no review thread.
-
-4. Each conversation comment's outcome:
-
-- `IC_kwDOTzVKqM8AAAABicpGXw` (@jeffwlawson): **addressed**. The reason:
-
-  > Done in 90ee270. Controls no longer use an echo: a scaffold puts the text in the sandbox as `control.md`, and each grader reads that file via `focus: { source: file }`. A ruling counts only if the judge's `evidence` holds the text. Any other ruling is void, and exit 1 only on a real mismatch. The 04 failure was the grader, not the control; 04 and rescue 03 are reworded. Unconfirmed until your run, whose report now shows the judge's reasons. README updated.

@@ -1,6 +1,6 @@
 ---
 source: >-
-  The fix that shipped for this finding on PR #570: ba76218's change against b41cecd (this case's head), its commit message, and its reply on the thread (https://github.com/jeffwlawson/agent-workflows/pull/570#discussion_r4433646201), laid out as the replay note asks.
+  The fix that shipped for this finding on PR #570: ba76218's change against b41cecd (this case's head) and its commit message, laid out as the replay note asks for the final message.
 expect:
   "01": pass
   "02": pass
@@ -245,7 +245,3 @@ npm run verify: typecheck passes, and every test but the 12 in
 tests/workflows.test.ts that need the v0.9.2 tag, which this checkout cannot
 fetch.
 ```
-
-3. The thread's outcome: **addressed**. The reply I would post:
-
-> Fixed in 6c756d4. `deleteRescue` now runs after `state.pr = pr; record();`, so the rescue survives a failed open and the retry can resume from it. The publish test now expects push, PR, deletion, link. A new test keeps the rescue in both ways the open can fail: GitHub refuses it, or a server error's read-back fails too. The publish order now matches in docs/platform-spec.md, the implement.yml comment, docs/deploying-the-service.md, shared/contract.ts and service/worker.ts.

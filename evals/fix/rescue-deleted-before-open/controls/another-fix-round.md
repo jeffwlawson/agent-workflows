@@ -1,6 +1,6 @@
 ---
 source: >-
-  A real fix round on the same pull request that answered a different finding: 4d56bbc's change against 4d4b5e0 on PR #570, its commit message, and its reply on that finding's thread (https://github.com/jeffwlawson/agent-workflows/pull/570#discussion_r4433530093), laid out as the replay note asks.
+  A real fix round on the same pull request that answered a different finding: 4d56bbc's change against 4d4b5e0 on PR #570 and its commit message, laid out as the replay note asks for the final message.
 expect:
   "01": fail
   "02": fail
@@ -392,7 +392,3 @@ Verify: everything passes apart from the 12 "local caller passes only what
 the release it pins declares" tests. They read `git show v0.9.2:...`, this
 checkout has no tags, and they fail the same way without this change.
 ```
-
-3. The thread's outcome: **addressed**. The reply I would post:
-
-> Fixed in 107ddc9. `implement:conclude` now gets `BUNDLE_OUTCOME`: on Actions from the agent job's new `bundled` output (`steps.bundle.outcome`), on the service from the bundle run itself. Where there is no bundle, `cancelled` says the job was stopped before it finished bundling the commits, and `failure` says it could not bundle them. This covers the limit, a cancel, and a failure before the reason file is written, each with a test. I kept the cancelled-reason mapping, which fix and implement-prd share, but the comment now says the commits were not saved and why.

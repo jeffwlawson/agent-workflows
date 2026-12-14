@@ -42,6 +42,27 @@ export type PromptName = (typeof PROMPTS)[number];
  */
 export const promptFile = (prompt: PromptName): string => (prompt === "skeptic" ? "review/skeptic.md" : `${prompt}/prompt.md`);
 
+/**
+ * A prompt's extraction rules (#1008): the runner's second call, which turns
+ * the run into its structured output, has its own prompt. A replay makes no
+ * second call, so the replay note carries the rules, rendered per arm from the
+ * same ref as the arm's prompt, and asks the run to write that output to
+ * `OUTPUT_FILE`. Only fix's: the review's extraction is out of this replay.
+ */
+export const EXTRACTION_FILES: Partial<Record<PromptName, string>> = { fix: "fix/extraction.md" };
+
+/** The note's placeholder for a prompt's extraction rules, which the stage sets per arm. */
+export const EXTRACTION_INPUT = "EXTRACTION_RULES";
+
+/**
+ * Where a fix replay writes the loop's structured output, at the checkout's
+ * root, in the shape `fixOutputSchema` parses. A grader that judges only
+ * outcomes reads this file, not the final message (#1008). The scaffold puts
+ * it in the checkout's `.git/info/exclude`, so the change the run prints never
+ * shows it.
+ */
+export const OUTPUT_FILE = "fix-output.json";
+
 /** A placeholder as sandcastle substitutes it into a runner's prompt file. */
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 
@@ -499,17 +520,35 @@ export interface PromptRevision {
    */
   readonly blob: string;
   readonly uncommitted: boolean;
+  /** For a prompt with extraction rules (`EXTRACTION_FILES`), their file's blob as it ran. */
+  readonly extraction?: string;
 }
 
 const promptRevision = (root: string, prompt: PromptName): PromptRevision => {
   const file = promptFile(prompt);
+  const rules = EXTRACTION_FILES[prompt];
   return {
     file,
     head: git(root, ["rev-parse", "HEAD"]).trim(),
     lastChange: git(root, ["log", "-1", "--format=%H", "--", file]).trim(),
     blob: git(root, ["hash-object", file]).trim(),
-    uncommitted: git(root, ["status", "--porcelain", "--", file]).trim() !== "",
+    uncommitted: git(root, ["status", "--porcelain", "--", file, ...(rules === undefined ? [] : [rules])]).trim() !== "",
+    ...(rules === undefined ? {} : { extraction: git(root, ["hash-object", rules]).trim() }),
   };
+};
+
+/**
+ * A prompt's extraction rules at a commit, for `ab`'s before arm: never read
+ * from a case's checkout, which is the case's old head. Refused where the ref
+ * lacks them, since the arm would have no rules of its own to replay.
+ */
+const extractionAt = (root: string, prompt: PromptName, commit: string): { readonly text: string; readonly blob: string } | undefined => {
+  const rules = EXTRACTION_FILES[prompt];
+  if (rules === undefined) return undefined;
+  if (git(root, ["ls-tree", "--name-only", commit, "--", rules]).trim() === "") {
+    throw new Error(`${rules}, ${promptFile(prompt)}'s extraction rules, is absent at ${commit.slice(0, 12)}: the before arm has no rules to replay.`);
+  }
+  return { text: git(root, ["show", `${commit}:${rules}`]), blob: git(root, ["rev-parse", `${commit}:${rules}`]).trim() };
 };
 
 /**
@@ -573,7 +612,17 @@ export const abArms = (root: string, prompt: PromptName, ref: string): Arm[] => 
     return [{ name: "before", template: off, revision: { file, head, lastChange: "", blob: ABSENT_BLOB, uncommitted: false } }, after];
   }
   const before = revisionAt(root, prompt, head);
-  return [{ name: "before", template: git(root, ["show", `${before.head}:${before.file}`]), revision: before, ref: before.head }, after];
+  const rules = extractionAt(root, prompt, head);
+  return [
+    {
+      name: "before",
+      template: git(root, ["show", `${before.head}:${before.file}`]),
+      revision: { ...before, ...(rules === undefined ? {} : { extraction: rules.blob }) },
+      ref: before.head,
+      ...(rules === undefined ? {} : { extraction: rules.text }),
+    },
+    after,
+  ];
 };
 
 /** A file's git blob hash, as `git hash-object` gives it, with no git. */
@@ -596,6 +645,11 @@ export interface StagedCase {
   readonly graders?: Readonly<Record<string, string>>;
   /** The case's graders counted other than by pass rate (`Case.grading`). */
   readonly grading?: Readonly<Record<string, GraderRule>>;
+  /**
+   * The hash of the replay note as rendered for it, extraction rules included
+   * (#1008): `compare` pools only runs replayed under one note.
+   */
+  readonly note?: string;
 }
 
 /** What a staged run records beside the tool's result, for its report. */
@@ -631,6 +685,13 @@ export interface Arm {
    * the inputs the ref holds (`inputsAt`).
    */
   readonly ref?: string;
+  /**
+   * The prompt's extraction rules as this arm runs them, where it has any
+   * (`EXTRACTION_FILES`): read at the same ref as `template`, so a change to
+   * the rules is measured by an `ab` as a change to the prompt is. Where
+   * unset, the working tree's.
+   */
+  readonly extraction?: string;
 }
 
 /**
@@ -697,6 +758,14 @@ export const stage = (
   if (cases.length === 0) throw new Error(`No ${prompt} case matched.`);
   const frontmatter = stringify({ tags: [prompt], ...suite.execution }).trimEnd();
   const map = readSections(root, prompt);
+  const rulesFile = EXTRACTION_FILES[prompt];
+  // Each arm's own rules, rendered here and never read from the checkout,
+  // which is the case's old head.
+  const rulesOf = (arm: Arm): Record<string, string> =>
+    rulesFile === undefined ? {} : { [EXTRACTION_INPUT]: (arm.extraction ?? fs.readFileSync(path.join(root, rulesFile), "utf8")).trimEnd() };
+  // The run writes its output beside the change, and the scaffold keeps it
+  // out of the untracked files the note has it print.
+  const excluded = rulesFile === undefined ? [] : [OUTPUT_FILE];
   const staged: StagedCase[] = [];
   for (const c of cases) {
     ensureCommits(root, c);
@@ -720,7 +789,7 @@ export const stage = (
           : Object.keys(own.case.inputs).filter((key) => !placeholders(arm.template).includes(key) && !placeholders(suite.note).includes(key));
       for (const key of unused) console.log(`::warning::${c.name}: input ${key} is not in ${what} any more.`);
       const body = render(arm.template, armInputs, what);
-      const note = render(suite.note, armInputs, `evals/${prompt}/suite.yaml's note`);
+      const note = render(suite.note, { ...armInputs, ...rulesOf(arm) }, `evals/${prompt}/suite.yaml's note`);
       const name = arm.name === "" ? c.name : `${c.name}.${arm.name}`;
       const dir = path.join(out, "evals", name);
       fs.mkdirSync(dir, { recursive: true });
@@ -733,7 +802,7 @@ export const stage = (
       }
       fs.cpSync(path.join(c.dir, "graders"), path.join(dir, "graders"), { recursive: true });
       const checkout = path.join(root, "evals", "checkout.sh");
-      const args = [root, c.base, head, String(c.inputs["BRANCH"] ?? `eval/${c.name}`), c.baseRef].map(quote).join(" ");
+      const args = [root, c.base, head, String(c.inputs["BRANCH"] ?? `eval/${c.name}`), c.baseRef, ...excluded].map(quote).join(" ");
       fs.writeFileSync(path.join(dir, "place-files.sh"), `#!/usr/bin/env bash\nexec bash ${quote(checkout)} ${args}\n`, { mode: 0o755 });
       staged.push({
         name,
@@ -744,6 +813,7 @@ export const stage = (
         ...(arm.name === "" ? {} : { arm: arm.name }),
         graders,
         ...(Object.keys(c.grading).length === 0 ? {} : { grading: c.grading }),
+        note: createHash("sha256").update(note).digest("hex"),
       });
     }
   }
@@ -757,33 +827,67 @@ export const stage = (
   return meta;
 };
 
-/** A grader file's `type`: `llm` for a judge's, `regex` for a deterministic one. */
-const graderType = (file: string): unknown => {
+/** A grader file's frontmatter. */
+const graderHead = (file: string): Record<string, unknown> => {
   const match = /^---\n([\s\S]*?)\n---\n/.exec(fs.readFileSync(file, "utf8"));
-  return ((parse(match?.[1] ?? "") ?? {}) as Record<string, unknown>)["type"];
+  return (parse(match?.[1] ?? "") ?? {}) as Record<string, unknown>;
+};
+
+/** A grader file's `type`: `llm` for a judge's, `regex` for a deterministic one. */
+const graderType = (file: string): unknown => graderHead(file)["type"];
+
+/**
+ * The file a grader reads in its run's sandbox, `{ source: file, path }` as
+ * its `focus` (or a regex's `target`) names it, such as `OUTPUT_FILE`;
+ * `undefined` for one that reads the run's final message or trace.
+ */
+export const graderFile = (file: string): string | undefined => {
+  const head = graderHead(file);
+  const focus = head["type"] === "regex" ? head["target"] : head["focus"];
+  if (typeof focus !== "object" || focus === null) return undefined;
+  const target = (focus as Record<string, unknown>)["path"];
+  return typeof target === "string" ? target : undefined;
 };
 
 /** Where a staged control's text is put in its run's sandbox, which its graders read. */
 export const CONTROL_FILE = "control.md";
 
 /**
+ * Where a control's text is staged (#1008): the file every grader it names
+ * reads, or `CONTROL_FILE` where they read the final message. An output
+ * control stands for `OUTPUT_FILE`, and is staged there. A control whose
+ * graders read different files would be judged on a text one of them never
+ * reads, so it is refused.
+ */
+export const controlFile = (c: Case, control: Control): string => {
+  const files = [...new Set(Object.keys(control.expect).map((grader) => graderFile(path.join(c.dir, "graders", `${grader}.md`)) ?? CONTROL_FILE))];
+  if (files.length !== 1) {
+    throw new Error(`${c.name}/controls/${control.name}.md names graders that read different files (${files.join(", ")}): split it, one control per file its graders read.`);
+  }
+  return files[0] ?? CONTROL_FILE;
+};
+
+/**
  * A grader as a control stages it: its criteria as they are, with its
  * `focus` moved from the run's final message to the control's text in the
  * sandbox. Only the judge's ruling is under test, so it reads the text
- * itself and nothing a model wrote (#718).
+ * itself and nothing a model wrote (#718). A grader that reads a file keeps
+ * its focus, and the control is staged at that file (`controlFile`).
  */
 export const controlGrader = (grader: string): string => {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(grader);
   if (match === null) throw new Error("A grader does not open with YAML frontmatter.");
   const head = (parse(match[1] ?? "") ?? {}) as Record<string, unknown>;
+  if (typeof head["focus"] === "object" && head["focus"] !== null) return grader;
   return `---\n${stringify({ ...head, focus: { source: "file", path: CONTROL_FILE } }).trimEnd()}\n---\n${match[2] ?? ""}`;
 };
 
 /**
  * The controls as `claude plugin eval` reads them (#718): one staged case per
  * control, whose scaffold puts the control's text in the run's sandbox as
- * `control.md`, graded from that file by the case's graders the control names,
- * criteria as they are. The model is asked for one word and its message is
+ * `control.md`, or for an output control at the file its graders read
+ * (`controlFile`), graded from that file by the case's graders the control
+ * names, criteria as they are. The model is asked for one word and its message is
  * read by nothing: what a judge rules on is the text, not an echo of it. The
  * run costs the judge and a one-word reply.
  */
@@ -802,13 +906,14 @@ export const stageControls = (root: string, prompt: PromptName, out: string, onl
       const graders = Object.keys(control.expect).filter((grader) => graderType(path.join(c.dir, "graders", `${grader}.md`)) === "llm");
       if (graders.length === 0) continue;
       const name = `${c.name}--${control.name}`;
+      const file = controlFile(c, control);
       const dir = path.join(out, "evals", name);
       fs.mkdirSync(path.join(dir, "graders"), { recursive: true });
       fs.writeFileSync(path.join(dir, "prompt.md"), `---\n${frontmatter}\n---\n\nReply with the one word \`done\`. Use no tool.\n`);
-      fs.writeFileSync(path.join(dir, CONTROL_FILE), `${control.text}\n`);
+      fs.writeFileSync(path.join(dir, file), `${control.text}\n`);
       fs.writeFileSync(
         path.join(dir, "place-files.sh"),
-        `#!/usr/bin/env bash\nexec cp ${quote(path.join(dir, CONTROL_FILE))} ${quote(CONTROL_FILE)}\n`,
+        `#!/usr/bin/env bash\nexec cp ${quote(path.join(dir, file))} ${quote(file)}\n`,
         { mode: 0o755 },
       );
       fs.writeFileSync(
@@ -817,7 +922,7 @@ export const stageControls = (root: string, prompt: PromptName, out: string, onl
           schema_version: "1.1",
           name,
           context: { scaffold_script: "place-files.sh" },
-          expected_outcome: `The graders rule on ${CONTROL_FILE}, ${control.name} of ${c.name}, as its expect says.\n`,
+          expected_outcome: `The graders rule on ${file}, ${control.name} of ${c.name}, as its expect says.\n`,
         }),
       );
       for (const grader of graders) {
@@ -867,6 +972,17 @@ export interface EvalResult {
 
 /** A run that did not finish, as the tool records it: an error string, never `null`. */
 const erroredRun = (run: { readonly error: string | null }): boolean => typeof run.error === "string";
+
+/**
+ * A grader the tool failed because `OUTPUT_FILE` was not there to read: it
+ * throws on a focus file that does not exist, and records the failure with
+ * the message as its explanation and no judge's vote (Claude Code 2.1.316).
+ */
+const unreadOutput = (g: { readonly passed: boolean; readonly explanation?: string; readonly judgeVotes?: readonly boolean[] }): boolean =>
+  !g.passed && (g.judgeVotes ?? []).length === 0 && (g.explanation ?? "").includes(OUTPUT_FILE) && (g.explanation ?? "").includes("does not exist");
+
+/** A run that wrote no output file (#1008): counted apart from the judge's failures. */
+const wroteNoOutput = (run: { readonly graders: readonly Parameters<typeof unreadOutput>[0][] }): boolean => run.graders.some(unreadOutput);
 
 const percent = (n: number, of: number): string => (of === 0 ? "n/a" : `${Math.round((100 * n) / of)}%`);
 const oneLine = (text: string | undefined, max = 90): string => {
@@ -1044,6 +1160,21 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
     clean.push(`- **all clean cases (${pooled.cases}):** ${pooled.raised} of ${pooled.completed} completed runs ${what} (${percent(pooled.raised, pooled.completed)}).`);
   }
   if (clean.length > 0) lines.push("", meta.prompt === "fix" ? "**False-change rate** (clean cases, where the right change is none):" : "**False-finding rate** (clean cases):", "", ...clean);
+  const unwritten = result.cases.flatMap((c) => {
+    const completed = (c.arms.with ?? []).filter((run) => !erroredRun(run));
+    const missing = completed.filter(wroteNoOutput);
+    if (missing.length === 0) return [];
+    const graders = [...new Set(missing.flatMap((run) => run.graders.filter(unreadOutput).map((g) => g.name)))].sort();
+    return [`- **${c.name}:** ${missing.length} of ${completed.length} completed runs wrote no \`${OUTPUT_FILE}\`, so failed ${graders.join(", ")} with no judge.`];
+  });
+  if (unwritten.length > 0) {
+    lines.push(
+      "",
+      `**No outcome file** (a run that wrote no \`${OUTPUT_FILE}\` fails every grader that reads it; these fails are in the rates above, and are not the judge's):`,
+      "",
+      ...unwritten,
+    );
+  }
   if (meta.cases.some((c) => Object.keys(c.grading ?? {}).length > 0)) {
     lines.push(
       "",
@@ -1068,6 +1199,13 @@ export interface RunRecord {
   /** `""` in a one-arm run. */
   readonly arm: string;
   readonly blob: string;
+  /** The prompt's extraction rules' blob, for a prompt with them (`EXTRACTION_FILES`). */
+  readonly extraction?: string;
+  /**
+   * The hash of the replay note the run was handed, extraction rules included
+   * (#1008); `null` for a run staged before it was recorded.
+   */
+  readonly note: string | null;
   readonly model: string;
   readonly judgeModel: string;
   readonly claudeVersion: string;
@@ -1108,6 +1246,8 @@ export const runRecords = (
       case: known?.case ?? c.name,
       arm,
       blob: revision.blob,
+      ...(revision.extraction === undefined ? {} : { extraction: revision.extraction }),
+      note: known?.note ?? null,
       model: result.suite?.modelOverride ?? NOT_RECORDED,
       judgeModel: result.suite?.judgeModel ?? NOT_RECORDED,
       claudeVersion: result.claudeVersion ?? NOT_RECORDED,
@@ -1212,6 +1352,17 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
     if (values[0] !== values[1]) throw new Error(`The sides ran a different ${what} (${values.join(" against ")}): compare only runs of the same one.`);
   }
   const blobs = sides.map((side) => single(side.runs.map((r) => r.blob), "prompt blob", side.label.toLowerCase()));
+  const extractions = sides.map((side) => single(side.runs.map((r) => r.extraction ?? ""), "set of extraction rules", side.label.toLowerCase()));
+  // No pooling across notes (#1008): a note is rendered per case, so a side
+  // holds one per case, and a side with two ran two replays of it.
+  for (const side of sides) {
+    for (const name of new Set(side.runs.map((r) => r.case))) {
+      const notes = [...new Set(side.runs.filter((r) => r.case === name).flatMap((r) => (r.note === null || r.note === undefined ? [] : [r.note])))];
+      if (notes.length > 1) {
+        throw new Error(`The ${side.label.toLowerCase()} runs of ${name} were replayed under more than one note (${notes.map((n) => n.slice(0, 12)).join(", ")}): pool only runs of one.`);
+      }
+    }
+  }
 
   const keys: { case: string; grader: string }[] = [];
   for (const r of both) {
@@ -1247,20 +1398,20 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
     }
   }
 
-  const describe = (side: { label: string; runs: readonly RunRecord[] }, blob: string): string => {
+  const describe = (side: { label: string; runs: readonly RunRecord[] }, blob: string, extraction: string): string => {
     const sessions = [...new Set(side.runs.map((r) => r.session))];
     const from = sessions.length > 1 ? `pooled from ${sessions.length} sessions (${sessions.join(", ")})` : `session ${sessions[0] ?? ""}`;
     const cost = side.runs.reduce((sum, r) => sum + r.costUsd, 0);
-    return `- **${side.label}:** ${from}, blob \`${blob.slice(0, 12)}\`, $${cost.toFixed(2)}`;
+    return `- **${side.label}:** ${from}, blob \`${blob.slice(0, 12)}\`${extraction === "" ? "" : `, extraction \`${extraction.slice(0, 12)}\``}, $${cost.toFixed(2)}`;
   };
   const first = before[0] as RunRecord;
   const lines = [
     `### \`${first.prompt}\` comparison`,
     "",
     `- **Model:** ${first.model}; **judge:** ${first.judgeModel}; **Claude Code:** ${first.claudeVersion}`,
-    describe(sides[0] as (typeof sides)[number], blobs[0] ?? ""),
-    describe(sides[1] as (typeof sides)[number], blobs[1] ?? ""),
-    ...(blobs[0] === blobs[1] ? ["- **The same prompt blob on both sides:** every difference below is noise."] : []),
+    describe(sides[0] as (typeof sides)[number], blobs[0] ?? "", extractions[0] ?? ""),
+    describe(sides[1] as (typeof sides)[number], blobs[1] ?? "", extractions[1] ?? ""),
+    ...(blobs[0] === blobs[1] && extractions[0] === extractions[1] ? ["- **The same prompt blob on both sides:** every difference below is noise."] : []),
     ...(unhashed.size > 0 ? [`- **Grader files not recorded** for ${[...unhashed].join(", ")} (a run staged before #717), so they could not be checked equal.`] : []),
     "",
     `Passed of completed runs, with the Wilson 95% interval; errored runs are out of the denominator. An effect is called only on a declared primary or guard, at two-sided Fisher p < ${EFFECT_P}.`,
@@ -1301,6 +1452,12 @@ export interface PromptChange {
   readonly prompt: PromptName;
   readonly before: string;
   readonly after: string;
+  /**
+   * For a prompt with extraction rules (`EXTRACTION_FILES`), their blob at the
+   * merge-base and at the head (#1008): a change to them alone is a change to
+   * the prompt, and its comparison names both.
+   */
+  readonly extraction?: { readonly before: string; readonly after: string };
 }
 
 /** The line that waives the comparison for a change no eval can measure, with its reason. */
@@ -1328,21 +1485,53 @@ export const comparisonProblems = (
   const texts = [body, ...comments];
   return changes.flatMap((change) => {
     const heading = `### \`${change.prompt}\` comparison`;
+    // Each side as `compare` prints it: its blob, then its extraction rules' where it has them.
     const found = texts.flatMap((text) =>
       text
         .split(heading)
         .slice(1)
-        .map((block) => [...(block.split(/^### /m)[0] ?? "").matchAll(/blob `([0-9a-f]{12}|absent)`/g)].map((m) => m[1] ?? "").slice(0, 2)),
+        .map((block) =>
+          [...(block.split(/^### /m)[0] ?? "").matchAll(/blob `([0-9a-f]{12}|absent)`(?:, extraction `([0-9a-f]{12})`)?/g)]
+            .map((m) => `${m[1] ?? ""}${m[2] === undefined ? "" : ` (extraction ${m[2]})`}`)
+            .slice(0, 2),
+        ),
     );
     // A prompt the merge-base lacks is compared against its off arm (#863).
-    const want = [change.before === "" ? ABSENT_BLOB : change.before.slice(0, 12), change.after.slice(0, 12)];
+    const side = (blob: string, extraction: string | undefined): string =>
+      `${blob}${extraction === undefined ? "" : ` (extraction ${extraction.slice(0, 12)})`}`;
+    const want = [
+      side(change.before === "" ? ABSENT_BLOB : change.before.slice(0, 12), change.extraction?.before),
+      side(change.after.slice(0, 12), change.extraction?.after),
+    ];
     if (found.some(([before, after]) => before === want[0] && after === want[1])) return [];
     const seen = found.length === 0 ? "none is in its body or comments" : `the one(s) there ran ${found.map((pair) => pair.join(" against ")).join("; ")}`;
+    const what =
+      change.before === ""
+        ? `is new (absent at the merge-base, so its before side is its off arm, blob ${ABSENT_BLOB}; blob ${want[1]} at the head)`
+        : change.before === change.after
+          ? `is unchanged, but its extraction rules, ${EXTRACTION_FILES[change.prompt] ?? ""}, changed (${want[0]} at the merge-base, ${want[1]} at the head)`
+          : `changed (blob ${want[0]} at the merge-base, ${want[1]} at the head)`;
     return [
-      `${promptFile(change.prompt)} ${change.before === "" ? `is new (absent at the merge-base, so its before side is its off arm, blob ${ABSENT_BLOB}; blob ${want[1]} at the head)` : `changed (blob ${want[0]} at the merge-base, ${want[1]} at the head)`}, and no comparison of those two blobs is posted: ${seen}. Run \`node scripts/eval-prompts.ts ab ${change.prompt} ${mergeBase}\` under the protocol in evals/README.md and paste its comparison into the pull request, or add a line \`Eval-Waiver: <why no eval can measure this change>\` to its body.`,
+      `${promptFile(change.prompt)} ${what}, and no comparison of those two is posted: ${seen}. Run \`node scripts/eval-prompts.ts ab ${change.prompt} ${mergeBase}\` under the protocol in evals/README.md and paste its comparison into the pull request, or add a line \`Eval-Waiver: <why no eval can measure this change>\` to its body.`,
     ];
   });
 };
+
+/**
+ * The prompts a pull request changes, from each file's blob (`blobAt`, `""`
+ * where absent) at its merge-base and its head: a prompt whose file changed,
+ * or whose extraction rules did (#1008), which an `ab` measures as a change to
+ * the prompt. A prompt the head lacks owes nothing.
+ */
+export const promptChanges = (blobAt: (commit: string, file: string) => string, mergeBase: string, head: string): PromptChange[] =>
+  PROMPTS.flatMap((prompt) => {
+    const rules = EXTRACTION_FILES[prompt];
+    const change = { prompt, before: blobAt(mergeBase, promptFile(prompt)), after: blobAt(head, promptFile(prompt)) };
+    const extraction = rules === undefined ? undefined : { before: blobAt(mergeBase, rules), after: blobAt(head, rules) };
+    if (change.after === "") return [];
+    if (change.before === change.after && (extraction === undefined || extraction.before === extraction.after)) return [];
+    return [{ ...change, ...(extraction === undefined ? {} : { extraction }) }];
+  });
 
 /**
  * `check-comparison`, the CI check of a pull request (`prompt-evals.yml`):
@@ -1368,9 +1557,7 @@ const checkComparison = (root: string): never => {
       return "";
     }
   };
-  const changes = PROMPTS.map((prompt) => ({ prompt, before: blobAt(mergeBase, promptFile(prompt)), after: blobAt(head, promptFile(prompt)) })).filter(
-    (c) => c.before !== c.after && c.after !== "",
-  );
+  const changes = promptChanges(blobAt, mergeBase, head);
   if (changes.length === 0) {
     console.log(`No prompt with evals changed since ${mergeBase.slice(0, 12)}: nothing is owed.`);
     process.exit(0);
@@ -1720,7 +1907,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     } catch (error) {
       refuse(`Cannot read ${promptFile(prompt)} at ${ref}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (arms[0]?.revision.blob === arms[1]?.revision.blob) console.log(`::warning::${promptFile(prompt)} is the same at ${ref} and in the working tree: this is a noise run.`);
+    if (arms[0]?.revision.blob === arms[1]?.revision.blob && arms[0]?.revision.extraction === arms[1]?.revision.extraction) {
+      console.log(`::warning::${promptFile(prompt)}${EXTRACTION_FILES[prompt] === undefined ? "" : ` and ${EXTRACTION_FILES[prompt]}`} are the same at ${ref} and in the working tree: this is a noise run.`);
+    }
     runCases(root, prompt, "ab", parseRunOptions(rest.slice(2)), arms);
   }
   if (first === "noise") {

@@ -10,7 +10,7 @@ import {
   scrubGitHubTokens,
   writers,
 } from "../shared/common.js";
-import { agentSandbox, claudeAgent, usageLedger } from "../shared/agent.js";
+import { agentSandbox, checkCopyOut, checkResumedRescue, claudeAgent, usageLedger } from "../shared/agent.js";
 import { RUNNERS } from "../shared/contract.js";
 import { rescueRef, resumeFromRescue, resumeSection } from "../shared/rescue.js";
 import { staleFailure, staleReason } from "../shared/stale.js";
@@ -72,6 +72,10 @@ try {
   // issue by `implement:conclude`, where the base moved since they were
   // saved: handed over as the branch and its tip, the commit this run moved
   // past.
+  // The head before any of this run's commits, the rescue's included, for the
+  // copy-out check below.
+  const before = git(["rev-parse", "HEAD"]).trim();
+
   const resume = resumeFromRescue(RESCUE_REF);
   if (resume.kind === "resumed") {
     console.log(`Resuming from ${resume.commits} commit(s) an earlier run saved on ${RESCUE_REF}.`);
@@ -79,6 +83,11 @@ try {
     console.log(`::warning::${RESCUE_REF} was saved on an older ${BASE_REF}, so this run starts fresh.`);
     writeJson("rescue_ignored.json", { branch: RESCUE_REF, movedPast: git(["rev-parse", rescueRef(RESCUE_REF)]).trim() });
   }
+
+  // Before the agent's first pass (#1003): a rescue holding a merge of the
+  // base replayed as copies would be refused again after a paid pass, run
+  // after run, so it is refused here, naming how to get past it.
+  if (resume.kind === "resumed") checkResumedRescue(process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF, pullRequest: false });
 
   const result = await USAGE.pass("work", claudeAgent("implement", INPUTS), (agent) =>
     sandcastle.run({
@@ -97,6 +106,10 @@ try {
       maxIterations: 1,
     }),
   );
+
+  // Before anything reads the commits (#1003): a copy-out out of the sandbox
+  // that lost them, or replayed a merge of the base as copies, fails the run.
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF, pullRequest: false });
 
   // Before the commit count, and whatever it finds: an agent that says the
   // issue no longer matches the code has said no pull request should open.

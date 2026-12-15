@@ -45,6 +45,52 @@ closed. What this file still adds is what upstream does not promise: that the su
 execution order the chain walks, and that no ticket carries a workflow trigger label. Every ticket
 carries `ready-for-agent`, as upstream's do.
 
+## When a set is a PRD
+
+A set of issues is **a PRD when its pieces only make sense merged together**: one branch, one pull
+request, one merge. A piece that leaves the code half-done, or that nobody would merge without the
+rest, is a slice.
+
+Pieces each worth merging alone stay **top-level issues**, ordered by native blocked-by links
+([*When to block*](./issue-tracker.md#when-to-block-and-which-issue-goes-first) decides the
+direction), and two or more of them are followed on a tracking issue
+([below](#what-a-tracking-issue-holds)). A PRD would chain them onto one branch and one pull
+request, so a change owing its own check, such as a review-prompt change and its eval, could no
+longer be judged or merged alone.
+
+**A shared area alone never makes a PRD.** Four changes to the same prompt, each worth merging, are
+four issues, blocked one on another where they conflict. A tracking issue's row may itself be a
+PRD.
+
+## What a tracking issue holds
+
+A **tracking issue** follows a set of separately merged issues and PRDs to the end. It is never
+built itself, and both implement gates refuse it
+([`triage-labels.md`](./triage-labels.md#agenttracking-the-tracking-issue-marker)). It holds:
+
+- **The label `agent:tracking`.**
+- **Where the set is heading**: the outcome once every row has merged.
+- **Any rule the rows share**, such as an order they must merge in, or a check each one owes.
+- **The progress list**: one row per issue or PRD, in order, each with
+  - its stage: *needs grilling*, *needs slicing*, *needs a brief*, *ready*, *building*, *PR open*
+    or *merged* (the first four are the [readiness check](./readiness-check.md)'s verdicts);
+  - what it waits on: an open blocker, a decision, or something GitHub has no link for, such as a
+    release;
+  - its next step, as the exact command (`/triage #N`, or "add `agent:implement` to #N").
+
+  The list says when it was last refreshed.
+
+**Rows are links, never sub-issues.** Sub-issues would make the loop read the tracking issue as a
+PRD and build every row on one branch.
+
+**The blocked-by links hold the order**, and `implement` reads them. The progress list is only a
+view, rebuilt from the rows' labels, links and pull requests whenever it is refreshed; where the two
+disagree, the links are right and the list is stale. A refresh keeps a wait no link records until it is
+met, since nothing else holds it; the order between issues stays in the links.
+
+**It closes when its last row merges**, comment first as in
+[*Close*](./issue-tracker.md#conventions).
+
 ## Creation order is execution order
 
 The load-bearing detail, and the one that is easy to get wrong while getting the shape right.

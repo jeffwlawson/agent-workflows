@@ -231,7 +231,7 @@ export interface DispatcherEdges {
   readonly version: string;
   /**
    * How many times a scan's job for an item's label that stays on across
-   * scans may start, at its first token request (#600), before the scan
+   * scans may start, at its first token request (#600), or at its ended notice where it asked for none (#948), before the scan
    * leaves the item for a person (#596). At least `1`.
    */
   readonly scanLimit: number;
@@ -439,9 +439,10 @@ export const SERVICE_LABEL_SPECS: readonly LabelSpec[] = [
  * (`agent:follow-ups`, `pr-follow-up` and `needs-triage`), since the service
  * answers follow-ups everywhere, and without them `follow-ups:file` files
  * its stubs unlabelled, where the next merge's duplicate check cannot see
- * them; and `agent:allow-protected` (#891), which every agent that pushes
- * reads, so a maintainer finds it in the label list to add. `doctor` still
- * only advises the second half.
+ * them; `agent:allow-protected` (#891), which every agent that pushes
+ * reads, so a maintainer finds it in the label list to add; and
+ * `agent:tracking` (#1030), the marker both implement gates refuse, for the
+ * same reason. `doctor` still only advises the second half.
  */
 export const CONVERGED_LABEL_SPECS: readonly LabelSpec[] = [
   ...SERVICE_LABEL_SPECS,
@@ -610,7 +611,7 @@ interface Dispatched {
   readonly order: number;
   /**
    * The label a scan dispatched it for, whose count (`asks`) it adds to at
-   * its first token request, when it has started running (#600), and which
+   * its first token request, when it has started running (#600), or at its ended notice where it asked for none (#948), and which
    * it no longer carries once counted. Absent on a delivery's job, a job the
    * scan's limit is not applied to, and one already counted.
    */
@@ -646,7 +647,7 @@ const scanOf = (label: string | undefined): ScanOrigin => ({ counts: label, coun
 
 /**
  * What the dispatcher counts of one item's label a scan lists (#596): how many
- * times a scan's job for it has started, at its first token request (#600), and whether the comment saying the scan has
+ * times a scan's job for it has started, at its first token request (#600), or at its ended notice where it asked for none (#948), and whether the comment saying the scan has
  * stopped was posted.
  */
 interface Asked {
@@ -787,7 +788,7 @@ export const createDispatcher = (edges: DispatcherEdges) => {
   /** How many jobs have been reserved so far, which a delivery notes at its arrival. */
   let reservations = 0;
   /**
-   * Each item's label whose scan's job has started, at its first token request (#600), by `askedKey` (#596). Kept in
+   * Each item's label whose scan's job has started, at its first token request (#600), or at its ended notice where it asked for none (#948), by `askedKey` (#596). Kept in
    * memory, and in the state file where there is one (#618); dropped when a
    * scan no longer lists the item with the label, and reset by a delivery for it.
    */

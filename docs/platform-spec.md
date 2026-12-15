@@ -180,7 +180,7 @@ A runner returns three things.
 
 **What the agent spent** (#637). Every runner writes `usage.json` as each pass of its agent ends,
 however it ended, rewriting it with every pass so far: the work pass, and `extract`, the
-format-only pass that resumes its session, where the runner has one. Each pass gives its assistant
+format-only pass that resumes its session, where the runner has one, and, in a review with `AGENT_REVIEW_SKEPTIC` on, `skeptic` and `skeptic extract`, the skeptic pass's own two (#863). Each pass gives its assistant
 turns, counted once per message, the models that answered, and its input, cache read and cache
 write tokens, the write split by its 5-minute and 1-hour TTL, all summed from the session
 transcript and its subagents' beside it, the scope the result event counts too; and its output
@@ -444,6 +444,11 @@ works; for `agent:merge`, the maintainer's merge decision, armed until merged or
 [ADOPTING §3](./ADOPTING.md#3-labels)'s, and the build reads that table. A label is
 record: an orchestrator that answers one ***must*** give it that meaning.
 
+`agent:tracking` is a marker on a tracking issue (#1030), which lists other issues and is never
+built: no run answers it, adds it or takes it off. `implement:gate` and `implement-prd:gate`
+***must*** refuse an issue carrying it, blocked, after the closed-issue refusal and before the
+hierarchy and blocker refusals.
+
 `agent:allow-protected` is a maintainer's permission rather than a run's label (#891): no run
 answers it, and none adds it. An orchestrator ***must*** read it at the gate, out of the agent's
 reach, and hand it to publish as `ALLOW_PROTECTED`: on the issue for `implement`, on the sub-issue a
@@ -657,7 +662,7 @@ counted only where its creator is the loop token's account, a narrower set (§4.
 |---|---|---|
 | `agent:fix` added to the pull request | One fix round, automatic or by hand, each time it was added. | `review`, `fix`, `implement-prd`, to count rounds |
 | A trigger label added to an issue or pull request | Read for the bound on a usage-limit resume (#635): the latest time anyone, a person or the loop's own account, added the run's own trigger label. | the five conclude commands of the kinds that start an agent, through `labelledAt` |
-| `agent:follow-ups` on the pull request | Findings wait to be filed. It gates the filing alone, not the post-merge checklist (§11). Read live, and taken off once filed, by `follow-ups:file` through `removeLabel`, last, and left on by any run that fails: `follow-ups:conclude`, which says so, never takes it off. | `follow-ups:file` |
+| `agent:follow-ups` on the pull request | Findings wait to be filed. It gates the filing alone, not the post-merge checklist (§11). Read live, and taken off once filed, by `follow-ups:file` through `removeLabel`, last, and left on by any run that fails: `follow-ups:conclude`, which says so, never takes it off. `review:publish` also takes it off where a review records none and it is on (#888). | `follow-ups:file`, `review:publish` |
 | `agent:merge` on the pull request | The maintainer's merge decision, standing until the merge or a disarm: armed until merged or disarmed. Its addition by someone who can write arms the head it was added at; an addition by the loop token's account arms nothing. Re-added by the loop's token, removed first, to re-start the gate: by `update-branch:conclude` on a run that finished, and by `review:conclude` on an approval (#589). Taken off by `merge:gate` on a refusal or a disarm, by `merge:publish` after the merge, and by `merge:conclude` on a run that stopped, never by a run that merely ended. | `merge:gate`, through the event, and through `SENDER` for who added it |
 | `pr-follow-up` on an issue | An issue `follow-ups:file` filed earlier, labelled as `createIssue` creates it, where the repository has the label, and read with its body's key. | `follow-ups:file` |
 
@@ -894,7 +899,8 @@ runs no model and needs no checkout. In order:
   included. A query that fails, or answers with no issue, fails the command: "no answer" is never
   read as "no sub-issues".
 - **The refusals**, in this order, each with its own sentence: an `ISSUE_STATE` that is not `open`;
-  a `wayfinder:*` label, blocked; a parent, blocked; open issues it is blocked by, blocked, one
+  a `wayfinder:*` label, blocked; an `agent:tracking` label, blocked; a parent, blocked; open
+  issues it is blocked by, blocked, one
   sentence for one and another for several; an open pull request whose body closes the issue
   (`Closes`, `Fixes` or `Resolves`, any case, then `#<n>`), not blocked. A failed read of the
   blockers is none; a failed read of the pull requests fails the command.
@@ -946,7 +952,7 @@ reads either as undecided, an empty `refused`.
 
 #### What it reads from the record
 
-- The issue's parent, sub-issue count and labels, for `wayfinder:*`.
+- The issue's parent, sub-issue count and labels, for `wayfinder:*` and `agent:tracking`.
 - The issues it is blocked by, and whether each is open.
 - The open pull requests' bodies, for one that closes the issue.
 - The tip of `agent/issue-<n>-<slug>` (§4.3), or that there is none.
@@ -1562,7 +1568,8 @@ out and before the agent's job. It runs no model and needs no checkout. In order
   deferred: nothing is written to the record, a closed issue included. A query that fails fails
   the command.
 - **The shape's refusals**, each with its own sentence: an `ISSUE_STATE` that is not `open`; a
-  `wayfinder:*` label, blocked; a parent, blocked; more than 100 sub-issues, blocked.
+  `wayfinder:*` label, blocked; an `agent:tracking` label, blocked; a parent, blocked; more than
+  100 sub-issues, blocked.
 - **The sub-issues**, read once, in the list's order, every page. A list shorter than the count
   fails the command, so a short read is never a chain whose slices all landed.
 - **The PRD branch**, found by its stem (§4.3). More than one fails the command, naming each; none
@@ -1644,7 +1651,8 @@ them has to start a run. A refusal or a deferral is a decision, and the command 
 
 #### What it reads from the record
 
-- The parent's parent, sub-issue count and labels, for `wayfinder:*`, and its sub-issues in order.
+- The parent's parent, sub-issue count and labels, for `wayfinder:*` and `agent:tracking`, and its
+  sub-issues in order.
 - `agent/prd-<parent>-` branches (§4.3), and the `Agent-Slice` trailers on the PRD branch.
 - The open pull requests into the PRD branch and from it, and the PRD PR's labels, draft state and
   body, for `agent:final-review requested` (§4.3).
@@ -2729,8 +2737,8 @@ The order: every reply and resolve first, a thread that will not resolve tolerat
 the body as still open; then, on the thread of each earlier finding the review ruled `open` and said
 changed (#974), an "Updated, still open" reply with the review's line on what changed, the thread
 left open and a reply GitHub refuses tolerated; then the review, on `REVIEWED_SHA`, its *Resolved since last review* naming
-only the threads that resolved, a thread resolved as minor listed under *Minor findings* instead; then `agent:follow-ups`, only where follow-ups or minor findings survive the body's
-shedding; then, where `pr_summary.json` is there, the title and the summary block, spliced against
+only the threads that resolved, a thread resolved as minor listed under *Minor findings* instead; then `agent:follow-ups` on, only where follow-ups or minor findings survive the body's
+shedding, or off where none do and it is on (#888); then, where `pr_summary.json` is there, the title and the summary block, spliced against
 the body as it stands, headed by `REVIEWED_SHA` (a body with half a block, or two, gets the title
 alone, and the final review's write drops the draft-only note); then, off a PRD PR, the status
 line, between its markers and nowhere else; then the `agent-review` status on `REVIEWED_SHA`,

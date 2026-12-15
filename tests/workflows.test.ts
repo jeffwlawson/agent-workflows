@@ -7219,6 +7219,9 @@ describe("the adoption doc gives every label a lifecycle, in a column", () => {
     // `agent:allow-protected` (#891): a maintainer's permission, read by the
     // gate, and used up by the push it allowed (#903).
     "permission for one push",
+    // `agent:tracking` (#1030): a person's or a skill's mark on a tracking
+    // issue, which no run answers, adds or removes.
+    "marker, left on",
   ];
 
   const cellsOf = (row: string): readonly string[] =>
@@ -7254,6 +7257,19 @@ describe("the adoption doc gives every label a lifecycle, in a column", () => {
 
     expect(used.length).toBeGreaterThan(0);
     for (const label of used) expect(labelSection()).toContain(`\`${label}\``);
+  });
+
+  /**
+   * **`agent:tracking` starts nothing on Actions** (#1030): it is a marker,
+   * and no workflow or caller filters on it, so adding it runs no job. Its
+   * refusal is the gates', read off the issue's labels by the package.
+   */
+  it("gives agent:tracking a row and a create command, and no workflow answers it", () => {
+    const label = "agent:tracking";
+    expect(rows().some((row) => row.includes(`\`${label}\``))).toBe(true);
+    expect(labelSection()).toMatch(new RegExp(`gh label create +"${label}"`));
+    const callers = fs.readdirSync(path.join("examples", "callers")).map((f) => path.join("examples", "callers", f));
+    for (const file of [...workflowFiles, ...callers]) expect(fs.readFileSync(file, "utf8"), file).not.toContain(label);
   });
 
   /**
@@ -7307,7 +7323,7 @@ describe("the adoption doc gives every label a lifecycle, in a column", () => {
    */
   /**
    * **A triaged issue carries one category and one state role** (#609), as
-   * upstream's `/triage` has it. `issues-to-prd`'s triage reference tells a
+   * upstream's `/triage` has it. `to-queue`'s triage reference tells a
    * reader to apply "a category label (`triage-labels.md`)", so the file it
    * points at lists them, in a table row each.
    */

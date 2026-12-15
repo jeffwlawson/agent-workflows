@@ -200,4 +200,22 @@ describe("the fix runner and its prompt", () => {
     expect(RUNNER).toContain("PR_DIFF: fixDiff.diff");
     expect(PROMPT).toContain("# PR DIFF\n\n{{DIFF_SCOPE}}\n\n```diff\n{{PR_DIFF}}\n```");
   });
+
+  // #1004: a fix run takes in the base only through agent:update-branch, and
+  // says what it left in the surfaces it already has.
+  it("leaves the base branch to agent:update-branch, and says where a run declines what needs it", () => {
+    const section = (heading: string): string => {
+      const start = PROMPT.indexOf(`\n# ${heading}\n`);
+      const end = PROMPT.indexOf("\n# ", start + 1);
+      return PROMPT.slice(start, end === -1 ? undefined : end);
+    };
+    const constraints = section("CONSTRAINTS");
+
+    expect(constraints).toContain("`agent:update-branch`");
+    for (const way of ["no merge", "no rebase onto it", "no `git pull` of it", "cherry-pick of one of its commits"]) expect(constraints).toContain(way);
+    expect(constraints).toContain("`agent:fix`");
+    expect(section("REPORTING ON THE CONVERSATION COMMENTS")).toContain("`agent:update-branch`");
+    expect(section("REPLYING TO THREADS")).toContain("`agent:update-branch`");
+    expect(section("TOP-LEVEL COMMENTS")).toContain("`agent:update-branch`");
+  });
 });

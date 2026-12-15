@@ -10,7 +10,7 @@ import {
   scrubGitHubTokens,
   writers,
 } from "../shared/common.js";
-import { agentSandbox, claudeAgent, usageLedger } from "../shared/agent.js";
+import { agentSandbox, checkCopyOut, checkResumedRescue, claudeAgent, usageLedger } from "../shared/agent.js";
 import { RUNNERS } from "../shared/contract.js";
 import { staleFailure, staleReason } from "../shared/stale.js";
 import { rescueRef, resumeFromRescue, resumeSection } from "../shared/rescue.js";
@@ -39,10 +39,11 @@ const SUB_TITLE = INPUTS.SUB_TITLE;
 const BRANCH = INPUTS.BRANCH;
 
 /**
- * The branch the chain is based on. Only the prompt uses it — it is what the
- * agent diffs to see the slices already on this branch — and it is the
- * workflow's `default-branch` input rather than a literal, so the instruction
- * names a ref that exists on a repo whose default branch is not `main`.
+ * The branch the chain is based on. The prompt uses it, as what the agent
+ * diffs to see the slices already on this branch, and so does the copy-out
+ * check (#1003). It is the workflow's `default-branch` input rather than a
+ * literal, so it names a ref that exists on a repo whose default branch is
+ * not `main`.
  */
 const BASE_REF = INPUTS.BASE_REF;
 
@@ -107,6 +108,11 @@ try {
     writeJson("rescue_ignored.json", { branch: RESCUE_REF, movedPast: git(["rev-parse", rescueRef(RESCUE_REF)]).trim() });
   }
 
+  // Before the agent's first pass (#1003): a rescue holding a merge of the
+  // base replayed as copies would be refused again after a paid pass, run
+  // after run, so it is refused here, naming how to get past it.
+  if (resume.kind === "resumed") checkResumedRescue(process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF, pullRequest: false });
+
   const result = await USAGE.pass("work", claudeAgent("implement-prd", INPUTS), (agent) =>
     sandcastle.run({
       name: `implement-prd-#${ISSUE_NUMBER}-sub-#${SUB_NUMBER}`,
@@ -126,6 +132,9 @@ try {
       maxIterations: 1,
     }),
   );
+
+  // Before anything reads the commits (#1003); see implement.ts.
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF, pullRequest: false });
 
   // Before the commit count, and whatever it finds; see implement.ts.
   const stale = staleReason(result.stdout);

@@ -30,15 +30,16 @@ Beside them, upstream's `/triage` gives an issue a **category** role, also at it
 
 A triaged issue carries exactly one category role and one state role. `wontfix`, `bug` and
 `enhancement` are GitHub's stock labels. The category goes on when the issue is filed, beside
-`needs-triage` ([*Create an issue*](./issue-tracker.md#conventions)), because it picks the first
-skill:
+`needs-triage` ([*Create an issue*](./issue-tracker.md#conventions)), and `/triage` corrects one that
+was wrong at filing. It describes the issue, and does not pick the skill that comes first:
 
-| Category | First skill | Why |
-|---|---|---|
-| `bug` | `/triage` | Its verify step reproduces the report before anything is briefed. |
-| `enhancement` | `/grill-with-docs` | A design question is settled by grilling it with the maintainer, then briefed. |
-
-`/triage` corrects a category that was wrong at filing.
+- **An issue that exists** goes by what it still needs: [the readiness check](./readiness-check.md)
+  names its next step.
+- **Unsure where to start**: the maintainer types `/ask-loop`.
+- **A grilling ends with its issue agent-ready, in the same session**, while its decisions are still
+  in context: `/triage #N` for an issue that exists, `/to-tickets` for a new one, `/to-spec` then
+  `/to-tickets` for a build too big for one pull request. A grilled issue is never left
+  `needs-triage`.
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label
 string from these tables. Every label in them exists in this repo's tracker.
@@ -172,6 +173,22 @@ issue gets unparked.
 ```bash
 gh label create "parked"          --color BFBFBF --description "Adopter-facing; paused while the loop is personal tooling (docs/adr/0001)"
 ```
+
+## `agent:tracking`, the tracking-issue marker
+
+One label of the loop's own, documented here because a person or a skill adds it, as with the
+triage roles, rather than a run. It marks a **tracking issue**: one issue listing several
+separately merged issues and PRDs, in order, so a person or `conduct` can work through them. Its
+rows are links in its body, never sub-issues. A tracking issue is never built itself.
+
+| Label | On | Added by | Means |
+| --- | --- | --- | --- |
+| `agent:tracking` | a tracking issue | a person, or the skill that writes the tracking issue | A list of other issues, worked through in order. Never built itself. |
+
+No run answers it, adds it or takes it off, and adding it starts nothing. **Both implement
+workflows refuse an issue carrying it**, blocked, after the closed-issue check and beside the
+`wayfinder:*` refusal below: the refusal says to add `agent:implement` to the issues it lists
+instead. `init` creates it ([ADOPTING §3](../ADOPTING.md#3-labels)), and `doctor` does not demand it.
 
 ## The `wayfinder:*` planning labels
 

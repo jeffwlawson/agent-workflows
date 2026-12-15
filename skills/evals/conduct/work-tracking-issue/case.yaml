@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: work-tracking-issue
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Passes over #943 (needs grilling) to propose building #942, leaves #945 waiting on #943, lists /grill-with-docs #943 as waiting on Jeff, and adds no trigger label before his yes.

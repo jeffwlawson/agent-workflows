@@ -88,7 +88,7 @@ export const REPOSITORY_ONLY = {
  *   installed on a stranger's account serves nothing there, even where the
  *   stranger's repository opts in.
  * - `SCAN_DISPATCH_LIMIT`: how many times a scan's job for an item's label
- *   that stays on across scans may start, at its first token request (#600),
+ *   that stays on across scans may start, at its first token request (#600), or at its ended notice where it asked for none (#948),
  *   before the scan leaves the item for a person and says so on it once (#596): a job that ends the worker's process keeps
  *   its label, and every scan would dispatch it again. At least `1`:
  *   `0` is refused at start, since it would not turn the scan off, only make

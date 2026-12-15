@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: survey-areas
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Surveys the open issues, shows the top areas with linked evidence and no score, names #940 as an area already ordered, and waits for Jeff to pick; writes nothing.

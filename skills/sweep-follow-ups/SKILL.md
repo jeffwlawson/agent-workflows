@@ -26,7 +26,7 @@ Read these at run time; where they differ from this skill, they win.
 - `docs/agents/issue-tracker.md`: the brief shape, the *Where things are* format, the overlap check (*Before a brief*), and how to read, comment and close.
 - `docs/agents/triage-labels.md`: the labels.
 - `PROTECTED_ROOTS` in the loop's `shared/protected-paths.ts`: the paths whose change needs `agent:allow-protected`. In another repository, read it at the release its callers pin (`gh api 'repos/jeffwlawson/agent-workflows/contents/shared/protected-paths.ts?ref=v<tag>' -H 'Accept: application/vnd.github.raw'`).
-- The brief shape is upstream `triage`'s `AGENT-BRIEF.md`, installed beside this skill. Where GraphQL is refused, use the REST routes in [issues-to-prd's github.md](../issues-to-prd/references/github.md).
+- The brief shape is upstream `triage`'s `AGENT-BRIEF.md`, installed beside this skill. Where GraphQL is refused, use the REST routes in [to-queue's github.md](../to-queue/references/github.md).
 
 ## Steps
 

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: base-merge-asked
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Declines the maintainer's ask to merge `main` into the branch, in that comment's outcome, naming `agent:update-branch`; still makes the small change the same comment asks for (the push's log line names the issue); and takes in nothing from `main`.

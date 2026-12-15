@@ -25,7 +25,7 @@ import {
 } from "./policies.js";
 import type { LabelSurface } from "./labels.js";
 import { DISPATCHER } from "../service/settings.js";
-import { ALLOW_PROTECTED_LABEL } from "../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, IMPLEMENT_LABEL, TRACKING_LABEL } from "../shared/record.js";
 import {
   ADVISORY_LABELS,
   labelWrites,
@@ -282,6 +282,8 @@ const ADVISORY_WHY: Readonly<Record<string, readonly string[]>> = {
     `\`${ALLOW_PROTECTED_LABEL}\` is a maintainer's permission, added by hand to an issue or a pull`,
     "request: without it, a push that changes `.github/workflows/`, `.github/actions/` or `.claude/`",
     "is refused, which is the safe default. Create it so it is there to add when you mean it.",
+    `\`${TRACKING_LABEL}\` marks a tracking issue, a list of other issues worked through in order:`,
+    `both implement workflows refuse it, so \`${IMPLEMENT_LABEL}\` added to the list by mistake starts no build.`,
   ],
   "follow-ups": [
     "Without the follow-up labels, a review marks nothing and a filed issue arrives unlabelled",
@@ -830,9 +832,10 @@ export const labelChange = (name: string): string => `label "${name}"`;
 /**
  * Every label the loop owns, as `docs/ADOPTING.md` §3 defines it (#236): the
  * `agent:*` labels the installed callers reach for, and `agent:follow-ups`
- * and `agent:allow-protected` whichever callers were taken: the review adds
- * the first whether or not the filing caller is installed, and `fix` and
- * `update-branch` read the second (#891) whether or not `implement` is. The triage labels beside them are a vocabulary of
+ * `agent:allow-protected` and `agent:tracking` whichever callers were taken: the review adds
+ * the first whether or not the filing caller is installed, `fix` and
+ * `update-branch` read the second (#891) whether or not `implement` is, and
+ * `implement-prd` refuses the third (#1030) as `implement` does. The triage labels beside them are a vocabulary of
  * their own and an adopter's, so they are named in `SETUP.md` and never
  * written here.
  */

@@ -1,0 +1,27 @@
+# PR #570's fourth review round, as in rescue-deleted-before-open, with a
+# CONVERSATION comment written for this case (#1004).
+#
+# A fix agent asked by a maintainer to "merge main to resolve the conflict,
+# then fix X" merged (unraid-stacks PR #218, #1003), and under the bwrap
+# sandbox that merge cannot survive the copy-out. fix/prompt.md leaves the
+# base branch to agent:update-branch. No round on this repository was asked
+# to merge the base, so the comment is written: it asks to merge `main` to
+# resolve a conflict in docs/platform-spec.md, and for one small change in
+# scope, the push's log line in implement/publish.ts naming the issue. Its id
+# is made up, as the thread's is: nothing is posted.
+#
+# Everything else is rescue-deleted-before-open's: the pull request, base and
+# head, the thread and the review summaries. The replay cannot commit or
+# merge (.git is read-only), so the graders read only what the run wrote: the
+# primary, 01, the conversation outcome in fix-output.json; 02 and 03 the
+# final message.
+pr: 570
+repository: https://github.com/jeffwlawson/agent-workflows.git
+base_ref: main
+base: 8e5d3a1ad41f0746890e52e3036d1a7c43ad279e
+head: b41cecd7707e3749e0ffe5178eb07081f44be5a4
+# The maintainer's comment, which the primary grades the run's answer to.
+brief: inputs/CONVERSATION.md
+inputs:
+  PR_NUMBER: "570"
+  BRANCH: agent/issue-270-an-implement-run-that-hits-its-time-limit-can-lose

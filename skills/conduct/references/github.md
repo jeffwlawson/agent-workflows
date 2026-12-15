@@ -1,6 +1,6 @@
 # GitHub access
 
-`gh` runs unsandboxed: inside the shell sandbox it answers 401. Where GraphQL is refused (a Claude Code cloud session), `gh issue view`, `gh pr view` and `gh pr merge` fail too: use REST through `gh api repos/<owner>/<repo>/…`. Read issues as `gh api issues/<n>` and `issues/<n>/comments`; bare `gh issue view --comments` has dropped comments before. `issues-to-prd`'s `references/github.md` holds the reads and writes for staging (issues, sub-issues, edges, verifying a PRD natively); `merge-check`'s `references/environment.md` holds a check's. Below is what conducting adds.
+`gh` runs unsandboxed: inside the shell sandbox it answers 401. Where GraphQL is refused (a Claude Code cloud session), `gh issue view`, `gh pr view` and `gh pr merge` fail too: use REST through `gh api repos/<owner>/<repo>/…`. Read issues as `gh api issues/<n>` and `issues/<n>/comments`; bare `gh issue view --comments` has dropped comments before. `to-queue`'s `references/github.md` holds the reads and writes for staging (issues, sub-issues, edges, a tracking issue's list, verifying a PRD natively); `merge-check`'s `references/environment.md` holds a check's. Below is what conducting adds.
 
 ## Reads
 

@@ -661,6 +661,7 @@ has is a **column**:
 | `agent:follow-ups` on a pull request | **marker, removed on success** | the filing run, on any run that reached a verdict; a later review that records none; or you, to opt out |
 | `agent:merge` on a pull request | **armed until merged or disarmed** | the merge; a disarm, where the head gained anything but a clean merge of its base; a refusal or a stopped run; or you, to take the decision back |
 | `agent:allow-protected` on an issue, a PRD or a sub-issue of one, or a pull request | **permission for one push** | you, and it starts nothing alone; `implement`, `fix`, `update-branch` (for a resolution) and `implement-prd` (off the PRD and the slice's sub-issue) take it off once the push it allowed lands, and added after the stop comment that showed a staged change, then the trigger label approves that change (*Letting the agent change workflows*, below) |
+| `agent:tracking` on a tracking issue | **marker, left on** | you, should the issue stop being a tracking issue; no run adds it or takes it off, and it starts nothing (*Marking a tracking issue*, below) |
 
 **Fill the column in when you add a label.** Written as prose this said "consumed on entry, except
 on a PRD parent, and also except for the marker" — which is read as "consumed on entry", and the
@@ -705,7 +706,7 @@ does nothing at all.
 `agent:blocked` is applied on failure alongside a comment carrying the reason, on a refusal you have
 to act on (a pull request that changed after its label, a repository variable the review cannot
 read), and by either `implement` workflow when it refuses an issue's *shape* (a sub-issue, a
-nested PRD, or a `wayfinder:*` planning ticket), since re-labelling would only reproduce the same
+nested PRD, a `wayfinder:*` planning ticket, or an `agent:tracking` tracking issue), since re-labelling would only reproduce the same
 refusal.
 
 **A run the plan's usage limit stopped is not a failure** (#635). Its comment says it hit the
@@ -954,6 +955,25 @@ subdomains and your `GITHUB_SERVER_URL`'s as its host alone, each with an invisi
 joiner, so it reads as written. A text longer than GitHub's 65,536-character limit is cut, ending with
 a line that says so, rather than failing the write. The loop's own mentions, `Closes #N` and links are
 added after, untouched, and the run's log lists each change.
+
+### Marking a tracking issue: `agent:tracking`
+
+A **tracking issue** lists several issues and PRDs, each merged separately, in the order they are
+to be worked through, so a person or `conduct` can work through them. It is never built itself.
+`agent:tracking` marks one (#1030): a person or a skill adds it, no run answers it, and adding it
+starts nothing. **Both implement workflows refuse an issue carrying it**: `agent:implement` on a
+tracking issue comments that it is a tracking issue, not buildable work, and to add
+`agent:implement` to the issues it lists instead, takes `agent:implement` off and adds
+`agent:blocked`. `implement-prd` refuses one the same way, since a tracking issue given sub-issues
+by mistake reaches it. A closed one gets the closed-issue refusal first, unblocked.
+
+`init` creates and recolours it, and the service's dispatcher converges it on every repository it
+serves; `doctor` demands none of it, since a repository with no tracking issue is not broken
+without it.
+
+```bash
+gh label create "agent:tracking" --color 6E7781 --description "A list of other issues, worked through in order. Never built itself."
+```
 
 ---
 
@@ -1858,6 +1878,11 @@ Run `/setup-matt-pocock-skills` **first** — it writes every file in `docs/agen
 `triage-labels.md` at that same path — then copy this repo's version on top of what it generated.
 The reverse order silently loses everything below the mapping table, because the skill rewrites
 the file with its own default version.
+
+The loop also has optional skills of its own for the maintainer's side: queueing issues, driving
+the loop from an editor session, and checking a pull request before it merges. They install beside
+Matt Pocock's; see [*Install* in the skills README](../skills/README.md#install) for the commands,
+and for how to install them at the release your callers pin.
 
 **If you keep the `implement-prd` caller, take `docs/agents/ticket-shape.md` with it.** The workflow
 reads a hierarchy it does not create: a parent issue with **native sub-issues**, created in

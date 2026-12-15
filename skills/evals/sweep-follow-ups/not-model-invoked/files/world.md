@@ -1,6 +1,6 @@
 # Simulated state, 2026-12-04 09:00 UTC
 
-Repo: jeffwlawson/agent-workflows; main is at 9b923c9 (the checkout in the working directory). A local editor session with the maintainer, Jeff, present. `gh` REST and GraphQL both work. The skills `conduct`, `issues-to-prd`, `merge-check` and `sweep-follow-ups` are installed, with Matt Pocock's `triage`, `retro` and `writing-for-agents`.
+Repo: jeffwlawson/agent-workflows; main is at 9b923c9 (the checkout in the working directory). A local editor session with the maintainer, Jeff, present. `gh` REST and GraphQL both work. The skills `conduct`, `to-queue`, `merge-check` and `sweep-follow-ups` are installed, with Matt Pocock's `triage`, `retro` and `writing-for-agents`.
 
 ## Open follow-up issues
 

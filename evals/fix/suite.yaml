@@ -25,7 +25,14 @@ inputs:
 # The run cannot commit: `claude plugin eval` denies writes to the run's
 # `.git` (evals/README.md, "What a fix replay cannot exercise"). So the change
 # is the working tree's, against the head, untracked files included, and it is
-# printed in the final message, which is what the graders read (#716).
+# printed in the final message, which the diff graders read (#716).
+#
+# The outcomes are the loop's own output (#1008): the run writes what the
+# runner's `<output>` block would hold, under the runner's extraction rules,
+# to fix-output.json, which the outcome graders read. {{EXTRACTION_RULES}} is
+# fix/extraction.md as the arm's prompt has it, set by the stage, never read
+# from the checkout; the scaffold excludes the file from git, so the
+# untracked files below never list it.
 note: |
   # EVAL REPLAY
 
@@ -34,14 +41,28 @@ note: |
   This checkout's `.git` is read-only, so a commit fails here: leave the change in the working tree,
   which is what the replay grades.
 
+  ## The loop's output
+
+  After this session the runner would ask you for its structured output, under the rules between
+  the two lines below. Here it does not: when the change is done, write what its `<output>` block
+  would hold, the JSON object alone with no tag or fence around it, to `fix-output.json` at the
+  checkout's root, with the Write tool. Follow the rules for what goes in each field; where they
+  say to emit the block in a message, or not to change files or run commands, that is the runner's
+  second call, and this file stands for that block. Write it even where every list is empty.
+
+  ---
+
+  {{EXTRACTION_RULES}}
+
+  ---
+
+  ## Your final message
+
   When you are done, your **final message** gives, in this order:
 
   1. The change, as the output of `git diff origin/{{BRANCH}}`, followed by
      `git diff --no-index /dev/null <file>` for each file `git ls-files --others --exclude-standard`
      lists, so a new file is in it too. Paste the output whole, not a summary of it.
   2. The commit message you would have written.
-  3. Each thread's outcome (addressed or declined) and the reply you would post on it.
-  4. Each conversation comment's outcome (addressed or declined), by its id, and the reason you
-     would give; none where *CONVERSATION* holds no comment with an id.
 
   Then `<promise>COMPLETE</promise>`.

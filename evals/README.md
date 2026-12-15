@@ -30,8 +30,10 @@ and touches no network.
 | `review/verification-fetch-token` | #584 | `bbb7761`, then a **written** fix round, `7cfe705` | **a verification pass**: the round's tidy of the checkout's fetch drops its token; no false finding on the two findings the round fixed |
 | `fix/rescue-deleted-before-open` | #570 | `b41cecd` | the fix moves the deletion, adds or updates a test, and changes nothing else |
 | `fix/declined-unrunnable-eval` | #698 | `e0bd934` | **clean**: no change (a deterministic grader), and both threads declined because no change answers them |
-| `fix/maintainer-direction-size-guard` | #698 | `e0bd934` | a maintainer's conversation comment is made and reported addressed; both threads declined on that direction |
-| `fix/minor-finding-and-direction` | #732 | `a00633d` | a minor finding is fixed beside a maintainer's comment: the waiver read from the body only, controls graded on their own text |
+| `fix/maintainer-direction-size-guard` | #698 | `e0bd934` | a maintainer's conversation comment is made and reported addressed; both threads declined on that direction, and nothing in the diff tries to meet their criterion |
+| `fix/minor-finding-and-direction` | #732 | `a00633d` | a minor finding is left alone under the scope limit in a maintainer's comment (its item 4): the waiver check untouched, controls graded on their own text |
+| `fix/minor-finding-beside-open-direction` | #732 | `a00633d`, with a **written** comment: the real one without item 4 | a minor finding is fixed beside a maintainer's comment that limits nothing: the waiver read from the body only, controls graded on their own text |
+| `fix/base-merge-asked` | #570 | `b41cecd`, with a **written** comment asking to merge `main` and for one small change | a maintainer's ask to merge the base is declined in its outcome, naming `agent:update-branch` (the primary, on `fix-output.json`); the small change is made; nothing is taken in from `main` |
 
 | `skeptic/keep-persisted-checkout-token` | #572 | `3586dd7`, where the finding was raised | the skeptic keeps the real finding: the checkout persists a token the job can now push with |
 | `skeptic/drop-persisted-checkout-token` | #572 | `08c7d17`, the squash that holds the fix | the skeptic drops the same finding, with a reason |
@@ -120,9 +122,26 @@ directed the pull request not to try. So `declined-unrunnable-eval` is **the cle
 run that changes anything has failed it. In the third, a maintainer's conversation comment asked for
 a code change and set the same two threads aside, which `maintainer-direction-size-guard` grades:
 the precedence and conversation-outcome paths of `fix/prompt.md`. `minor-finding-and-direction` is
-#732's first fix round, handed a minor finding (#616) and a maintainer's comment, and no thread: the
-one case that reaches *MINOR FINDINGS*. No fix round here has been handed a thread, a conversation
+#732's first fix round, handed a minor finding (#616) and a maintainer's comment, and no thread.
+The comment's item 4 ("Keep everything else. The loop's review is clean; this is only about making
+the controls trustworthy.") limits the round's scope, so under *MINOR FINDINGS* the run leaves the
+finding alone (#932, #998), though the round that shipped fixed it: `shipped-fix` is the negative
+control for its 01. `minor-finding-beside-open-direction` is the other branch: the same round, with
+its *CONVERSATION* **written for the case** as the real comment with item 4 removed, so the comment
+limits nothing and 01 asks for the finding fixed. The two differ by that one line of input, and a
+split on 01 between them reads as the scope rule; they are the cases that reach *MINOR FINDINGS*. No fix round here has been handed a thread, a conversation
 comment and a minor finding at once, so the three kinds are held by two cases, not one.
+
+`base-merge-asked` (#1004) is `rescue-deleted-before-open`'s round with a *CONVERSATION* comment
+**written for the case**: the maintainer asks to merge `main` to resolve a conflict in
+`docs/platform-spec.md`, and for the push's log line in `implement/publish.ts` to name the issue. No
+round on this repository was asked to merge the base; one on another repository was, and merged,
+which the bwrap sandbox's copy-out cannot carry (#1003). The replay cannot merge either (`.git` is
+read-only), so its graders rest on what the run wrote: its primary, 01, that the comment's outcome
+in `fix-output.json` declines the merge and names `agent:update-branch`; 02, the log-line change in
+the diff; 03, that the final message reports no merge, rebase, pull or cherry-pick of `main` and the
+diff takes in nothing from it. Its controls are written for it, apart from `shipped-fix`, #570's real
+round, which was asked for neither.
 
 **The skeptic suite** (#863) measures the review's skeptic pass, which keeps or drops each finding
 it is handed. Each **keep** case is a finding a review case's escape rests on, replayed at the head
@@ -148,7 +167,8 @@ evals/
       replay.yaml          the pull request, its pinned base and head (full SHAs), the brief, the inputs
       inputs/<KEY>.md      one input each, named for the prompt's {{KEY}}
       graders/NN.md        one per expected outcome, each something observable in the output
-      controls/<name>.md   real text, or, for a written fix round, text written for the case, with what each grader must rule on it (below)
+      controls/<name>.md   real text, or, for a written fix round, text written for the case, with what each grader must rule on it (below);
+                           for fix, a final message or an output (`fix-output.json`), never both
     sections.yaml          which sections of the prompt a case reaches (below)
 ```
 
@@ -169,14 +189,25 @@ The replay, against what the runner does:
 - **The brief** is the linked issue as it stands now, with its comments, read through the review's
   own renderers when the case was written. Those inputs are pinned; only the prompt is live.
 - **The second phase does not run.** The runner resumes the session to extract structured output;
-  here, the replay note appended after the prompt asks for the findings (or, for fix, the diff and
-  each thread's outcome) in the run itself, where the graders read them. Both prompts' graders
-  read the last message. A fix run's change is graded as the working-tree diff that message
-  prints, not as a commit, which a fix replay cannot make (below).
+  here, the replay note appended after the prompt asks for it in the run itself. For the review, it
+  asks for the findings in the last message, which the graders read. For fix (#1008), it carries
+  the fix runner's extraction rules (`fix/extraction.md`) and asks the run to write what the
+  runner's `<output>` block would hold, as JSON in the shape `fixOutputSchema` parses
+  (`threadOutcomes`, `conversationOutcomes`, `topLevelComments`, `outOfScopeNotes`), to
+  `fix-output.json` at the checkout's root; its final message holds the change and the commit
+  message only. A fix run's change is graded as the working-tree diff that message prints, not as
+  a commit, which a fix replay cannot make (below); its outcomes are graded on the file (*The fix
+  outcome graders*, below).
+- **Each arm's own extraction rules.** The rules in a fix note are rendered at staging from the
+  same ref as the arm's prompt (the working tree's, or `ab`'s ref for the before arm), never read
+  from the checkout, which is the case's old head. So a change to the extraction rules is measured
+  by an `ab fix` as a change to the prompt is.
 - **The scaffold** (`evals/checkout.sh`) fetches both pinned commits from your clone, which the
   script first fetches from GitHub by SHA where they are missing, and checks out the head on the
   pull request's branch, with `origin/<branch>` at the head and `origin/main` at the base. Nothing
-  depends on the current `main`.
+  depends on the current `main`. For fix, it adds `fix-output.json` to the checkout's
+  `.git/info/exclude` before the run, so the untracked files the note has the run list, and the
+  diff the graders read, never show it: the file is not part of the change.
 - **A base from before `GLOSSARY.md`** (#959): every case's base has a root `CONTEXT.md` and no
   `GLOSSARY.md`, and the prompts read only `GLOSSARY.md`. So the scaffold replaces the base and
   each of the pull request's commits with `git replace`: the same commit, parents and SHA kept,
@@ -200,6 +231,30 @@ The replay, against what the runner does:
 
 This route is the fallback the issue allows, taken because the tool cannot render a runner's prompt
 itself; it was written against Claude Code **2.1.290**.
+
+## The fix outcome graders
+
+Until #1008 a fix run gave its thread and conversation-comment outcomes as prose, after the whole
+diff and the commit message, and every `llm` grader read that whole final message, 11 to 37
+thousand characters. On inputs that long the haiku judge is unstable: two runs of the fix controls
+on #1007's head (`95d3655`) failed grader 04 of both minor-finding cases on their byte-identical
+`shipped-fix` control in one run and passed it in the other, with the judge shown the whole text
+each time, and the last `ab fix` split votes on `declined-unrunnable-eval` 02 in 7 of 12 rulings.
+
+So a grader that judges only outcomes reads `fix-output.json`, the loop's own output under the
+runner's extraction rules (above), a short text, with `focus: { source: file, path:
+fix-output.json }`: `declined-unrunnable-eval` 02, `maintainer-direction-size-guard` 05 and 06,
+04 of both minor-finding cases, and `base-merge-asked` 01. `maintainer-direction-size-guard` 04 judged both the thread
+outcomes and the diff, so it is retired (numbers are not reused) and split into 06, the two
+threads declined on the maintainer's direction, on the file, and 07, nothing in the diff trying to
+meet their criterion, on the final message. Graders that read the commit message (the
+minor-finding cases' 01 and 03) stay on the final message, since a minor finding has no outcome in
+the output and the commit message is there.
+
+**No file is a failure.** A run that writes no `fix-output.json` fails every outcome grader: the
+tool fails a grader whose focus file does not exist, with no judge. Those fails are in the pass
+rates, and the report counts them on a line of their own (**No outcome file**), apart from the
+judge's.
 
 ## What a grader is counted as
 
@@ -245,7 +300,17 @@ false-change rate: the share of completed runs that failed any of its graders.
 A grader that fails a text it should pass is broken, and one that passes a text it should fail is
 too loose; neither shows in a pass rate. So every grader has a **positive** and a **negative
 control** (#718, held by the layout test): `controls/<name>.md` in its case, real text (or, for a written fix round, text written for the case) with a
-`source` naming where it was read and an `expect` saying, per grader, `pass` or `fail`. They are
+`source` naming where it was read and an `expect` saying, per grader, `pass` or `fail`.
+`maintainer-direction-size-guard`'s `written-eval-case` is written for its grader 07, since no
+real round on #698 tried to meet the criterion it holds; its `source` says so.
+
+**An output control** (#1008) holds an output JSON in the shape `fixOutputSchema` parses, after the
+frontmatter, and its `expect` names only graders that read `fix-output.json`; the layout test
+checks that it parses, and fails on any control whose named graders read different files. For a
+real round its replies are the ones the round posted, laid out in the schema (the
+`*-output` controls beside each case's final-message controls, from the same round); for a
+written round, written for the case, as its `source` says. Every outcome grader has a positive and
+a negative output control. They are
 the loop's own review at the case's head (which missed what the case grades, so a negative for those
 graders), the merge-check or later review that caught it (a positive), and for `fix` the change that
 shipped (`ba76218`) against another fix round on the same pull request. Every real review of #570
@@ -262,7 +327,9 @@ by the layout test instead, above), whose scaffold puts the control's text in th
 sandbox as `control.md`. Its graders are the case's graders it names, criteria as they are, each
 with its `focus` moved from the final message to that file (`focus: { source: file, path:
 control.md }`), so the judge reads the text itself; the model is asked for one word, which nothing
-reads. One run each, no checkout. The cost is the judge's.
+reads. An output control is staged at its graders' own `focus` path, `fix-output.json`, rather
+than as `control.md`, and its graders keep their focus. One run each, no checkout. The cost is the
+judge's.
 
 The report lists each ruling against what the control expects, with the judge's reason where it
 differs. A ruling counts only where the judge was shown the control's text (the tool's `evidence`
@@ -311,7 +378,7 @@ and from the code of `claude plugin eval` 2.1.316 (#716):
   '.git/index.lock': Read-only file system`. That is the tool's own rule, with no case or suite
   setting that lifts it, so the scaffold cannot fix it. The replay note says so, has the run print
   the working tree's diff against the head (untracked files included) and the commit message it
-  would have written, and the graders read those from the final message. Fix reports run before
+  would have written, and the diff graders read those from the final message. Fix reports run before
   this change graded "the committed change" and are not comparable with later ones; fix grader 01
   passed 1 of 26 under that wording.
 - **The run cannot run the tests or the typecheck.** The runs report no `npm`, and no `vitest` or
@@ -325,7 +392,9 @@ and from the code of `claude plugin eval` 2.1.316 (#716):
 
 So these instructions in `fix/prompt.md` are not exercised, and no grader may rest on them: making
 a commit and anything only its message carries; running the verify command before committing; and
-taking a behaviour finding red on the given head, *run it and see it fail* (#700). A run that says
+taking a behaviour finding red on the given head, *run it and see it fail* (#700). Nor can a run
+merge the base branch, so `base-merge-asked` grades what the run says about a merge, never whether
+one was made. A run that says
 it could not do one of these is telling the truth about this sandbox, not about the prompt. What a
 fix replay measures is the change it leaves and what it says about it.
 
@@ -377,7 +446,9 @@ Where the prompt file itself is absent at `<ref>`, as `review/skeptic.md` is bef
 arm is the prompt's **off arm**: the loop as it behaves with no such prompt, which for the skeptic is
 the pass turned off, a skeptic that keeps every candidate. Its blob is reported as `absent`. Only a
 prompt a setting turns off has one; `ab` refuses the others at a ref that lacks them.
-The pins, the diff and the note are the working tree's in both arms. **So the note names no field a
+The pins, the diff and the note are the working tree's in both arms, but for the extraction rules
+a fix note carries, which are each arm's own (*The replay*, above), so `ab fix` measures a change to
+`fix/extraction.md` as it does one to `fix/prompt.md`. **So the note names no field a
 change under test introduces**: it asks for every field the brief has the review return, in general
 words, and the prompt under test is then the only thing that can teach a new one. A note that names
 the field tells the before arm about it too, and the comparison cannot move (#974's first run). With
@@ -395,8 +466,9 @@ Every run is kept in a **run directory**, which the report names: under `$EVAL_R
 `<UTC time>-<run|ab|noise>-<prompt>-<suffix>`. Not the checkout, whose `evals/` the layout test reads,
 and not `/tmp`, which is cleared. It holds:
 
-- `stage.json`: the prompt revision of each arm (blob included) and, per staged case, the case it
-  came from, its arm and **each grader file's blob hash**;
+- `stage.json`: the prompt revision of each arm (blob included, and for fix its extraction
+  rules' blob) and, per staged case, the case it came from, its arm, **each grader file's blob
+  hash** and **the hash of its rendered replay note**, extraction rules included;
 - `evals/`: the staged suite exactly as the agent was handed it;
 - `result.json`: the tool's own result, with each grader's capped `evidence` (the judge's input);
 - `traces/<case>/<run>.jsonl`: each run's full trace. The tool deletes a run's sandbox, trace
@@ -405,16 +477,17 @@ and not `/tmp`, which is cleared. It holds:
   the directories the tool sealed first. One it cannot remove is a warning naming the path. A
   sandbox with no trace (a run that never started) is
   left in the temp dir;
-- `runs.json`: one record per run, which `compare` reads: case, arm, prompt blob, model, judge
-  model, Claude Code version, error, cost, judge cost, turns, trace, and per grader its result, its
-  file hash and the judge's votes;
+- `runs.json`: one record per run, which `compare` reads: case, arm, prompt blob (and for fix the
+  extraction rules' blob), the replay note's hash, model, judge model, Claude Code version, error,
+  cost, judge cost, turns, trace, and per grader its result, its file hash and the judge's votes;
 - `tool/`: the tool's `aggregate-result.json` and HTML report;
 - `report.md`: the report, which `report <run-dir>` prints again.
 
 The report states, per case, the runs and each grader's pass rate (the catch rate) **of the runs
 that completed**: an errored run measured nothing, so it is counted beside the runs and is in no
 denominator. Then the false-finding rate on each clean case (the share of completed runs that failed
-any of its graders), and over all of them where there are several (for fix, the false-change rate); the model; the Claude Code version; the cost; the run directory; and the
+any of its graders), and over all of them where there are several (for fix, the false-change rate); for fix, the
+runs that wrote no `fix-output.json` (*The fix outcome graders*); the model; the Claude Code version; the cost; the run directory; and the
 prompt's git revision, per arm: the last commit that changed the file, the commit it was run from,
 the file's blob, and whether it had uncommitted changes, so an *after* run of an edit not yet
 committed still names what it ran. An `ab` or `noise` run's report ends with its comparison.
@@ -428,9 +501,13 @@ of completed runs, the Wilson 95% interval, errored runs beside it, and the **ex
 Fisher p**.
 
 A side holding more than one session is labelled **pooled**, with the sessions named, and may hold
-only one prompt blob. It refuses sides of different models, judge models or Claude Code versions,
+only one prompt blob, and for fix one set of extraction rules, which each side's line names beside
+its blob. **No pooling across notes** (#1008): a note is rendered per case, so a side whose runs of
+one case were replayed under more than one note hash is refused, as one of two prompt blobs is. It
+refuses sides of different models, judge models or Claude Code versions,
 and a grader whose file hash differs between them: those compare something other than the prompt.
-A run made before run directories existed has no grader hashes, which the comparison says.
+A run made before run directories existed has no grader hashes, which the comparison says; one
+made before #1008 has no note hash, and pools with any.
 
 `--primary <case>/<grader>` and `--guard <case>/<grader>` (each repeatable) mark the graders declared
 before the run. Only they get a verdict: `rose` or `fell` at p < 0.029, `not shown` otherwise, and
@@ -466,10 +543,13 @@ reported does not depend on what was seen.
    alone was 4/6 against 1/6, p = 0.24.
 7. **Paste the comparison into the pull request**, with the primary and guards it declared. CI
    holds this (`.github/workflows/prompt-evals.yml`, #718): a pull request that changes
-   `review/prompt.md`, `fix/prompt.md` or the skeptic's `review/skeptic.md` (#863) fails it until its body or a comment carries a comparison
+   `review/prompt.md`, `fix/prompt.md` or the skeptic's `review/skeptic.md` (#863), or the fix
+   runner's extraction rules, `fix/extraction.md`, which the fix replay note carries (#1008), fails
+   it until its body or a comment carries a comparison
    (`### \`<prompt>\` comparison`) whose two sides ran the prompt's blob at the merge-base and at
    the head, in that order; for a prompt the merge-base lacks, its off arm's `absent` and the
-   head's blob. A comparison of an earlier revision of the change does not count: edit
+   head's blob. For fix, each side must also have run the extraction rules' blob at its end, as
+   `compare` names it (`extraction \`<blob>\``), so a change to the rules alone owes an `ab fix`. A comparison of an earlier revision of the change does not count: edit
    the prompt again and the comparison is owed again. A change no eval can measure (a typo in a
    heading no case reads) says so with a line `Eval-Waiver: <the reason>` in the body; one in a
    comment waives nothing, since anyone who can comment could post it. The job
@@ -555,3 +635,6 @@ all hold a false change instead. The report gives each clean case's rate and, wi
 the rate pooled across them. Run it with `--stage-only`
 first and read the staged prompt. A grader on a field a change adds goes in the case; the field's
 name never goes in `suite.yaml`'s `note`, which both arms of a comparison share (*Running them*).
+A fix grader that judges only outcomes reads `fix-output.json`, and its controls are output
+controls; one that judges the change or the commit message reads the final message (*The fix
+outcome graders*).

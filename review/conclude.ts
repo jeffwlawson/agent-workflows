@@ -302,7 +302,7 @@ const errorVerdict = async (inputs: Inputs, workflow: Writer, description: strin
 
 /**
  * The trigger label comes off however the run ends (#236), except where the
- * plan's usage limit stopped it (#635), which keeps it on so the run resumes;
+ * plan's usage limit stopped it on the service (#635), which keeps it on so the run resumes;
  * after every result and before every hand-off (#257): `fix` and `update-branch` wait while it is
  * on, so it coming off is what tells them the review is posted.
  */

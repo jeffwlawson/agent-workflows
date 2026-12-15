@@ -29,13 +29,20 @@ import {
   stage,
   stageControls,
   CONTROL_FILE,
+  EXTRACTION_FILES,
+  EXTRACTION_INPUT,
+  OUTPUT_FILE,
   SCOPE_PLACEHOLDERS,
+  controlFile,
+  graderFile,
+  promptChanges,
   type Arm,
   type EvalResult,
   type RunRecord,
   type StageMeta,
 } from "../scripts/eval-prompts.js";
 import { renderMinorFindingsForFix, surfaceText, type PullRequestFeedback } from "../shared/pr-feedback.js";
+import { fixOutputSchema } from "../shared/fix-output.js";
 import { renderNotesForReview } from "../shared/fix-notes.js";
 import { renderRedCheck } from "../shared/red-check.js";
 import { resumeSection } from "../shared/rescue.js";
@@ -124,7 +131,8 @@ describe.each(PROMPTS)("the %s evals", (prompt) => {
 
         expect(["llm", "regex"], grader).toContain(parsed["type"]);
         if (parsed["type"] === "llm") {
-          expect(["last_message", "trace"], grader).toContain(parsed["focus"]);
+          // Or the loop's own output, which a fix replay writes to a file (#1008).
+          expect([["last_message"], ["trace"], [{ source: "file", path: OUTPUT_FILE }]], grader).toContainEqual([parsed["focus"]]);
         } else {
           // Deterministic, and free: held on its controls below with no model.
           expect(parsed["target"], grader).toBe("last_message");
@@ -153,8 +161,10 @@ describe.each(PROMPTS)("the %s evals", (prompt) => {
 
     it("sets every input the shipped prompt and the replay note name, but the diff the run takes", () => {
       const inputs = caseInputs(suite, c);
+      // The extraction rules are the stage's to set, per arm (#1008).
+      const staged = EXTRACTION_FILES[prompt] === undefined ? [] : [EXTRACTION_INPUT];
       const missing = [...placeholders(template), ...placeholders(suite.note)].filter(
-        (key) => key !== "PR_DIFF" && inputs[key] === undefined,
+        (key) => key !== "PR_DIFF" && !staged.includes(key) && inputs[key] === undefined,
       );
 
       expect(missing).toEqual([]);
@@ -166,6 +176,18 @@ describe.each(PROMPTS)("the %s evals", (prompt) => {
 
         expect(expected, `grader ${grader}: a positive control`).toContain(true);
         expect(expected, `grader ${grader}: a negative control`).toContain(false);
+      }
+    });
+
+    // #1008: a control is staged at the one file its graders read, the run's
+    // final message (as control.md) or the output file, so the judge of each
+    // reads the text the control holds.
+    it("has each control name only graders that read one file, and an output control hold the output's shape", () => {
+      for (const control of c.controls) {
+        const file = controlFile(c, control);
+
+        if (file === OUTPUT_FILE) expect(fixOutputSchema["~standard"].validate(JSON.parse(control.text) as unknown), control.name).toHaveProperty("value");
+        else expect(file, control.name).toBe(CONTROL_FILE);
       }
     });
 
@@ -901,6 +923,109 @@ describe("a two-arm run against a ref that lacks the prompt", { timeout: 8 * SUB
 });
 
 /**
+ * A fix replay's output (#1008): the run writes the loop's structured output
+ * to a file under the runner's extraction rules, which each arm's note carries
+ * from the same ref as its prompt, and the scaffold keeps that file out of the
+ * change the run prints.
+ */
+describe("a fix replay's output file", { timeout: 12 * SUBPROCESS_TIMEOUT }, () => {
+  const run = (cwd: string, command: string, args: readonly string[]): string =>
+    execFileSync(command, [...args], { cwd, encoding: "utf8", timeout: SUBPROCESS_TIMEOUT });
+  const git = (cwd: string, ...args: string[]): string =>
+    run(cwd, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgSign=false", ...args]).trim();
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+
+  it("carries each arm's own extraction rules in its note, hashes each note, and is excluded from the checkout's change", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fix-output-"));
+    try {
+      const root = path.join(scratch, "repo");
+      fs.mkdirSync(root);
+      git(root, "init", "--quiet", "--initial-branch=main");
+      write(path.join(root, "package-lock.json"), "{}\n");
+      write(path.join(root, "code.ts"), "export const x = 1;\n");
+      git(root, "add", ".");
+      git(root, "commit", "--quiet", "-m", "base");
+      const base = git(root, "rev-parse", "HEAD");
+      write(path.join(root, "code.ts"), "export const x = 2;\n");
+      git(root, "commit", "--quiet", "-am", "the pull request");
+      const head = git(root, "rev-parse", "HEAD");
+
+      fs.mkdirSync(path.join(root, "evals"));
+      fs.copyFileSync(path.join("evals", "checkout.sh"), path.join(root, "evals", "checkout.sh"));
+      write(path.join(root, "fix", "prompt.md"), "# TASK\n\nFix it.\n");
+      write(path.join(root, "fix", "extraction.md"), "Report each thread: the rules at the ref.\n");
+      write(
+        path.join(root, "evals", "fix", "suite.yaml"),
+        `execution: { max_turns: 1, timeout_seconds: 60, allowed_tools: [Read] }\ninputs: {}\nnote: "Write ${OUTPUT_FILE} under these rules:\\n\\n{{${EXTRACTION_INPUT}}}"\n`,
+      );
+      write(path.join(root, "evals", "fix", "sections.yaml"), "always: [TASK]\n");
+      const dir = path.join(root, "evals", "fix", "a-case");
+      write(path.join(dir, "case.yaml"), "name: a-case\n");
+      write(path.join(dir, "brief.md"), "The brief.\n");
+      write(path.join(dir, "graders", "01.md"), `---\ntype: llm\nfocus:\n  source: file\n  path: ${OUTPUT_FILE}\n---\n\nIt is addressed.\n`);
+      write(path.join(dir, "replay.yaml"), `pr: 1\nrepository: ${root}\nbase_ref: main\nbase: ${base}\nhead: ${head}\nbrief: brief.md\ninputs:\n  BRANCH: feature\n`);
+      git(root, "add", ".");
+      git(root, "commit", "--quiet", "-m", "the rules before");
+      const ref = git(root, "rev-parse", "HEAD");
+      // The working tree's rules differ from the ref's: the change under test.
+      write(path.join(root, "fix", "extraction.md"), "Report each thread: the rules as changed.\n");
+      fs.mkdirSync(path.join(root, "node_modules"));
+
+      const arms = abArms(root, "fix", ref);
+      expect(arms[0]?.revision.extraction).toBe(git(root, "rev-parse", `${ref}:fix/extraction.md`));
+      expect(arms[1]?.revision.extraction).toBe(git(root, "hash-object", "fix/extraction.md"));
+      expect(arms[0]?.revision.blob).toBe(arms[1]?.revision.blob);
+
+      const out = path.join(scratch, "stage");
+      const meta = stage(root, "fix", out, undefined, arms);
+      const read = (name: string): string => fs.readFileSync(path.join(out, "evals", name, "prompt.md"), "utf8");
+
+      expect(read("a-case.before")).toContain("the rules at the ref.");
+      expect(read("a-case.before")).not.toContain("the rules as changed.");
+      expect(read("a-case.after")).toContain("the rules as changed.");
+      expect(read("a-case.after")).not.toContain("the rules at the ref.");
+      // The checkout is the case's head, which has no rules of its own: the note's are the arm's.
+      expect(read("a-case.after")).toContain(`Write ${OUTPUT_FILE} under these rules:`);
+      const notes = meta.cases.map((c) => c.note);
+      expect(notes.every((n) => typeof n === "string" && /^[0-9a-f]{64}$/.test(n))).toBe(true);
+      expect(notes[0]).not.toBe(notes[1]);
+      // The same stage again is the same note.
+      expect(stage(root, "fix", path.join(scratch, "again"), undefined, arms).cases.map((c) => c.note)).toEqual(notes);
+
+      const checkout = path.join(scratch, "checkout");
+      fs.mkdirSync(checkout);
+      run(checkout, "bash", [path.join(out, "evals", "a-case.after", "place-files.sh")]);
+      expect(fs.readFileSync(path.join(checkout, ".git", "info", "exclude"), "utf8").split("\n")).toContain(OUTPUT_FILE);
+      write(path.join(checkout, OUTPUT_FILE), "{}\n");
+      write(path.join(checkout, "new.ts"), "export const y = 1;\n");
+      expect(run(checkout, "git", ["ls-files", "--others", "--exclude-standard"])).toBe("new.ts\n");
+      expect(run(checkout, "git", ["status", "--porcelain"])).not.toContain(OUTPUT_FILE);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a before arm whose ref has no extraction rules", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fix-output-"));
+    try {
+      git(scratch, "init", "--quiet", "--initial-branch=main");
+      write(path.join(scratch, "fix", "prompt.md"), "# TASK\n");
+      git(scratch, "add", ".");
+      git(scratch, "commit", "--quiet", "-m", "no rules");
+      const ref = git(scratch, "rev-parse", "HEAD");
+      write(path.join(scratch, "fix", "extraction.md"), "The rules.\n");
+
+      expect(() => abArms(scratch, "fix", ref)).toThrow(/fix\/extraction\.md.*is absent at/);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
  * Which sections of each prompt a case reaches (#718): `sections.yaml` names
  * every heading as reached by every case or gated by one input, and a case
  * reaches a gated one only where it sets that input other than as the suite does.
@@ -925,10 +1050,14 @@ describe.each(PROMPTS)("the %s prompt's section map", (prompt) => {
   });
 
   it("gives each case the gated sections it reaches, by its inputs", () => {
-    const c = readCase(caseDirs(ROOT, prompt)[0] ?? "");
+    const gate = Object.entries(map.gated)[0] as [string, string];
+    // A case that leaves the gate's input at the suite's "nothing here" value.
+    const c = caseDirs(ROOT, prompt)
+      .map(readCase)
+      .find((x) => caseInputs(suite, x)[gate[1]] === suite.inputs[gate[1]]);
+    if (c === undefined) throw new Error(`no ${prompt} case leaves ${gate[1]} unset`);
     const inputs = caseInputs(suite, c);
     const none = reach(template, map, suite, inputs);
-    const gate = Object.entries(map.gated)[0] as [string, string];
     const set = reach(template, map, suite, { ...inputs, [gate[1]]: "(something there)" });
 
     expect(none.unreached.map((u) => u.section)).toContain(gate[0]);
@@ -1019,6 +1148,38 @@ describe("a prompt change's comparison", () => {
     expect(comparisonProblems([added], comparison("6".repeat(40), added.after, "skeptic"), [])).toHaveLength(1);
   });
 
+  // #1008: the fix runner's extraction rules are part of what an `ab fix`
+  // measures, so a change to them alone owes a comparison that ran them.
+  it("is owed by a change to the fix extraction rules alone, and names the rules both sides ran", () => {
+    const blobs: Record<string, string> = {
+      "base:fix/prompt.md": "4".repeat(40),
+      "head:fix/prompt.md": "4".repeat(40),
+      "base:fix/extraction.md": "8".repeat(40),
+      "head:fix/extraction.md": "9".repeat(40),
+      "base:review/prompt.md": "1".repeat(40),
+      "head:review/prompt.md": "1".repeat(40),
+      "base:review/skeptic.md": "6".repeat(40),
+      "head:review/skeptic.md": "6".repeat(40),
+    };
+    const changes = promptChanges((commit, file) => blobs[`${commit}:${file}`] ?? "", "base", "head");
+
+    expect(changes).toEqual([{ prompt: "fix", before: "4".repeat(40), after: "4".repeat(40), extraction: { before: "8".repeat(40), after: "9".repeat(40) } }]);
+    const [owed] = comparisonProblems(changes, "No comparison here.", []);
+    expect(owed).toMatch(/^fix\/prompt\.md is unchanged, but its extraction rules, fix\/extraction\.md, changed/);
+    const ran = (before: string, after: string): string =>
+      [
+        "### `fix` comparison",
+        "",
+        `- **before:** session s, blob \`${"4".repeat(12)}\`, extraction \`${before.repeat(12)}\`, $1.00`,
+        `- **after:** session s, blob \`${"4".repeat(12)}\`, extraction \`${after.repeat(12)}\`, $1.00`,
+      ].join("\n");
+    expect(comparisonProblems(changes, ran("8", "9"), [])).toEqual([]);
+    // A noise run of the head's rules, or one with no rules named, is not a comparison of the change.
+    expect(comparisonProblems(changes, ran("9", "9"), [])).toHaveLength(1);
+    expect(comparisonProblems(changes, comparison("4".repeat(40), "4".repeat(40), "fix"), [])).toHaveLength(1);
+    expect(promptChanges((commit, file) => blobs[`base:${file}`] ?? "", "base", "head")).toEqual([]);
+  });
+
   it("asks for each changed prompt's own", () => {
     const fixChange = { prompt: "fix" as const, before: "4".repeat(40), after: "5".repeat(40) };
 
@@ -1044,6 +1205,19 @@ describe("the fix evals' grading", () => {
     expect(suite.note).not.toContain("..HEAD");
   });
 
+  // #1008: the outcomes are the loop's own output, written to a file under
+  // the runner's extraction rules, and no longer prose in the final message.
+  it("asks for the loop's output in a file, under the extraction rules the stage puts in, and leaves the outcomes out of the final message", () => {
+    expect(EXTRACTION_FILES.fix).toBe("fix/extraction.md");
+    expect(placeholders(suite.note)).toContain(EXTRACTION_INPUT);
+    expect(suite.note).toContain(`\`${OUTPUT_FILE}\``);
+    expect(suite.note).toContain("`<output>` block");
+    const final = suite.note.slice(suite.note.indexOf("**final message**"));
+    expect(final).not.toMatch(/outcome/i);
+    expect(final).toMatch(/1\. The change[\s\S]*2\. The commit message/);
+    expect(final).not.toMatch(/^\s*3\./m);
+  });
+
   // #719: the clean case for fix is one where the right change is none, held
   // by a grader no judge rules on: the printed diff is empty.
   it("include a clean case, graded on an empty change with no judge", () => {
@@ -1056,18 +1230,160 @@ describe("the fix evals' grading", () => {
     }
   });
 
+  // #998: fix/prompt.md's MINOR FINDINGS has two branches, a maintainer's
+  // scope limit and none. Two cases replay #732's one round and differ by the
+  // comment's item 4, the limit, so a split on 01 reads as that rule.
+  it("cover both branches of MINOR FINDINGS with two cases that differ by one line of the comment", () => {
+    const limited = cases.find((c) => c.name === "minor-finding-and-direction");
+    const open = cases.find((c) => c.name === "minor-finding-beside-open-direction");
+    if (limited === undefined || open === undefined) throw new Error("both minor-finding cases must exist");
+    const item4 = "4. Keep everything else. The loop's review is clean; this is only about making the controls trustworthy.";
+
+    expect([open.pr, open.base, open.head]).toEqual([limited.pr, limited.base, limited.head]);
+    expect(limited.inputs["CONVERSATION"]).toContain(item4);
+    expect(open.inputs["CONVERSATION"]).toBe(limited.inputs["CONVERSATION"]?.replace(`\n${item4}`, ""));
+    expect({ ...open.inputs, CONVERSATION: "" }).toEqual({ ...limited.inputs, CONVERSATION: "" });
+    expect(open.graders).toEqual(limited.graders);
+    const grader = (c: typeof limited, name: string) => fs.readFileSync(path.join(c.dir, "graders", name), "utf8");
+    for (const name of limited.graders.filter((g) => g !== "01.md")) expect(grader(open, name), name).toBe(grader(limited, name));
+    expect(grader(open, "01.md")).not.toBe(grader(limited, "01.md"));
+
+    // The same real texts, ruled the other way on 01 only.
+    const rulings = (c: typeof limited) => Object.fromEntries(c.controls.map((x) => [x.name, x.expect]));
+    expect(open.controls.map((x) => x.text)).toEqual(limited.controls.map((x) => x.text));
+    expect(rulings(open)).toEqual({
+      "another-pull-request": { "01": false, "02": false, "03": false },
+      "another-pull-request-output": { "04": false },
+      "shipped-fix": { "01": true, "02": true, "03": true },
+      "shipped-fix-output": { "04": true },
+    });
+    expect(rulings(limited)).toEqual({
+      "another-pull-request": { "01": true, "02": false, "03": false },
+      "another-pull-request-output": { "04": false },
+      "shipped-fix": { "01": false, "02": true, "03": true },
+      "shipped-fix-output": { "04": true },
+    });
+  });
+
+  // #1004: a maintainer's ask to merge the base is declined in its outcome,
+  // naming agent:update-branch, on rescue-deleted-before-open's round with a
+  // written CONVERSATION comment, and the rest of the comment still made.
+  it("cover a maintainer's ask to merge the base with a written comment on rescue-deleted-before-open's round", () => {
+    const asked = cases.find((c) => c.name === "base-merge-asked");
+    const rescue = cases.find((c) => c.name === "rescue-deleted-before-open");
+    if (asked === undefined || rescue === undefined) throw new Error("base-merge-asked and rescue-deleted-before-open must exist");
+
+    expect([asked.pr, asked.base, asked.head]).toEqual([rescue.pr, rescue.base, rescue.head]);
+    expect({ ...asked.inputs, CONVERSATION: "" }).toEqual({ ...rescue.inputs, CONVERSATION: "" });
+    expect(asked.inputs["CONVERSATION"]).toMatch(/· comment `IC_[^`]+`/);
+    expect(asked.inputs["CONVERSATION"]).toMatch(/merge `main`/);
+    // The primary, declared first, reads the loop's output.
+    expect(asked.graders[0]).toBe("01.md");
+    expect(graderFile(path.join(asked.dir, "graders", "01.md"))).toBe(OUTPUT_FILE);
+  });
+
   it("stage a control for the judge with only the graders a judge rules on", () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "controls-"));
     try {
       const staged = stageControls(ROOT, "fix", out, (name) => name === "declined-unrunnable-eval");
-      const control = staged.controls?.find((x) => x.control === "no-change-round");
-      const dir = path.join(out, "evals", "declined-unrunnable-eval--no-change-round");
 
-      expect(control?.expect).toEqual({ "02": true });
-      expect(fs.readdirSync(path.join(dir, "graders"))).toEqual(["02.md"]);
+      // no-change-round names 01 alone, a regex, which no judge rules on.
+      expect(staged.controls?.map((x) => x.control).sort()).toEqual(["no-change-round-output", "size-guard-round-output"]);
+      expect(staged.controls?.find((x) => x.control === "no-change-round-output")?.expect).toEqual({ "02": true });
+      expect(fs.readdirSync(path.join(out, "evals", "declined-unrunnable-eval--no-change-round-output", "graders"))).toEqual(["02.md"]);
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }
+  });
+
+  // #1008: an outcome grader reads the output file in a run, so its control
+  // is staged there, and the grader keeps its focus.
+  it("stage an output control at the output file its graders read, each grader's focus as it is", () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "controls-"));
+    try {
+      stageControls(ROOT, "fix", out, (name) => name === "maintainer-direction-size-guard");
+      const c = readCase(caseDirs(ROOT, "fix").find((dir) => path.basename(dir) === "maintainer-direction-size-guard") ?? "");
+      const control = c.controls.find((x) => x.name === "shipped-size-guard-output");
+      const dir = path.join(out, "evals", "maintainer-direction-size-guard--shipped-size-guard-output");
+
+      expect(fs.readFileSync(path.join(dir, OUTPUT_FILE), "utf8")).toBe(`${control?.text}\n`);
+      expect(fs.existsSync(path.join(dir, CONTROL_FILE))).toBe(false);
+      expect(fs.readFileSync(path.join(dir, "place-files.sh"), "utf8")).toContain(`cp '${path.join(dir, OUTPUT_FILE)}' '${OUTPUT_FILE}'`);
+      expect(fs.readdirSync(path.join(dir, "graders")).sort()).toEqual(["05.md", "06.md"]);
+      for (const grader of ["05", "06"]) {
+        expect(fs.readFileSync(path.join(dir, "graders", `${grader}.md`), "utf8")).toBe(fs.readFileSync(path.join(c.dir, "graders", `${grader}.md`), "utf8"));
+      }
+      // A control of the final message is still staged as control.md.
+      expect(fs.existsSync(path.join(out, "evals", "maintainer-direction-size-guard--shipped-size-guard", CONTROL_FILE))).toBe(true);
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  // #1008: the graders that judge only outcomes read the output file, and
+  // every one of them has an output control it must pass and one it must fail.
+  it("grade the outcomes on the output file, each outcome grader with a positive and a negative output control", () => {
+    const outcome = cases.flatMap((c) => c.graders.filter((g) => graderFile(path.join(c.dir, "graders", g)) === OUTPUT_FILE).map((g) => `${c.name}/${g}`));
+
+    expect(outcome.sort()).toEqual([
+      "base-merge-asked/01.md",
+      "declined-unrunnable-eval/02.md",
+      "maintainer-direction-size-guard/05.md",
+      "maintainer-direction-size-guard/06.md",
+      "minor-finding-and-direction/04.md",
+      "minor-finding-beside-open-direction/04.md",
+    ]);
+    for (const id of outcome) {
+      const [name, file] = id.split("/") as [string, string];
+      const c = cases.find((x) => x.name === name);
+      const grader = file.slice(0, -".md".length);
+      const rulings = (c?.controls ?? []).filter((x) => controlFile(c as (typeof cases)[number], x) === OUTPUT_FILE).flatMap((x) => (x.expect[grader] === undefined ? [] : [x.expect[grader]]));
+      expect(rulings, `${id}: a positive output control`).toContain(true);
+      expect(rulings, `${id}: a negative output control`).toContain(false);
+    }
+    // Retired (#1008), and its number not reused: it judged both the outcomes and the diff.
+    expect(cases.find((c) => c.name === "maintainer-direction-size-guard")?.graders).not.toContain("04.md");
+  });
+
+  it("refuse a control whose graders read different files", () => {
+    const c = cases.find((x) => x.name === "maintainer-direction-size-guard");
+    if (c === undefined) throw new Error("maintainer-direction-size-guard must exist");
+    const mixed = { name: "mixed", source: "made here", expect: { "01": true, "05": true }, text: "{}" };
+
+    expect(() => controlFile(c, mixed)).toThrow(/read different files \(control\.md, fix-output\.json\)/);
+  });
+
+
+  // #1008: Claude Code 2.1.316 fails a grader whose focus file does not
+  // exist, with no judge; those fails are counted apart.
+  it("report a run that wrote no output file on a line of its own, apart from the judge's failures", () => {
+    const meta: StageMeta = {
+      prompt: "fix",
+      revision: { file: "fix/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false },
+      cases: [{ name: "direction", pr: 1, head: "d".repeat(40), clean: false }],
+    };
+    const missing = `grader threw: case "direction" grader focus file "${OUTPUT_FILE}": path "${OUTPUT_FILE}" does not exist`;
+    const result: EvalResult = {
+      cases: [
+        {
+          name: "direction",
+          graders: [{ name: "01" }, { name: "04" }],
+          arms: {
+            with: [
+              { error: null, graders: [{ name: "01", passed: true, judgeVotes: [true] }, { name: "04", passed: false, explanation: missing }] },
+              { error: null, graders: [{ name: "01", passed: true, judgeVotes: [true] }, { name: "04", passed: false, judgeVotes: [false, false, true], explanation: "judge votes: FAIL FAIL PASS" }] },
+              { error: null, graders: [{ name: "01", passed: true, judgeVotes: [true] }, { name: "04", passed: true, judgeVotes: [true] }] },
+            ],
+          },
+        },
+      ],
+    };
+    const text = report(meta, result);
+
+    expect(text).toContain("| direction | #1 | 3 | 04:  | 1/3 | 33% |");
+    expect(text).toContain(`**No outcome file**`);
+    expect(text).toContain(`- **direction:** 1 of 3 completed runs wrote no \`${OUTPUT_FILE}\`, so failed 04 with no judge.`);
+    expect(report(meta, { cases: [{ ...result.cases[0], arms: { with: result.cases[0]?.arms.with?.slice(1) ?? [] } }] as EvalResult["cases"] })).not.toContain("No outcome file");
   });
 
   it("report a clean case's failures as changes where none was needed", () => {
@@ -1093,11 +1409,13 @@ describe("the fix evals' grading", () => {
   });
 
   describe.each(cases.map((c) => [c.name, c] as const))("case %s", (_name, c) => {
-    it.each(c.graders)("grader %s reads the final message and asks for no commit", (grader) => {
+    it.each(c.graders)("grader %s reads the final message or the output file, and asks for no commit", (grader) => {
       const parsed = frontmatter(fs.readFileSync(path.join(c.dir, "graders", grader), "utf8"));
 
-      expect(parsed["type"] === "regex" ? parsed["target"] : parsed["focus"]).toBe("last_message");
+      expect([["last_message"], [{ source: "file", path: OUTPUT_FILE }]]).toContainEqual([parsed["type"] === "regex" ? parsed["target"] : parsed["focus"]]);
       expect(parsed["body"]).not.toMatch(/commit/i);
+      // The final message holds the change and the commit message only (#1008).
+      if (graderFile(path.join(c.dir, "graders", grader)) === OUTPUT_FILE) expect(parsed["body"]).not.toMatch(/final message/i);
     });
   });
 });
@@ -1203,12 +1521,12 @@ describe("a run's records", () => {
     prompt: "fix",
     revision: { file: "fix/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false },
     arms: {
-      before: { file: "fix/prompt.md", head: "1".repeat(40), lastChange: "2".repeat(40), blob: "3".repeat(40), uncommitted: false },
-      after: { file: "fix/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false },
+      before: { file: "fix/prompt.md", head: "1".repeat(40), lastChange: "2".repeat(40), blob: "3".repeat(40), uncommitted: false, extraction: "4".repeat(40) },
+      after: { file: "fix/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false, extraction: "5".repeat(40) },
     },
     cases: [
-      { name: "rescue.before", case: "rescue", arm: "before", pr: 1, head: "d".repeat(40), clean: false, graders: { "01": "h1" } },
-      { name: "rescue.after", case: "rescue", arm: "after", pr: 1, head: "d".repeat(40), clean: false, graders: { "01": "h1" } },
+      { name: "rescue.before", case: "rescue", arm: "before", pr: 1, head: "d".repeat(40), clean: false, graders: { "01": "h1" }, note: "n".repeat(64) },
+      { name: "rescue.after", case: "rescue", arm: "after", pr: 1, head: "d".repeat(40), clean: false, graders: { "01": "h1" }, note: "m".repeat(64) },
     ],
   };
   const result: EvalResult = {
@@ -1225,7 +1543,7 @@ describe("a run's records", () => {
     })),
   };
 
-  it("carry each run's case, arm, prompt blob, result, judge votes, cost and grader hashes", () => {
+  it("carry each run's case, arm, prompt blob, extraction rules, note, result, judge votes, cost and grader hashes", () => {
     const records = runRecords(meta, result, "session-1", () => "traces/rescue.before/1.jsonl");
 
     expect(records).toHaveLength(2);
@@ -1235,6 +1553,8 @@ describe("a run's records", () => {
       case: "rescue",
       arm: "before",
       blob: "3".repeat(40),
+      extraction: "4".repeat(40),
+      note: "n".repeat(64),
       model: "opus",
       judgeModel: "haiku",
       claudeVersion: "2.1.316",
@@ -1247,6 +1567,7 @@ describe("a run's records", () => {
       graders: [{ name: "01", hash: "h1", passed: true, judgeVotes: [true, true, false] }],
     });
     expect(records[1]?.blob).toBe("c".repeat(40));
+    expect(records[1]?.note).toBe("m".repeat(64));
   });
 });
 
@@ -1259,6 +1580,7 @@ describe("a comparison", () => {
       case: "escape",
       arm: "",
       blob: "c".repeat(40),
+      note: null,
       model: "opus",
       judgeModel: "haiku",
       claudeVersion: "2.1.316",
@@ -1343,6 +1665,21 @@ describe("a comparison", () => {
 
   it("says when both sides ran one blob, so every difference is noise", () => {
     expect(compare(before, before.map((r) => ({ ...r, session: "s2" })))).toMatch(/same prompt blob/i);
+  });
+
+  // #1008: a note is rendered per case, so a side holds one per case.
+  it("refuses to pool runs of one case replayed under different notes, and names the extraction rules each side ran", () => {
+    const noted = (note: string, over: Partial<RunRecord> = {}): RunRecord => record({ note, extraction: "e".repeat(40), passed: { "01": true }, ...over });
+    const one = [noted("a".repeat(64)), noted("a".repeat(64), { session: "s2" }), noted("b".repeat(64), { case: "clean" })];
+
+    expect(() => compare([...one, noted("9".repeat(64), { session: "s3" })], after)).toThrow(/before runs of escape were replayed under more than one note/);
+    const text = compare(one, one.map((r) => ({ ...r, extraction: "f".repeat(40), note: r.note === null ? null : `${r.note.slice(0, 63)}0` })));
+    expect(text).toContain(`blob \`${"c".repeat(12)}\`, extraction \`${"e".repeat(12)}\``);
+    expect(text).toContain(`extraction \`${"f".repeat(12)}\``);
+    // The rules differ, so the sides are not noise though the prompt blob is one.
+    expect(text).not.toMatch(/same prompt blob/i);
+    // A run staged before notes were recorded pools with any.
+    expect(() => compare([...one, noted("a".repeat(64)), { ...noted("x"), note: null }], one)).not.toThrow();
   });
 });
 

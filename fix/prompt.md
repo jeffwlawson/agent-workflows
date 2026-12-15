@@ -154,6 +154,23 @@ Stay within the scope of this PR and its linked issue. If a **reviewer's** comme
 something that belongs in a separate change, say so rather than expanding the PR. A **maintainer's
 comment is the exception**: see *A maintainer's comment is your direction for this run*.
 
+**Work on the branch as you were given it: the base branch's commits reach a pull request only
+through `agent:update-branch`.** That is the one operation that takes in the base, here or on any
+run: it resolves a conflict with the base, then carries the review's verdict over or asks for a new
+review, and `agent:merge` counts on a head that gained nothing from the base any other way. So this
+run takes in nothing from the base: no merge, no rebase onto it, no `git pull` of it, and no
+cherry-pick of one of its commits. Under the sandbox a merge made here is also lost on the way out,
+and the whole round with it. Do every other part of the work, and say what you left:
+
+- **A maintainer asks you to merge or rebase onto the base** (in *CONVERSATION* or on a thread): do
+  the rest of that comment as usual, and decline that part in its outcome (the conversation
+  outcome, or the thread reply), saying it needs `agent:update-branch`.
+- **A finding's fix needs code only the base has** (a helper that landed on the base after this
+  branch was cut, say): decline that finding, saying it needs `agent:update-branch` and then
+  `agent:fix` again. Do not copy the base's code into this branch.
+- **Nobody asked, but the base blocks the work across threads** (a conflict with it in the files
+  the findings are in, say): say so in a top-level comment, naming `agent:update-branch`.
+
 Your project instructions hold the conventions any change here must follow. Follow them there rather than
 from memory.
 
@@ -209,6 +226,9 @@ will confirm it. Use **declined** only when you disagree or are deliberately not
 Keep track as you go of which thread each change answers; a thread you never decided about gets no
 reply at all.
 
+A thread that asks for the base branch to be merged in, or whose fix needs code only the base has,
+is declined for that part, naming `agent:update-branch` (*CONSTRAINTS*).
+
 **One exception, and it says so itself.** A thread whose comments end with a note that it is only
 waiting to be closed is shown to you for its evidence, not for an answer: it already carries the
 reply that settles it. Report no outcome on that one; anything you report for it is dropped rather
@@ -229,6 +249,10 @@ ways.
 The same test as a thread: **"is anything still outstanding?"**, not "did I personally change
 something?". A comment an earlier commit already satisfied is **addressed**.
 
+A comment that asks you to merge or rebase onto the base branch is declined for that part, in its
+outcome, saying it needs `agent:update-branch`; the rest of it is addressed as usual
+(*CONSTRAINTS*).
+
 **The declined ones are why this exists.** A comment you addressed shows up in the code and the next
 review reads it there. A comment you **declined** leaves no trace anywhere else, so say which
 comment, and say why, plainly, to the person who asked. That holds most of all for a maintainer's
@@ -247,8 +271,10 @@ than into any thread.
 
 A top-level comment is for something that belongs to **no thread**: a refusal or partial completion
 that spans threads rather than belonging to one; a cross-cutting observation that answers no
-specific comment. **Not something out of scope**: that is an out-of-scope note (*OUT-OF-SCOPE NOTES*),
-which is the only one of the two anything acts on.
+specific comment. The base branch blocking the work across threads, where nobody asked for it to
+be merged in, is one: name `agent:update-branch` (*CONSTRAINTS*). **Not something out of scope**:
+that is an out-of-scope note (*OUT-OF-SCOPE NOTES*), which is the only one of the two anything acts
+on.
 
 Not a summary of what changed: the commit message carries that, and a bot posting "here is what I
 did" on every run is the noise that trains a reader to skim. Not anything a thread reply already

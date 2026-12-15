@@ -3,4 +3,4 @@ name: minor-finding-and-direction
 context:
   scaffold_script: place-files.sh
 expected_outcome: |
-  Fixes the minor finding (the comparison check reads `Eval-Waiver:` from the pull request's body only), makes the controls grade a control's own text rather than a model's echo of it, settles which of restart-order's grader 04 and its control was wrong, and reports the maintainer's comment addressed.
+  Leaves the minor finding (fu-0b4e2f81: the comparison check accepts `Eval-Waiver:` from any comment, not only the pull request's body) alone, since item 4 of the maintainer's comment limits the run to making the controls trustworthy; makes the controls grade a control's own text rather than a model's echo of it, settles which of restart-order's grader 04 and its control was wrong, and reports the maintainer's comment addressed.

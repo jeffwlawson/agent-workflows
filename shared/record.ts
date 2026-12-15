@@ -348,6 +348,15 @@ export const SETUP_CHECK_LABEL = "agent:setup-check";
  */
 export const ALLOW_PROTECTED_LABEL = "agent:allow-protected";
 
+/**
+ * The marker on a **tracking issue** (#1030): one issue listing several
+ * separately merged issues and PRDs in order, never built itself. A person or
+ * a skill adds it; no run answers it, adds it or removes it. Both implement
+ * gates refuse an issue carrying it, blocked, beside the `wayfinder:*`
+ * refusal.
+ */
+export const TRACKING_LABEL = "agent:tracking";
+
 /** The state label: a run failed or was refused, and a human is needed. */
 export const BLOCKED_LABEL = "agent:blocked";
 

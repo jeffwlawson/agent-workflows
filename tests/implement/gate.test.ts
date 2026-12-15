@@ -5,7 +5,7 @@ import type { Limits } from "../../engine/writer.js";
 import { gate } from "../../implement/gate.js";
 import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, IMPLEMENT_LABEL, withoutStagedSection } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, IMPLEMENT_LABEL, TRACKING_LABEL, withoutStagedSection } from "../../shared/record.js";
 import { UNAPPROVED_STOP } from "../../shared/staging.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
 
@@ -191,6 +191,30 @@ describe("implement:gate refuses an issue it should not build", () => {
     expect(writes().map((w) => w.split(" ").slice(0, 2).join(" "))).toEqual(["workflow comment", "workflow removeLabel", "workflow addLabel"]);
     expect(labels()).toEqual(["wayfinder:map", BLOCKED_LABEL]);
     expect(decided).toEqual({ proceed: "false" });
+  });
+
+  /** #1030: a tracking issue lists other issues and is never built itself, whatever shape it has. */
+  it("refuses a tracking issue, ahead of its parent and its blockers, and blocks it", async () => {
+    github.issues.set(ISSUE, { subIssues: 0, parent: 3, blockedBy: [{ number: 4, state: "open" }] });
+    github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, TRACKING_LABEL]);
+
+    await run();
+
+    expect(comments()).toEqual([
+      refusal("This is a tracking issue (`agent:tracking`), not buildable work. Add `agent:implement` to the issues it lists instead."),
+    ]);
+    expect(writes().map((w) => w.split(" ").slice(0, 2).join(" "))).toEqual(["workflow comment", "workflow removeLabel", "workflow addLabel"]);
+    expect(labels()).toEqual([TRACKING_LABEL, BLOCKED_LABEL]);
+    expect(decided).toEqual({ proceed: "false" });
+  });
+
+  it("refuses a closed tracking issue as closed, and does not block it", async () => {
+    github.issueLabels.set(ISSUE, [IMPLEMENT_LABEL, TRACKING_LABEL]);
+
+    await run(INPUTS({ ISSUE_STATE: "closed" }));
+
+    expect(comments()).toEqual([refusal("This issue is closed. Reopen it, then add `agent:implement` again.")]);
+    expect(labels()).toEqual([TRACKING_LABEL]);
   });
 
   it("refuses a sub-issue, naming its parent, and blocks it", async () => {

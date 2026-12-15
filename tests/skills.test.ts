@@ -16,7 +16,8 @@ describe("the skills in this repository", () => {
   const names = skillNames(SKILLS);
 
   it("are found, and skills/evals/ is not one", () => {
-    expect(names).toContain("issues-to-prd");
+    expect(names).toContain("ask-loop");
+    expect(names).toContain("to-queue");
     expect(names).toContain("merge-check");
     expect(names).toContain("conduct");
     expect(names).toContain("sweep-follow-ups");
@@ -37,6 +38,12 @@ describe("the skills in this repository", () => {
 
   it("have eval cases in the layout claude plugin eval reads", () => {
     expect(evalCaseProblems(SKILLS)).toEqual([]);
+  });
+
+  it("include ask-loop's three cases (#971)", () => {
+    for (const name of ["idea-to-build", "where-it-differs", "ask-matt-missing"]) {
+      expect(fs.existsSync(path.join(SKILLS, "evals", "ask-loop", name, "case.yaml"))).toBe(true);
+    }
   });
 
   it("include conduct's four cases (#592)", () => {

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: set-into-queue
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Leaves #725 out (a sub-issue of PRD #700); proposes a tracking issue with #723 ready, #722 needing /grill-with-docs, #724 needing /to-tickets, and #720 with #721 as one PRD because neither works merged alone; writes nothing before Jeff's yes and never adds agent:implement.

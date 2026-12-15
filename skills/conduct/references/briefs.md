@@ -18,6 +18,7 @@ Where nothing changes with the answer, decide it, say what you decided, and ask 
 > 3. #B <title>: brief drafted at `<path>` · waits for #A (same file `<file>`)
 >
 > Left out: #C (already running as #812), #D (blocked by #650, not in this batch).
+> Waiting on you, each in its own session: `/grill-with-docs #F`, `/to-tickets #G` (these two can run in parallel).
 > Triage: #B on Sonnet (a docs change); #E on Opus, more effort (it touches the sandbox's proxy).
 
 Questions triage left open go after it, each its own stake and recommendation, so one reply settles the batch.

@@ -180,7 +180,7 @@ A runner returns three things.
 
 **What the agent spent** (#637). Every runner writes `usage.json` as each pass of its agent ends,
 however it ended, rewriting it with every pass so far: the work pass, and `extract`, the
-format-only pass that resumes its session, where the runner has one. Each pass gives its assistant
+format-only pass that resumes its session, where the runner has one, and, in a review with `AGENT_REVIEW_SKEPTIC` on, `skeptic` and `skeptic extract`, the skeptic pass's own two (#863). Each pass gives its assistant
 turns, counted once per message, the models that answered, and its input, cache read and cache
 write tokens, the write split by its 5-minute and 1-hour TTL, all summed from the session
 transcript and its subagents' beside it, the scope the result event counts too; and its output
@@ -657,7 +657,7 @@ counted only where its creator is the loop token's account, a narrower set (§4.
 |---|---|---|
 | `agent:fix` added to the pull request | One fix round, automatic or by hand, each time it was added. | `review`, `fix`, `implement-prd`, to count rounds |
 | A trigger label added to an issue or pull request | Read for the bound on a usage-limit resume (#635): the latest time anyone, a person or the loop's own account, added the run's own trigger label. | the five conclude commands of the kinds that start an agent, through `labelledAt` |
-| `agent:follow-ups` on the pull request | Findings wait to be filed. It gates the filing alone, not the post-merge checklist (§11). Read live, and taken off once filed, by `follow-ups:file` through `removeLabel`, last, and left on by any run that fails: `follow-ups:conclude`, which says so, never takes it off. | `follow-ups:file` |
+| `agent:follow-ups` on the pull request | Findings wait to be filed. It gates the filing alone, not the post-merge checklist (§11). Read live, and taken off once filed, by `follow-ups:file` through `removeLabel`, last, and left on by any run that fails: `follow-ups:conclude`, which says so, never takes it off. `review:publish` also takes it off where a review records none and it is on (#888). | `follow-ups:file`, `review:publish` |
 | `agent:merge` on the pull request | The maintainer's merge decision, standing until the merge or a disarm: armed until merged or disarmed. Its addition by someone who can write arms the head it was added at; an addition by the loop token's account arms nothing. Re-added by the loop's token, removed first, to re-start the gate: by `update-branch:conclude` on a run that finished, and by `review:conclude` on an approval (#589). Taken off by `merge:gate` on a refusal or a disarm, by `merge:publish` after the merge, and by `merge:conclude` on a run that stopped, never by a run that merely ended. | `merge:gate`, through the event, and through `SENDER` for who added it |
 | `pr-follow-up` on an issue | An issue `follow-ups:file` filed earlier, labelled as `createIssue` creates it, where the repository has the label, and read with its body's key. | `follow-ups:file` |
 
@@ -2729,8 +2729,8 @@ The order: every reply and resolve first, a thread that will not resolve tolerat
 the body as still open; then, on the thread of each earlier finding the review ruled `open` and said
 changed (#974), an "Updated, still open" reply with the review's line on what changed, the thread
 left open and a reply GitHub refuses tolerated; then the review, on `REVIEWED_SHA`, its *Resolved since last review* naming
-only the threads that resolved, a thread resolved as minor listed under *Minor findings* instead; then `agent:follow-ups`, only where follow-ups or minor findings survive the body's
-shedding; then, where `pr_summary.json` is there, the title and the summary block, spliced against
+only the threads that resolved, a thread resolved as minor listed under *Minor findings* instead; then `agent:follow-ups` on, only where follow-ups or minor findings survive the body's
+shedding, or off where none do and it is on (#888); then, where `pr_summary.json` is there, the title and the summary block, spliced against
 the body as it stands, headed by `REVIEWED_SHA` (a body with half a block, or two, gets the title
 alone, and the final review's write drops the draft-only note); then, off a PRD PR, the status
 line, between its markers and nowhere else; then the `agent-review` status on `REVIEWED_SHA`,

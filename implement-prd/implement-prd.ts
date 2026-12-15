@@ -134,7 +134,7 @@ try {
   );
 
   // Before anything reads the commits (#1003); see implement.ts.
-  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, pullRequest: false });
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF, pullRequest: false });
 
   // Before the commit count, and whatever it finds; see implement.ts.
   const stale = staleReason(result.stdout);

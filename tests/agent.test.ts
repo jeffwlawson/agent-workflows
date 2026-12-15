@@ -433,6 +433,8 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
   let scratch: string;
   let repo: string;
   let since: string;
+  /** The ref a refused run's conclude saves its commits on, as the runners pass `RESCUE_REF`. */
+  const RESCUE = "refs/agent-rescue/fix-1";
 
   const git = (...args: string[]): string =>
     execFileSync("git", args, { cwd: repo, encoding: "utf8", timeout: SUBPROCESS_TIMEOUT }).trim();
@@ -504,30 +506,30 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
     });
     expect(status).not.toBe(0);
     expect(git("rev-parse", "HEAD")).toBe(since);
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow(
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true })).toThrow(
       "The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done,",
     );
   });
 
   it("throws where only Sandcastle's patch directory is left, with no `am` in progress", () => {
     fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "20261213-170500"), { recursive: true });
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow("didn't come out of its sandbox");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true })).toThrow("didn't come out of its sandbox");
   });
 
   it("throws, naming agent:update-branch, where a new commit repeats one the base already has: a merge replayed as copies", () => {
     commit("g", "g\n", "main adds g");
     commit("h", "fix\n", "fix");
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow(
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true })).toThrow(
       "A merge with `main` didn't survive the agent's sandbox: commit `",
     );
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow("`agent:update-branch`");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true })).toThrow("`agent:update-branch`");
   });
 
   it("passes ordinary new commits, and none", () => {
-    checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true });
+    checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true });
     commit("h", "fix\n", "fix");
     commit("i", "test\n", "test");
-    checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true });
+    checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true });
   });
 
   it("passes with no sandbox, where there is no copy-out: the agent's own merge of the base is a merge", () => {
@@ -535,7 +537,7 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
     fs.writeFileSync(path.join(repo, "f"), "feat and main\n");
     git("commit", "--quiet", "-am", "Merge main");
     fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "x"), { recursive: true });
-    checkCopyOut(none(), repo, { since, base: "main", pullRequest: true });
+    checkCopyOut(none(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true });
   });
 
   /**
@@ -546,7 +548,7 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
   const rescueOfCopies = (): string => {
     commit("h", "fix\n", "fix");
     git("cherry-pick", "main");
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow("repeats a change `main` already has");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true })).toThrow("repeats a change `main` already has");
     git("update-ref", "refs/rescue/fix-1", "HEAD");
     git("reset", "--quiet", "--hard", since);
     git("merge", "--ff-only", "--quiet", "refs/rescue/fix-1");
@@ -575,10 +577,10 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
 
   it("names agent:update-branch as the next step where the copy-out did not finish, and no path in the runner's checkout", () => {
     fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "20261213-170500"), { recursive: true });
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).toThrow(
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true })).toThrow(
       "that conflict is `agent:update-branch`'s to resolve, so run it on the pull request, then add this label again.",
     );
-    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true })).not.toThrow(".sandcastle");
+    expect(() => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true })).not.toThrow(".sandcastle");
   });
 
   /**
@@ -595,16 +597,16 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
 
     it("an unfinished copy-out names adding the label again, and no merge as its cause", () => {
       fs.mkdirSync(path.join(repo, ".sandcastle", "patches", "20261213-170500"), { recursive: true });
-      const run = (): void => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: false });
+      const run = (): void => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: false });
       noUpdateBranch(run, "The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done, and they are lost with the runner. Add this label again to run it afresh.");
       expect(run).not.toThrow("merge");
     });
 
-    it("copies of the base's commits name adding the label again", () => {
+    it("copies of the base's commits name deleting the rescue, then adding the label again (#1017)", () => {
       commit("g", "g\n", "main adds g");
       noUpdateBranch(
-        () => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: false }),
-        "Add this label again to run it afresh, without merging `main` in.",
+        () => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: false }),
+        "Delete the rescue with `git push origin :refs/agent-rescue/fix-1`, then add this label again to run it afresh, without merging `main` in.",
       );
     });
 
@@ -662,7 +664,7 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
         })
         .catch(() => undefined);
       expect(git("rev-list", "--count", `${since}..HEAD`)).toBe("0");
-      const check = (): void => checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true });
+      const check = (): void => checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true });
       expect(check).toThrow("The agent's commits didn't come out of its sandbox, so nothing was pushed or posted as done,");
 
       // Each of what Sandcastle left there is refused on its own.
@@ -700,7 +702,7 @@ describe("checkCopyOut: whether the agent's commits came out of an isolated sand
       });
       expect(git("log", "-1", "--format=%s")).toBe("fix");
       expect(git("worktree", "list", "--porcelain")).toContain(`${path.sep}.sandcastle${path.sep}worktrees${path.sep}`);
-      checkCopyOut(isolated(), repo, { since, base: "main", pullRequest: true });
+      checkCopyOut(isolated(), repo, { since, base: "main", rescue: RESCUE, pullRequest: true });
     });
   });
 });
@@ -729,7 +731,7 @@ describe("the runners with Sandcastle's default copy-out run checkCopyOut before
         "try {",
         "const before = ",
         "await runWithExtraction(",
-        "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF, pullRequest: true });",
+        "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF, rescue: RESCUE_REF, pullRequest: true });",
         'writeJson("thread_outcomes.json"',
         'writeJson("conversation_outcomes.json"',
         "} catch (error) {\n  fail(",
@@ -765,7 +767,7 @@ describe("the runners with Sandcastle's default copy-out run checkCopyOut before
           "try {",
           "const before = ",
           "sandcastle.run(",
-          "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, pullRequest: false });",
+          "checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF, pullRequest: false });",
           "staleReason(result.stdout)",
           "rev-list",
           "} catch (error) {\n  fail(",

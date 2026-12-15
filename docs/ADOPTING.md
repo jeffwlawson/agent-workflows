@@ -1879,6 +1879,11 @@ Run `/setup-matt-pocock-skills` **first** — it writes every file in `docs/agen
 The reverse order silently loses everything below the mapping table, because the skill rewrites
 the file with its own default version.
 
+The loop also has optional skills of its own for the maintainer's side: queueing issues, driving
+the loop from an editor session, and checking a pull request before it merges. They install beside
+Matt Pocock's; see [*Install* in the skills README](../skills/README.md#install) for the commands,
+and for how to install them at the release your callers pin.
+
 **If you keep the `implement-prd` caller, take `docs/agents/ticket-shape.md` with it.** The workflow
 reads a hierarchy it does not create: a parent issue with **native sub-issues**, created in
 dependency order. That file is the publishing side of the contract, and it is the half nothing

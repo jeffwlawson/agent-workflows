@@ -5,7 +5,7 @@ import type { LoopReadingIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { isWorkflowBot, loopAccounts, type LoopAccounts } from "../shared/loop-accounts.js";
-import { armOn, sameAccount } from "../shared/merge-arm.js";
+import { armOn, sameAccount, type Arm } from "../shared/merge-arm.js";
 import {
   armDescription,
   disarmComment,
@@ -27,7 +27,7 @@ type Inputs = InputValues<Declared["inputs"]>;
 type Io = LoopReadingIo<Declared["outputs"]>;
 
 /** What the gate came to, as `gate.json` hands it on. */
-export type Decision = "merge" | "wait" | "behind" | "red" | "disarmed" | "refused";
+export type Decision = "merge" | "wait" | "behind" | "red" | "disarmed" | "refused" | "withdrawn";
 
 /**
  * `merge:gate` (#588): the maintainer's merge decision, checked against the
@@ -60,8 +60,21 @@ export type Decision = "merge" | "wait" | "behind" | "red" | "disarmed" | "refus
  *   `disarmed` once the arm has survived `MAX_REFRESHES` clean refreshes; and
  *   `merge` otherwise.
  *
+ * **A merge needs the label as well as the arm** (#1037): `agent:merge` is
+ * read off the live pull request before the arm and at every poll, and where
+ * it is off the gate ends `withdrawn`, before it would arm, disarm, say red
+ * or behind, or ask for a refresh. It writes nothing on the pull request and
+ * leaves the arm standing: `update-branch:conclude` and `review:conclude`
+ * take the label off and add it again to re-start the gate, so a gate in that
+ * gap is no withdrawal, and the re-add starts another.
+ *
+ * **A gate trusts the arm it posted** (#1037): once GitHub has accepted it,
+ * that commit is armed for the rest of the run while it is still the head,
+ * whatever a later read of its statuses returns, since GitHub's read can lag
+ * its write.
+ *
  * **The queue moves on** where an arm leaves it without a merge (#590): a
- * refusal, a disarm, and the first gate to say a head is red each ask for the
+ * refusal, a disarm, a withdrawal, and the first gate to say a head is red each ask for the
  * next armed pull request's refresh, as `merge:publish` does after a merge
  * (`refreshNext` in `merge/queue.ts`). A second gate on the same red head
  * asks for nothing.
@@ -129,8 +142,15 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
     // The arm, on a writer's label only, and only on the head it was added
     // at: a live head that moved since is not the commit they decided on.
     let armedAt: Armed | undefined;
+    // The arm this run posted, which a read lagging GitHub's write may not return yet.
+    let posted: Arm | undefined;
     if (arming) {
       const live = await io.github.pullRequest(pr);
+      if (!live.labels.includes(MERGE_LABEL)) {
+        await withdraw(pr, next);
+        decide("withdrawn", live.headSha);
+        return;
+      }
       if (live.headSha !== eventHead) {
         await disarm(pr, workflow, live.headSha, { commit: eventHead, login: inputs.SENDER });
         await next();
@@ -140,13 +160,9 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
       // From #589 the arm says when it was made and how many clean refreshes
       // it has survived, which a clean refresh's carry keeps and counts.
       const at = new Date().toISOString().replace(/\.[0-9]+Z$/, "Z");
+      const description = armDescription({ login: inputs.SENDER, at, refreshes: 0 });
       try {
-        await loop.setCommitStatus({
-          sha: eventHead,
-          context: MERGE_CONTEXT,
-          state: "success",
-          description: armDescription({ login: inputs.SENDER, at, refreshes: 0 }),
-        });
+        await loop.setCommitStatus({ sha: eventHead, context: MERGE_CONTEXT, state: "success", description });
       } catch (error) {
         if (!(error instanceof WriteFailed)) throw error;
         throw new Error(
@@ -155,6 +171,12 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
         );
       }
       armedAt = { commit: eventHead, login: inputs.SENDER };
+      posted = {
+        status: { context: MERGE_CONTEXT, state: "success", targetUrl: null, description, creator: inputs.LOOP_LOGIN },
+        login: inputs.SENDER,
+        at,
+        refreshes: 0,
+      };
       console.log(`Armed ${eventHead} for @${inputs.SENDER}.`);
     }
 
@@ -167,8 +189,15 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
         return;
       }
       const head = live.headSha;
+      // The decision withdrawn (#1037): a merge needs the label on as well as
+      // the arm, and this comes before anything the gate would say or ask.
+      if (!live.labels.includes(MERGE_LABEL)) {
+        await withdraw(pr, next);
+        decide("withdrawn", head);
+        return;
+      }
       const statuses = await io.github.commitStatuses(head);
-      const arm = armOn(statuses, inputs.LOOP_LOGIN);
+      const arm = armOn(statuses, inputs.LOOP_LOGIN) ?? (head === eventHead ? posted : undefined);
       if (arm === undefined) {
         // A refresh is working on the pull request (#589): its own push starts
         // a gate before its carry of the arm may have landed, and its
@@ -384,6 +413,16 @@ const refuse = async (pr: number, workflow: Writer, sentence: string): Promise<v
   await tolerated(undefined, () => workflow.removeLabel(pr, MERGE_LABEL));
 };
 
+/**
+ * A withdrawal (#1037): `agent:merge` is off, so the decision no longer
+ * stands. Nothing is written on the pull request, and the arm is left
+ * standing; the queue moves on, as for every arm that leaves it unmerged.
+ */
+const withdraw = async (pr: number, next: () => Promise<void>): Promise<void> => {
+  console.log(`PR #${pr}: ${MERGE_LABEL} is off, so the merge decision was withdrawn and nothing was merged.`);
+  await next();
+};
+
 /** A disarm, in the same order: the comment naming who armed what, then `agent:merge` off. */
 const disarm = async (pr: number, workflow: Writer, head: string, armed: Armed | undefined, addedByLoop?: string): Promise<void> => {
   console.log(`PR #${pr}'s head ${head} is not an armed commit, so nothing merges.`);
@@ -395,7 +434,7 @@ const disarm = async (pr: number, workflow: Writer, head: string, armed: Armed |
  * What the gate may write, and how many of each (ADR 0005): one comment (a
  * refusal, a disarm, a red head or a behind one; never two), one label off
  * (`agent:merge`, or `agent:update-branch` before it is added), the refresh
- * asked for, and the arm. A refusal, a disarm or a first red moves the queue
+ * asked for, and the arm. A refusal, a disarm, a withdrawal or a first red moves the queue
  * on as well (#590), with up to `NEXT_TRIES` of `agent:update-branch` removed
  * and added on other pull requests; a behind head, which asks for its own
  * refresh, does not.

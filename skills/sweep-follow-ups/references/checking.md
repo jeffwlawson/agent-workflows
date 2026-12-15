@@ -7,6 +7,9 @@ Everything here reads; nothing writes. Work at the SHA the opening line fetched,
 - The follow-up issues: open, labelled `pr-follow-up`, or titled *Minor findings from #…* (the label may be missing on an old one). Read each body and its comments (`issue-tracker.md`'s *Read an issue*, or the REST pair where GraphQL is refused).
 - Split each issue into its findings: a *Minor findings* issue lists several, each with a title, a location, a severity and a body; a stub holds one. Number them within the issue (`#954 (1)`, `#954 (2)`) and keep that numbering through the record and the summary.
 - **Read the last comment carrying the marker** `<!-- sweep-follow-ups: <old-sha> -->` on each issue. A past sweep's ruling is the starting point: re-check from it, at `<sha>`, and note whether the verdict changed. An issue whose verdicts did not change gets no new comment; the summary lists it under *No change since the last sweep*.
+- **The previous sweep record:** the newest issue, open or closed, titled *Follow-up sweep, …*
+  (`gh issue list --state all --search '"Follow-up sweep" in:title'`). Its batches feed the
+  record's *previous sweep's batches*; if it is still open, this sweep closes it as superseded.
 
 ## Read only at the fetched SHA
 

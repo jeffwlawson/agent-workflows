@@ -35,7 +35,7 @@ What each needs installed beside it:
 - `issues-to-prd`: `triage`, whose `AGENT-BRIEF.md` is the shape of every brief it writes.
 - `conduct`: `issues-to-prd` and `merge-check`, which it routes to, and `retro`, which runs its end-of-session retrospective (and reads `writing-for-agents`).
 - `merge-check`: nothing beyond `gh` and the repository.
-- `sweep-follow-ups`: `triage`, whose `AGENT-BRIEF.md` is the shape of every batch brief it files; it suggests `retro` for the candidate rules it finds.
+- `sweep-follow-ups`: `triage`, whose `AGENT-BRIEF.md` is the shape of every batch brief it files, and `issues-to-prd`, whose `references/github.md` holds the REST routes it uses where GraphQL is refused; it suggests `retro` for the candidate rules it finds.
 
 `to-spec` and `to-tickets` are for planning a PRD before any of these run. `conduct` checks for what it needs before its first action, and `issues-to-prd` before it triages; each stops with the lines above. `npx skills update -g -y` updates them all.
 

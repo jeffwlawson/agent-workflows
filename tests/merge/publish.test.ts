@@ -95,7 +95,7 @@ describe("merge:publish", () => {
     expect(made?.writes[0]?.args[0]).not.toHaveProperty("message");
   });
 
-  it.each(["wait", "behind", "red", "disarmed", "refused"])("does nothing on `%s`", async (decision) => {
+  it.each(["wait", "behind", "red", "disarmed", "refused", "withdrawn"])("does nothing on `%s`", async (decision) => {
     decided({ decision, head: HEAD });
     await run();
 
@@ -287,5 +287,37 @@ describe("merge:publish drains the queue (#590)", () => {
 
     expect(github.pullRequests.get(PR)?.merged).toBe(true);
     expect(logged.some((line) => line.startsWith("::warning::") && line.includes("could not be read (boom)") && line.includes(`Add \`${UPDATE_BRANCH_LABEL}\` to the next armed pull request into \`main\` by hand`))).toBe(true);
+  });
+});
+
+/**
+ * A merge needs the label on as well as the arm (#1037): a maintainer who
+ * takes `agent:merge` off between the gate and the merge has withdrawn the
+ * decision, and the queue moves on as for any arm that leaves it unmerged.
+ */
+describe("merge:publish with agent:merge taken off since the gate", () => {
+  beforeEach(() => {
+    decided({ decision: "merge", head: HEAD });
+    github.pullRequests.get(PR)!.labels = [];
+  });
+
+  it("merges nothing, ends without an error, and says so", async () => {
+    await run();
+
+    expect(github.pullRequests.get(PR)?.merged).toBeUndefined();
+    expect((made?.writes ?? []).filter((w) => w.args[0] === PR || w.type === "mergePullRequest")).toEqual([]);
+    expect(logged.some((line) => line.includes(`${MERGE_LABEL} is off`) && line.includes("nothing was merged"))).toBe(true);
+  });
+
+  it("asks the next armed pull request that is behind and not red for its refresh", async () => {
+    other(20, { at: "2026-10-30T10:00:00Z", red: true });
+    other(21, { at: "2026-10-31T10:00:00Z" });
+    await run();
+
+    expect(refreshed()).toEqual([21]);
+    expect(made?.writes.map((w) => `${w.token} ${w.type} ${w.args.join(" ")}`)).toEqual([
+      `loop removeLabel 21 ${UPDATE_BRANCH_LABEL}`,
+      `loop addLabel 21 ${UPDATE_BRANCH_LABEL}`,
+    ]);
   });
 });

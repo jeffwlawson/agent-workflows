@@ -38,6 +38,10 @@ type Io = CommandIo<Declared["outputs"]>;
  * `merge:conclude` to say on the pull request. Nothing is retried: whether to
  * try again is a decision, and a decision is the maintainer's.
  *
+ * **A merge needs the label on as well as the arm** (#1037): `agent:merge`
+ * is read off the pull request just before the merge, and where it is off
+ * nothing is merged, the run succeeds, and the queue moves on as above.
+ *
  * On any other decision it does nothing: the gate said what there was to say.
  */
 export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
@@ -53,8 +57,18 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
   }
   if (gate.head === undefined) throw new Error("The gate decided to merge but named no head to guard the merge on, so nothing was merged.");
 
-  const { title } = await io.github.pullRequest(pr);
+  const { title, labels } = await io.github.pullRequest(pr);
   const { workflow, loop } = io.writers(LIMITS);
+  const next = async (): Promise<void> => {
+    await refreshNext({ pr, base: inputs.BASE_REF, github: io.github, loop, loopLogin: inputs.LOOP_LOGIN, accounts });
+  };
+  // A merge needs the label on as well as the arm (#1037): taken off since
+  // the gate decided, the decision was withdrawn, and the queue moves on.
+  if (!labels.includes(MERGE_LABEL)) {
+    console.log(`PR #${pr}: ${MERGE_LABEL} is off, so the merge decision was withdrawn and nothing was merged.`);
+    await next();
+    return;
+  }
   try {
     const merged = await loop.mergePullRequest({ pr, sha: gate.head, title: `${title} (#${pr})` });
     console.log(`Merged PR #${pr} at ${gate.head} as ${merged.sha}.`);
@@ -67,10 +81,10 @@ export const publish = async (inputs: Inputs, io: Io): Promise<void> => {
     );
   }
   await tolerated(`PR #${pr} merged, but \`${MERGE_LABEL}\` could not be taken off it.`, () => workflow.removeLabel(pr, MERGE_LABEL));
-  await refreshNext({ pr, base: inputs.BASE_REF, github: io.github, loop, loopLogin: inputs.LOOP_LOGIN, accounts });
+  await next();
 };
 
-const DECISIONS = ["merge", "wait", "behind", "red", "disarmed", "refused"] as const;
+const DECISIONS = ["merge", "wait", "behind", "red", "disarmed", "refused", "withdrawn"] as const;
 
 /**
  * What publish may write, and how many of each (ADR 0005): the merge,

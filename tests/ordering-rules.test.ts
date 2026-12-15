@@ -76,6 +76,23 @@ describe("the readiness check has one home in docs/agents/", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
+  it("never gives Ready to an issue labelled needs-triage, briefed or not", () => {
+    const triage = indexOf(/`needs-triage`/);
+    expect(rows.filter((row) => /`needs-triage`/.test(row[0] ?? ""))).toHaveLength(1);
+    expect(verdictOf(/`needs-triage`/)).toMatch(/^\*\*Needs a brief\*\*/);
+    expect(verdictOf(/`needs-triage`/)).toContain("`/triage #N`");
+    // After the unbriefed rows, so an unbriefed issue keeps its verdict; before every Ready row.
+    expect(triage).toBeGreaterThan(indexOf(/nobody has reproduced/));
+    expect(triage).toBeLessThan(indexOf(/open native blocker/));
+    expect(triage).toBeLessThan(indexOf(/^Otherwise$/));
+    // The PRD parent row comes earlier, so it must refuse Ready to a needs-triage PRD itself.
+    expect(verdictOf(/A PRD parent/)).toMatch(/`needs-triage`[^|]*\*\*Needs a brief\*\*/);
+  });
+
+  it("gives a PRD parent with an open blocker of its own Ready, but waits on #M", () => {
+    expect(verdictOf(/A PRD parent/)).toMatch(/open native blocker of its own[^|]*\*\*Ready, but waits on #M\*\*/);
+  });
+
   it("does not read agent:tracking as a running job", () => {
     expect(indexOf(/`agent:tracking`/)).toBeLessThan(indexOf(/trigger label/));
     expect(verdictOf(/trigger label/)).not.toContain("agent:tracking");
@@ -125,6 +142,8 @@ describe("ticket-shape.md decides PRD or separate issues, and what a tracking is
       expect(holds).toContain(`*${stage}*`);
     }
     expect(holds).toMatch(/last refreshed/);
+    expect(holds).toMatch(/waits on[^.]*no link for,\s+such as a\s+release/);
+    expect(holds).toMatch(/refresh keeps a wait no link records until it is\s+met/);
     expect(holds).toMatch(/never sub-issues/);
     expect(holds).toMatch(/closes when its last row merges/);
   });
@@ -159,6 +178,7 @@ describe("the glossary has the queue and the readiness check", () => {
   it("covers both progress lists in its Progress list row", () => {
     expect(rowOf("Progress list")).toMatch(/PRD PR/);
     expect(rowOf("Progress list")).toMatch(/tracking issue/);
+    expect(rowOf("Progress list")).not.toMatch(/by hand|rebuilt by/);
   });
 });
 

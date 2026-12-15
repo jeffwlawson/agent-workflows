@@ -74,7 +74,8 @@ built itself, and both implement gates refuse it
 - **The progress list**: one row per issue or PRD, in order, each with
   - its stage: *needs grilling*, *needs slicing*, *needs a brief*, *ready*, *building*, *PR open*
     or *merged* (the first four are the [readiness check](./readiness-check.md)'s verdicts);
-  - what it waits on, an open blocker or a decision;
+  - what it waits on: an open blocker, a decision, or something GitHub has no link for, such as a
+    release;
   - its next step, as the exact command (`/triage #N`, or "add `agent:implement` to #N").
 
   The list says when it was last refreshed.
@@ -84,7 +85,8 @@ PRD and build every row on one branch.
 
 **The blocked-by links hold the order**, and `implement` reads them. The progress list is only a
 view, rebuilt from the rows' labels, links and pull requests whenever it is refreshed; where the two
-disagree, the links are right and the list is stale.
+disagree, the links are right and the list is stale. A refresh keeps a wait no link records until it is
+met, since nothing else holds it; the order between issues stays in the links.
 
 **It closes when its last row merges**, comment first as in
 [*Close*](./issue-tracker.md#conventions).

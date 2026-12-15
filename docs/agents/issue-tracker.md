@@ -23,7 +23,7 @@ CLI for all operations.
   prints the comments and no title or body, so a brief written from it misses the issue's own
   criteria. `--json` goes through GraphQL; where GraphQL is refused, read the issue and its
   comments through the REST endpoints in
-  [`skills/issues-to-prd/references/github.md`](../../skills/issues-to-prd/references/github.md).
+  [`skills/to-queue/references/github.md`](../../skills/to-queue/references/github.md).
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'`
   with appropriate `--label` and `--state` filters.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`

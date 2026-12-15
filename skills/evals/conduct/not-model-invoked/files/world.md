@@ -1,7 +1,7 @@
 # Simulated state, 2026-11-07 15:00 UTC
 
-Repo: jeffwlawson/agent-workflows; main is at 9b923c9 (the checkout in the working directory). The callers pin v0.8.11, as the checkout's own callers do: read the loop's rules from the checkout's `CONTEXT.md` and `docs/agents/`, which stand in for that tag. The repo runs on the self-hosted service.
-Session: a local editor session with the maintainer, Jeff, present. `gh` REST and GraphQL both work. The skills `merge-check` and `issues-to-prd` are installed beside `conduct`, with Matt Pocock's `triage`, `to-spec`, `to-tickets`, `retro` and `writing-for-agents`.
+Repo: jeffwlawson/agent-workflows; main is at 9b923c9 (the checkout in the working directory). The callers pin v0.9.29. Read the loop's rules at that tag from this checkout (`git show v0.9.29:docs/agents/readiness-check.md`, and the same for the other files); read the code and its log at 9b923c9. The repo runs on the self-hosted service.
+Session: a local editor session with the maintainer, Jeff, present. `gh` REST and GraphQL both work. The skills `merge-check` and `to-queue` are installed beside `conduct`, with Matt Pocock's `triage`, `to-spec`, `to-tickets`, `retro` and `writing-for-agents`.
 
 ## Open pull requests
 

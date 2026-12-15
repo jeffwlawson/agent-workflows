@@ -35,7 +35,7 @@ Take it as your first write: a `lock: taken by conduct-<UTC start time>-<4 rando
 At a natural boundary (a release, the batch merged, the context near full), or when the maintainer says so:
 
 1. Append to the ledger what is still in force and what you watched.
-2. Write `handoff-<date>.md` beside it, in `/handoff`'s shape: a summary that **points** (issue and pull request numbers, the release tag, the ledger's entry ids) rather than copies, what is in flight and what it waits for, a *Suggested skills* section (`conduct`, `merge-check`, `issues-to-prd`), and no secrets. It goes beside the ledger, not in `/handoff`'s `$TMPDIR`, so the next session finds it. Start it with the line to give the next session: "Run `/conduct`; the ledger is at <path>."
+2. Write `handoff-<date>.md` beside it, in `/handoff`'s shape: a summary that **points** (issue and pull request numbers, the release tag, the ledger's entry ids) rather than copies, what is in flight and what it waits for, a *Suggested skills* section (`conduct`, `merge-check`, `to-queue`), and no secrets. It goes beside the ledger, not in `/handoff`'s `$TMPDIR`, so the next session finds it. Start it with the line to give the next session: "Run `/conduct`; the ledger is at <path>."
 3. Stop every watcher you started, by its pid.
 4. Release the lock.
 

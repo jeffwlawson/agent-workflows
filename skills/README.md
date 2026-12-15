@@ -41,7 +41,20 @@ What each needs installed beside it:
 - `merge-check`: nothing beyond `gh` and the repository.
 - `sweep-follow-ups`: `triage`, whose `AGENT-BRIEF.md` is the shape of every batch brief it files, and `to-queue`, whose `references/github.md` holds the REST routes it uses where GraphQL is refused; it suggests `retro` for the candidate rules it finds.
 
-`to-spec` and `to-tickets` are for planning a PRD before any of these run. `ask-loop` checks for what it needs before it answers, `conduct` before its first action, and `to-queue` before it triages; each stops with the lines above. `npx skills update -g -y` updates them all.
+`to-spec` and `to-tickets` are for planning a PRD before any of these run. `ask-loop` checks for what it needs before it answers, `conduct` before its first action, and `to-queue` before it triages; each stops with the lines above.
+
+### Install at a release
+
+The lines above follow the default branch, so a skill's text can be ahead of the rules it reads. To install the loop's skills as of a release, name its tag after the repository, with `<version>` the release's version (for example `0.9.29`):
+
+```bash
+npx skills add jeffwlawson/agent-workflows@v<version> -g -s ask-loop -s conduct -s to-queue -s merge-check -s sweep-follow-ups
+```
+
+- **Which release.** Pin the release your repositories' callers pin. All the skills but `ask-loop` read this repository's `GLOSSARY.md` and `docs/agents/` at that release, so skills from the same tag match the rules they read.
+- **What `npx skills update -g -y` does.** It leaves a pinned skill at its tag. An unpinned skill, installed with the lines above, moves to the default branch.
+- **Moving a pin.** Run the same command at the new tag. Only the skills that command names with `-s` move; the others stay at their old tag.
+- **What a tag holds.** A tag holds the skills that release had, so a skill added later is not in it. `to-queue` and `ask-loop` first ship in the release after v0.9.29; at v0.9.29 or earlier, drop them from the command.
 
 ## Tests
 

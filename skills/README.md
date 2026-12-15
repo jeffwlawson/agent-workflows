@@ -54,7 +54,7 @@ npx skills add jeffwlawson/agent-workflows@v<version> -g -s ask-loop -s conduct 
 - **Which release.** Pin the release your repositories' callers pin. All the skills but `ask-loop` read this repository's `GLOSSARY.md` and `docs/agents/` at that release, so skills from the same tag match the rules they read.
 - **What `npx skills update -g -y` does.** It leaves a pinned skill at its tag. An unpinned skill, installed with the lines above, moves to the default branch.
 - **Moving a pin.** Run the same command at the new tag. Only the skills that command names with `-s` move; the others stay at their old tag.
-- **What a tag holds.** A tag holds the skills that release had, so a skill added later is not in it. `to-queue` and `ask-loop` first ship in the release after v0.9.29; at v0.9.29 or earlier, drop them from the command.
+- **What a tag holds.** A tag holds the skills that release had, so a skill added later is not in it. `to-queue` and `ask-loop` first ship in the release after v0.9.29. At an earlier tag, name the skills that tag's own `skills/README.md` installs instead: at v0.9.29, `-s conduct -s issues-to-prd -s merge-check -s sweep-follow-ups`, since `conduct` there routes to `issues-to-prd`.
 
 ## Tests
 

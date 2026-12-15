@@ -54,6 +54,17 @@ recovery it prints can run from, and so that what it holds (a credential, a rest
   ([ADR 0010](./docs/adr/0010-this-repo-runs-its-own-loop-on-the-last-release.md)). An input or
   secret that release does not declare stops every job in the file, with no log.
 
+## Written rules and tables
+
+- **A rule that is moved or rewritten keeps every case the old one had, or says which it drops and
+  why.** Work from the old text: take each of its cases and find its answer in the new one.
+- **A first-match table is checked by input, not by row.** One input can match several rows, so for
+  each two that can hold at once, check that the earlier row's answer is right for both. Where the
+  table predicts what code will do, check it against that code.
+- **A new member of a set goes in every list of that set.** Search the checkout for each member the
+  set already has, not only the newest: a list that missed the last addition names only the older
+  ones.
+
 ## Runners and commands
 
 - **Runners and commands take no arguments.** Input comes from the environment the workflow step

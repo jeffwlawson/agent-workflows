@@ -2551,3 +2551,36 @@ exhaustiveness (`GitHubReader` methods, reusable `RUN_URL` wiring) in tests rath
 prose; read a modified `docs/platform-spec.md` command section end to end rather than grepping for
 yesterday's wording; and when a prompt rule changes, check existing golden cases for instructions
 that now contradict it.
+
+## 2026-12-15: the table was copied row by row, and the label lists were searched by one name
+
+The batch that replaced `issues-to-prd` with `to-queue` (#1032, #1035, #1038, #1040) left three
+escapes the loop's review passed, all in prose that decides or lists something.
+
+#1035 moved the readiness check out of a skill into `docs/agents/readiness-check.md`. The old table
+had a row for "Still `needs-triage`, or not briefed"; the brief's new table kept the second half and
+lost the first, so a briefed issue sent back to triage came out Ready. The PRD parent row also
+matched before the open-blocker row, as it had in the skill, so a blocked PRD came out Ready though
+`implement-prd:gate` refuses it. The review compared the table row by row with the old one and with
+the brief, and passed it. Each row was right read alone. What was wrong was which row an issue
+reached first, and a comparison of rows does not ask that.
+
+#1032 added `agent:tracking` to the labels the dispatcher converges. Three passages list those
+labels. The review searched for `agent:allow-protected`, the last one added, and found the one list
+that names it. The lists in `docs/ADOPTING.md` and `docs/deploying-the-service.md` had missed that
+label too, so the search could not reach them: a list that missed the last addition is found only by
+its older members. #1035 repeated it on a smaller scale, where `docs/agents/domain.md` still called
+`ticket-shape.md` the one doctrine file and only the second review saw it (#1036).
+
+Two smaller ones sat outside the review. A `conduct` session read the callers' pin from a worktree
+still on a merged branch, and reported v0.9.28 when `main` pinned v0.9.29: the skill said to read the
+callers, and not at which ref. And #1038's new eval cases passed their first review with one that
+described a split the code does not allow, since the marker's writer and its reader share
+`STUB_KEY_VERSION`. Rehearsing the cases found it, along with a path on which `to-queue` would have
+added `agent:implement` itself.
+
+`CODING_STANDARDS.md` now has *Written rules and tables* for the escapes, and the skills that read
+the pin say to read it from the fetched default branch. The habits: check a first-match table by the
+inputs that reach it, starting from every case the old one had; search for every member of a set
+when adding one, not only the newest; and rehearse a skill's eval case before its review, since the
+case can be what is wrong.

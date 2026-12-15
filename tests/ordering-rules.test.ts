@@ -1,14 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
+import { skillNames } from "./skills.js";
 
 /**
  * The rules several skills share for ordering work (#1031): the readiness
  * check made before `agent:implement` goes on, when a set is a PRD, what a
  * tracking issue holds, and the shared paid check. Each has one home in
  * `docs/agents/`; the other files point to it. The skills read these files at
- * the release a repository pins, so they move over later (#976), and nothing
- * under `skills/` restates them yet.
+ * the release a repository pins, and nothing under `skills/` restates them.
  */
 const READINESS = path.join("docs", "agents", "readiness-check.md");
 const TICKET_SHAPE = path.join("docs", "agents", "ticket-shape.md");
@@ -187,6 +187,23 @@ describe("each rule has one home", () => {
   it("names the tracking issue's stages only in ticket-shape.md", () => {
     for (const file of [READINESS, ISSUE_TRACKER, "GLOSSARY.md", "AGENTS.md"]) {
       expect(read(file), file).not.toMatch(/\*needs slicing\*/);
+    }
+  });
+
+  it("restates neither under skills/, which reads both at the pinned release (#976)", () => {
+    const files = skillNames("skills").flatMap((name) =>
+      fs
+        .readdirSync(path.join("skills", name), { recursive: true, encoding: "utf8" })
+        .filter((file) => file.endsWith(".md"))
+        .map((file) => path.join("skills", name, file)),
+    );
+    expect(files).toContain(path.join("skills", "to-queue", "SKILL.md"));
+    for (const file of files) {
+      expect(read(file), file).not.toMatch(/needs slicing/i);
+      expect(read(file), file).not.toMatch(/only make sense merged together/);
+    }
+    for (const name of ["to-queue", "conduct"]) {
+      expect(read(path.join("skills", name, "SKILL.md")), name).toContain("docs/agents/readiness-check.md");
     }
   });
 

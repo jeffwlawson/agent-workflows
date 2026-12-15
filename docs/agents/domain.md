@@ -49,8 +49,8 @@ outside it. Read these before proposing that something is undecided:
   describes it.
 - **`docs/friction.md`** — a dated narrative log of what went wrong. **Append; never rewrite an
   entry to match today.**
-- **`docs/agents/ticket-shape.md`** — the one file in `docs/agents/` that is loop doctrine rather
-  than generated configuration, and is never regenerated.
+- **`docs/agents/`** — mostly generated configuration. The files in it that are loop doctrine, and
+  never regenerated, are named in [`agent-skills.md`](./agent-skills.md).
 
 A new ADR under `docs/adr/` is the right home for a *new* decision. Don't migrate the existing
 prose into one; a decision written in two places is a decision that can disagree with itself.

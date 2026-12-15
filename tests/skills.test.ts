@@ -16,7 +16,7 @@ describe("the skills in this repository", () => {
   const names = skillNames(SKILLS);
 
   it("are found, and skills/evals/ is not one", () => {
-    expect(names).toContain("issues-to-prd");
+    expect(names).toContain("to-queue");
     expect(names).toContain("merge-check");
     expect(names).toContain("conduct");
     expect(names).toContain("sweep-follow-ups");

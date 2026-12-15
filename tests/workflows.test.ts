@@ -7323,7 +7323,7 @@ describe("the adoption doc gives every label a lifecycle, in a column", () => {
    */
   /**
    * **A triaged issue carries one category and one state role** (#609), as
-   * upstream's `/triage` has it. `issues-to-prd`'s triage reference tells a
+   * upstream's `/triage` has it. `to-queue`'s triage reference tells a
    * reader to apply "a category label (`triage-labels.md`)", so the file it
    * points at lists them, in a table row each.
    */

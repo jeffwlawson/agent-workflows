@@ -8,7 +8,7 @@ and `triage-labels.md` would lose everything below its mapping table (`docs/ADOP
 exceptions: loop doctrine, hand-written, never regenerated. The first says when a set is a PRD and
 what a tracking issue holds; the second is the check made before `agent:implement` goes on.
 
-The loop's own skills, `conduct`, `issues-to-prd`, `merge-check` and `sweep-follow-ups`, live in
+The loop's own skills, `conduct`, `merge-check`, `sweep-follow-ups` and `to-queue`, live in
 [`skills/`](../../skills/README.md), outside the package. They read `GLOSSARY.md` and `docs/agents/`
 from the release a repository pins, so a change to how those files describe the PRD shape, briefs
 or blocking is a change to what the skills do once it is released.

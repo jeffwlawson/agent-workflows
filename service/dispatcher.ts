@@ -439,9 +439,10 @@ export const SERVICE_LABEL_SPECS: readonly LabelSpec[] = [
  * (`agent:follow-ups`, `pr-follow-up` and `needs-triage`), since the service
  * answers follow-ups everywhere, and without them `follow-ups:file` files
  * its stubs unlabelled, where the next merge's duplicate check cannot see
- * them; and `agent:allow-protected` (#891), which every agent that pushes
- * reads, so a maintainer finds it in the label list to add. `doctor` still
- * only advises the second half.
+ * them; `agent:allow-protected` (#891), which every agent that pushes
+ * reads, so a maintainer finds it in the label list to add; and
+ * `agent:tracking` (#1030), the marker both implement gates refuse, for the
+ * same reason. `doctor` still only advises the second half.
  */
 export const CONVERGED_LABEL_SPECS: readonly LabelSpec[] = [
   ...SERVICE_LABEL_SPECS,

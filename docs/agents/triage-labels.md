@@ -173,6 +173,22 @@ issue gets unparked.
 gh label create "parked"          --color BFBFBF --description "Adopter-facing; paused while the loop is personal tooling (docs/adr/0001)"
 ```
 
+## `agent:tracking`, the tracking-issue marker
+
+One label of the loop's own, documented here because a person or a skill adds it, as with the
+triage roles, rather than a run. It marks a **tracking issue**: one issue listing several
+separately merged issues and PRDs, in order, so a person or `conduct` can work through them. Its
+rows are links in its body, never sub-issues. A tracking issue is never built itself.
+
+| Label | On | Added by | Means |
+| --- | --- | --- | --- |
+| `agent:tracking` | a tracking issue | a person, or the skill that writes the tracking issue | A list of other issues, worked through in order. Never built itself. |
+
+No run answers it, adds it or takes it off, and adding it starts nothing. **Both implement
+workflows refuse an issue carrying it**, blocked, after the closed-issue check and beside the
+`wayfinder:*` refusal below: the refusal says to add `agent:implement` to the issues it lists
+instead. `init` creates it ([ADOPTING §3](../ADOPTING.md#3-labels)), and `doctor` does not demand it.
+
 ## The `wayfinder:*` planning labels
 
 A third, small vocabulary, written by `/wayfinder` and by hand. These mark **planning artifacts**:

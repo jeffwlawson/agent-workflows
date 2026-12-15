@@ -28,6 +28,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Trigger label | An `agent:*` label that starts a run; it stays on while its run works and comes off in the run's last step. | `agent:in-progress` (retired) | [Trigger labels](#trigger-labels-and-the-order-a-run-ends-in) |
 | Issue shape | What `agent:implement` partitions on: a parent with sub-issues goes to `implement-prd`, anything else to `implement`. | | [The PRD chain](#the-prd-chain) |
 | PRD branch, PRD PR | The one branch every slice of a PRD is built on, and the one pull request from it into the default branch. | a branch or a pull request per slice; a stack | [The PRD chain](#the-prd-chain) |
+| Tracking issue | An issue listing separately merged issues and PRDs in order, its rows linked and never sub-issues; marked `agent:tracking`, and refused by both implement gates. | "epic"; "map" (a `wayfinder:map`); "PRD" | [The PRD chain](#the-prd-chain) |
 | Slice range | A sub-issue's commits on the PRD branch, derived from `Agent-Slice` trailers in its first-parent log. | reading the next slice off which issues are closed | [The PRD chain](#the-prd-chain) |
 | Slice round | An ordinary review round on the PRD PR, scoped to one slice range and its sub-issue's criteria. | | [The PRD chain](#the-prd-chain) |
 | Finishing run, final review | The build run that finds every sub-issue built and runs no model; the full review of the PRD PR it asks for when more than one slice landed. | | [The PRD chain](#the-prd-chain) |
@@ -155,6 +156,13 @@ the parent but once, link-free, on the chain's first run; the final review's sta
 failure comments are the two that carry a link elsewhere, since no sub-issue holds one for them. The
 run after an approval says on the slice's sub-issue which commit was approved and which criteria
 changed. No loop-written text puts an issue's title beside its `#N`: GitHub renders it already.
+
+A **tracking issue** is not a PRD (#1030). It lists several issues and PRDs in order, each merged
+separately with its own pull request, so a person or `conduct` can work through them; its rows are
+links in its body, never sub-issues, since sub-issues would make it a PRD and chain unrelated work
+onto one branch. It is never built itself: it carries the marker `agent:tracking`, and both
+`implement:gate` and `implement-prd:gate` refuse an issue carrying it, blocked, beside the
+`wayfinder:*` refusal, saying to add `agent:implement` to the issues it lists instead.
 
 ### Round headers
 

@@ -1,4 +1,4 @@
-import { ALLOW_PROTECTED_LABEL, MERGE_LABEL, SETUP_CHECK_LABEL } from "./record.js";
+import { ALLOW_PROTECTED_LABEL, MERGE_LABEL, SETUP_CHECK_LABEL, TRACKING_LABEL } from "./record.js";
 
 /**
  * The loop's own labels, and the one definition of them (#823): `init`
@@ -113,6 +113,14 @@ export const ADVISORY_LABELS: Readonly<Record<string, readonly LabelSpec[]>> = {
       name: ALLOW_PROTECTED_LABEL,
       color: "B60205",
       description: "A maintainer lets the agent change .github/workflows, .github/actions or .claude here.",
+    },
+    // A grey marker on a tracking issue (#1030), added by a person or a skill
+    // and answered by no run: both implement gates refuse an issue carrying
+    // it. A repository with no tracking issue is not broken without it.
+    {
+      name: TRACKING_LABEL,
+      color: "6E7781",
+      description: "A list of other issues, worked through in order. Never built itself.",
     },
   ],
   "follow-ups": [

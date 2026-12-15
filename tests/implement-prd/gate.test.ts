@@ -7,7 +7,7 @@ import type { LoopReadingIo, Token } from "../../shared/command-io.js";
 import { COMMANDS } from "../../shared/contract.js";
 import { renderPrdStatus, renderProgressList, spliceProgressList, statusBlock, type ProgressInputs } from "../../shared/progress-list.js";
 import { renderCriteriaGroup, VERDICTS, type CriterionResult } from "../../shared/review-output.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, PRD_STARTED_MARK, PROGRESS_START, sliceApprovedMark, withoutStagedSection } from "../../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, FINAL_REVIEW_MARK, IMPLEMENT_LABEL, PRD_STARTED_MARK, PROGRESS_START, sliceApprovedMark, TRACKING_LABEL, withoutStagedSection } from "../../shared/record.js";
 import { UNAPPROVED_STOP } from "../../shared/staging.js";
 import { sliceRanges } from "../../shared/slice-ranges.js";
 import { fakeGitHub, fakeReader, fakeWriters, type FakeGitHub } from "../engine/fakes.js";
@@ -251,6 +251,29 @@ describe("implement-prd:gate refuses a PRD it should not build", () => {
       refusal("This is a planning issue (`wayfinder:*`), not buildable work. Add `agent:implement` to the issues it produces instead."),
     );
     expect(labels()).toEqual(["wayfinder:map", BLOCKED_LABEL]);
+    expect(decided).toEqual({ proceed: "false" });
+  });
+
+  /** #1030: a tracking issue given sub-issues by mistake reaches this workflow, so it refuses one too. */
+  it("refuses a tracking issue, blocked", async () => {
+    github.issueLabels.set(PARENT, [IMPLEMENT_LABEL, TRACKING_LABEL]);
+
+    await run();
+
+    expect(github.comments[0]?.body).toBe(
+      refusal("This is a tracking issue (`agent:tracking`), not buildable work. Add `agent:implement` to the issues it lists instead."),
+    );
+    expect(labels()).toEqual([TRACKING_LABEL, BLOCKED_LABEL]);
+    expect(decided).toEqual({ proceed: "false" });
+  });
+
+  it("refuses a closed tracking issue as closed, unblocked", async () => {
+    github.issueLabels.set(PARENT, [IMPLEMENT_LABEL, TRACKING_LABEL]);
+
+    await run(INPUTS({ ISSUE_STATE: "closed" }));
+
+    expect(comments()).toEqual([[PARENT, refusal("This issue is closed. Reopen it, then add `agent:implement` again.")]]);
+    expect(labels()).toEqual([TRACKING_LABEL]);
     expect(decided).toEqual({ proceed: "false" });
   });
 

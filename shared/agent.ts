@@ -352,12 +352,19 @@ export const concludingMerge = (chosen: AgentSandbox, repoDir: string, name: str
  *
  * `concludingMerge` refuses its own unfinished copy-out; `update-branch` does
  * not need this. A stopped run's copies saved on its rescue are refused before
- * the next run's agent by `checkResumedRescue`.
+ * the next run's agent by `checkResumedRescue`. `rescue` is that ref: with no
+ * pull request, the refusal names deleting it first, as re-adding the label
+ * would otherwise resume the same copies and stop there (#1017).
  */
 export const checkCopyOut = (
   chosen: AgentSandbox,
   repoDir: string,
-  { since, base, pullRequest }: { readonly since: string; readonly base: string; readonly pullRequest: boolean },
+  {
+    since,
+    base,
+    rescue,
+    pullRequest,
+  }: { readonly since: string; readonly base: string; readonly rescue: string; readonly pullRequest: boolean },
 ): void => {
   if (!("hooks" in chosen)) return;
   const gitPath = execFileSync("git", ["rev-parse", "--git-path", "rebase-apply/applying"], { cwd: repoDir, encoding: "utf8" }).trim();
@@ -383,7 +390,7 @@ export const checkCopyOut = (
         "so nothing was pushed or posted as done. " +
         (pullRequest
           ? `A conflict with \`${base}\` is \`agent:update-branch\`'s to resolve.`
-          : `Add this label again to run it afresh, without merging \`${base}\` in.`),
+          : `Delete the rescue with \`git push origin :${rescue}\`, then add this label again to run it afresh, without merging \`${base}\` in.`),
     );
   }
 };

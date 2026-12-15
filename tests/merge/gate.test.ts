@@ -792,6 +792,19 @@ describe("merge:gate trusts the arm it posted", () => {
     expect(writes()).toEqual(["loop setCommitStatus"]);
   });
 
+  it("asks for a refresh, rather than disarming, where the statuses read after arming return only an older arm on the same commit", async () => {
+    github.comparisons.set(`main...${HEAD}`, "diverged");
+    armed(HEAD, 3);
+    const old = [...(github.statuses.get(HEAD) ?? [])];
+    const read = reads.reader.commitStatuses;
+    reads.reader.commitStatuses = async (sha) => (sha === HEAD ? old : read(sha));
+    await run();
+
+    expect(decided).toEqual({ decision: "behind", head: HEAD });
+    expect(comments().some((c) => c.includes("disarmed"))).toBe(false);
+    expect(labels()).toEqual([MERGE_LABEL, UPDATE_BRANCH_LABEL]);
+  });
+
   it("still disarms where the head moved after it armed and the new head carries no arm, naming the armed commit and who armed it", async () => {
     vi.useFakeTimers();
     try {

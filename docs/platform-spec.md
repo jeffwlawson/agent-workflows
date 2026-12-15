@@ -636,7 +636,7 @@ counted only where its creator is the loop token's account, a narrower set (§4.
 |---|---|---|---|
 | `agent-review` | The review's verdict on the commit. A state of `error` is no verdict. | `review:publish`, from `review`'s `verdict.json`; `error` by `review:conclude`; copied unparsed from the old head on to a clean merge by `update-branch:publish` | `review`, to know what changed since the last verdict |
 | `agent-fix-round` | Beside a verdict, with the same target URL: that verdict started a fix round. | `review:publish`, from `review`'s `verdict.json` | `review`, to count fix rounds since the last verdict; `review:budget`, to count the rounds the budget has spent, on a PRD PR by the round its linked review's header names |
-| `agent-merge` | The arm (ADR 0009): the maintainer's merge decision for the commit, `success`, its description `Armed by @<login> at <time> to merge this commit. Refreshes: <n>.` naming who armed it, when, to the second in UTC (`YYYY-MM-DDTHH:MM:SSZ`), and how many clean refreshes it has survived, as `armDescription` and `readArmDescription` in `shared/record.ts` spell and read it (#589). One #588 wrote, `Armed by @<login> to merge this commit.`, reads as 0 refreshes, made at its status's own creation time. Posted with the loop's token. Read only where its creator is the loop token's account, `LOOP_LOGIN`, and never `github-actions[bot]`, whatever the list in §4.1 holds: any workflow in a pull request's own branch posts as that, and could arm its own push, or forge its count. A head with none, a push since the arm included, is disarmed. Left standing on a withdrawal (§12), and trusted by the gate that posted it while that commit is the head, whatever a later read returns. Never CI: `review:collect-checks` and `merge:gate` leave it out of their checks. | `merge:gate`, on a label added by someone who can write, at the head it was added at, with 0 refreshes; `update-branch:publish`, on a clean merge only, copied with the loop's token from the old head on to the merge commit, its state and target URL as they were, the human and the time kept and the count one higher | `merge:gate`, for whether the head is armed, by whom, and how many refreshes it has survived; `update-branch:publish`, for the arm it carries |
+| `agent-merge` | The arm (ADR 0009): the maintainer's merge decision for the commit, `success`, its description `Armed by @<login> at <time> to merge this commit. Refreshes: <n>.` naming who armed it, when, to the second in UTC (`YYYY-MM-DDTHH:MM:SSZ`), and how many clean refreshes it has survived, as `armDescription` and `readArmDescription` in `shared/record.ts` spell and read it (#589). One #588 wrote, `Armed by @<login> to merge this commit.`, reads as 0 refreshes, made at its status's own creation time. Posted with the loop's token. Read only where its creator is the loop token's account, `LOOP_LOGIN`, and never `github-actions[bot]`, whatever the list in §4.1 holds: any workflow in a pull request's own branch posts as that, and could arm its own push, or forge its count. A head with none, a push since the arm included, is disarmed. Left standing on a withdrawal (§12), and trusted by the gate that posted it while that commit is the head, whatever a later read returns, an older arm on that commit included. Never CI: `review:collect-checks` and `merge:gate` leave it out of their checks. | `merge:gate`, on a label added by someone who can write, at the head it was added at, with 0 refreshes; `update-branch:publish`, on a clean merge only, copied with the loop's token from the old head on to the merge commit, its state and target URL as they were, the human and the time kept and the count one higher | `merge:gate`, for whether the head is armed, by whom, and how many refreshes it has survived; `update-branch:publish`, for the arm it carries |
 
 **Commit trailers.** Read from the PRD branch's first-parent log.
 
@@ -4433,8 +4433,8 @@ Adding `agent:merge` **is** the maintainer's merge decision, for the head it was
 loop only carries it out ([ADR 0009](./adr/0009-agent-merge-executes-the-human-decision.md)).
 `merge:gate` records the decision as the **arm**, an `agent-merge` status on that head (§4.3),
 posted with the loop's token, and decides from the record whether the head merges now.
-`merge:publish` makes the squash merge on that decision alone, guarded on the head the gate
-checked. `merge:conclude` says a run that stopped. Nothing else merges: a pull request no human
+`merge:publish` makes the squash merge on that decision, while `agent:merge` is still on (below),
+guarded on the head the gate checked. `merge:conclude` says a run that stopped. Nothing else merges: a pull request no human
 armed is never merged, and a head that gained any commit since the arm is disarmed rather than
 merged.
 
@@ -4452,8 +4452,9 @@ makes a withdrawn arm live again; that is known and left open.
 
 **A gate trusts the arm it posted** (#1037). GitHub's read of a commit's statuses can lag its
 write, so a gate that posted the arm treats that commit as armed for the rest of its run, while the
-head is still that commit, whether or not a later read returns the arm: no sleep, retry or second
-read. Where the head moves, the arm is read off the new head.
+head is still that commit, whatever a later read returns, no arm or an older arm on the same commit
+alike: the arm it posted is the arm, and the statuses are read for it only where it posted none. No
+sleep, retry or second read. Where the head moves, the arm is read off the new head.
 
 The label is not a run's label. Its lifecycle is **armed until merged or disarmed**: `merge:gate`
 takes it off where it refuses or disarms, `merge:publish` after the merge, and `merge:conclude`
@@ -4641,7 +4642,7 @@ Refuses, arms, or decides the head. It runs no model and needs no checkout. In o
   - **No arm**: the newest `agent-merge` status on the head whose creator is `LOOP_LOGIN`, where it
     is `success`, is the arm, and anything else is none; with `LOOP_LOGIN` `github-actions[bot]`
     no status is an arm at all. The arm this run posted stands on `HEAD_SHA` while it is the head,
-    whether or not the statuses read return it (above). A head with none while `agent:update-branch` is on is a `wait`,
+    whatever the statuses read return, none or an older arm (above). A head with none while `agent:update-branch` is on is a `wait`,
     nothing said and no label taken off: the refresh hands back to the gate when it is done. A
     head with none otherwise is **disarmed**: the comment, `` **`agent:merge` disarmed:** ``,
     naming who armed which commit where the record says (the arm this run posted or read, else the

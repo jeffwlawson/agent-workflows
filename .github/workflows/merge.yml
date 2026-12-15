@@ -15,11 +15,12 @@ name: Agent Merge (reusable)
 #   it **arms** the head the label was added at, an `agent-merge` status posted
 #   with the loop's token; then it waits, bounded, for the head's required
 #   checks and its verdict, and decides: `merge`, `wait`, `behind`, `red`,
-#   `disarmed` or `refused`. On `behind` it has asked for `agent:update-branch`
+#   `disarmed`, `refused` or `withdrawn`, the last where `agent:merge` is off
+#   the live pull request (#1037). On `behind` it has asked for `agent:update-branch`
 #   with the loop's token, whose clean refresh carries the arm and hands back
 #   (#589); a push, on `synchronize`, re-starts it and never arms.
-# - `merge:publish` squash-merges on `merge` alone, guarded on the head the
-#   gate checked, with the loop's token: a merge made with the workflow token
+# - `merge:publish` squash-merges on `merge`, only while `agent:merge` is
+#   still on (#1037), guarded on the head the gate checked, with the loop's token: a merge made with the workflow token
 #   starts no workflow, so neither CI on the base nor the follow-ups would run.
 #   Then it asks for `agent:update-branch` on the next armed pull request into
 #   the same base, the oldest that is behind and not red (#590), as the gate

@@ -71,7 +71,9 @@ export type Decision = "merge" | "wait" | "behind" | "red" | "disarmed" | "refus
  * **A gate trusts the arm it posted** (#1037): once GitHub has accepted it,
  * that commit is armed for the rest of the run while it is still the head,
  * whatever a later read of its statuses returns, since GitHub's read can lag
- * its write.
+ * its write: no arm, or an older arm on the same commit, which would carry
+ * an older refresh count. The statuses are read for the arm only where this
+ * run posted none, or the head has moved.
  *
  * **The queue moves on** where an arm leaves it without a merge (#590): a
  * refusal, a disarm, a withdrawal, and the first gate to say a head is red each ask for the
@@ -142,7 +144,8 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
     // The arm, on a writer's label only, and only on the head it was added
     // at: a live head that moved since is not the commit they decided on.
     let armedAt: Armed | undefined;
-    // The arm this run posted, which a read lagging GitHub's write may not return yet.
+    // The arm this run posted, which a read lagging GitHub's write may not
+    // return yet, or may return behind an older arm on the same commit.
     let posted: Arm | undefined;
     if (arming) {
       const live = await io.github.pullRequest(pr);
@@ -197,7 +200,10 @@ export const gate = async (inputs: Inputs, io: Io): Promise<void> => {
         return;
       }
       const statuses = await io.github.commitStatuses(head);
-      const arm = armOn(statuses, inputs.LOOP_LOGIN) ?? (head === eventHead ? posted : undefined);
+      // While the head is the commit this run armed, the arm it posted is the
+      // arm, whatever the read returns: one lagging GitHub's write may return
+      // none, or an older arm on the same commit.
+      const arm = posted !== undefined && head === eventHead ? posted : armOn(statuses, inputs.LOOP_LOGIN);
       if (arm === undefined) {
         // A refresh is working on the pull request (#589): its own push starts
         // a gate before its carry of the arm may have landed, and its

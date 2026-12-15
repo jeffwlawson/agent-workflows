@@ -3684,7 +3684,7 @@ describe("the worker's merge job", () => {
     expect(s.env("merge:conclude")["GH_TOKEN"]).toBe("write-token-3");
   });
 
-  it.each(["wait", "behind", "red", "disarmed", "refused"])("does not publish on %s, and holds no push token", async (decision) => {
+  it.each(["wait", "behind", "red", "disarmed", "refused", "withdrawn"])("does not publish on %s, and holds no push token", async (decision) => {
     const s = setup(decided(decision));
     await runJob(MERGE_JOB, s.edges);
 

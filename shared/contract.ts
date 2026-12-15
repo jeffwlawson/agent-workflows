@@ -1192,7 +1192,8 @@ const MERGE_PUBLISH = {
  *   arm (#1037): read off the live pull request before the arm and at every
  *   poll, a label found off is `withdrawn`, with nothing written on the pull
  *   request and the arm left standing. A gate treats the arm it posted as
- *   standing while the head is that commit, whatever a later read returns.
+ *   standing while the head is that commit, whatever a later read returns,
+ *   none or an older arm on that commit.
  *   A refusal, a disarm, a withdrawal or the first red of a head asks for the
  *   next armed pull request's refresh, as `merge:publish` does after a merge
  *   (#590).

@@ -82,7 +82,7 @@ export interface NextRefresh {
 
 /**
  * **The queue drains one pull request at a time** (#590). Where an armed pull
- * request leaves the queue, merged, disarmed, red or refused, the next one
+ * request leaves the queue, merged, disarmed, red, refused or withdrawn, the next one
  * into the same base is refreshed: of the other open pull requests into
  * `base` carrying `agent:merge`, the one whose arm is oldest that is behind
  * its base, not red, and has no trigger label on. It gets

@@ -44,6 +44,8 @@ are what fail when one is skipped.
   live here.
 - **Filing an issue that describes work**: file it `needs-triage` with its category and no brief,
   unless it came out of triage or grilling with me: [*Create an issue*](./docs/agents/issue-tracker.md#conventions).
+- **Before adding `agent:implement`** to an issue or PRD, run the readiness check, and add the
+  label only on my word: [*The readiness check*](./docs/agents/readiness-check.md).
 - **Triaging, writing a brief, or editing `docs/agents/` or `skills/`**:
   [*Agent skills*](./docs/agents/agent-skills.md).
 

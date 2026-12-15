@@ -29,10 +29,12 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Issue shape | What `agent:implement` partitions on: a parent with sub-issues goes to `implement-prd`, anything else to `implement`. | | [The PRD chain](#the-prd-chain) |
 | PRD branch, PRD PR | The one branch every slice of a PRD is built on, and the one pull request from it into the default branch. | a branch or a pull request per slice; a stack | [The PRD chain](#the-prd-chain) |
 | Tracking issue | An issue listing separately merged issues and PRDs in order, its rows linked and never sub-issues; marked `agent:tracking`, and refused by both implement gates. | "epic"; "map" (a `wayfinder:map`); "PRD" | [The PRD chain](#the-prd-chain) |
+| Queue | The ordered set of issues and PRDs to build; a tracking issue is where it is written down, and blocked-by links hold its order. | | [The PRD chain](#the-prd-chain) |
+| Readiness check | The check made before `agent:implement` goes on an issue: the first matching row gives one verdict and the next step to run ([docs/agents/readiness-check.md](./docs/agents/readiness-check.md)). | "gate" (a workflow's first job, such as `implement:gate`, which never looks for a brief) | [The PRD chain](#the-prd-chain) |
 | Slice range | A sub-issue's commits on the PRD branch, derived from `Agent-Slice` trailers in its first-parent log. | reading the next slice off which issues are closed | [The PRD chain](#the-prd-chain) |
 | Slice round | An ordinary review round on the PRD PR, scoped to one slice range and its sub-issue's criteria. | | [The PRD chain](#the-prd-chain) |
 | Finishing run, final review | The build run that finds every sub-issue built and runs no model; the full review of the PRD PR it asks for when more than one slice landed. | | [The PRD chain](#the-prd-chain) |
-| Progress list | The PRD PR body's table of each sub-issue's state, re-rendered from live state; it carries the final review's mark. | | [The PRD chain](#the-prd-chain), [the pull request body](#the-pull-request-body) |
+| Progress list | The PRD PR body's table of each sub-issue's state, re-rendered from live state, which carries the final review's mark; and a tracking issue's list of its rows, each with its stage, what it waits on and its next step. | | [The PRD chain](#the-prd-chain), [the pull request body](#the-pull-request-body) |
 | Round header | The line opening every top-level review and fix comment, numbered off the pull request's own record. | | [Round headers](#round-headers) |
 | Advance, park | Review's `advance` job re-adds `agent:implement` to the parent when a slice round ends on an approval, and otherwise parks the chain with a comment naming the ways on. | | [The advance, and parking the chain](#the-advance-and-parking-the-chain) |
 | Fix-round budget | `AGENT_MAX_FIX_ROUNDS`, default 3: the automatic fix rounds a pull request (or one round of a PRD PR) may spend, counted from `agent-fix-round` statuses. | `auto-fix` (removed); a marker label | [The fix-round budget and the early stop](#the-fix-round-budget-and-the-early-stop) |
@@ -163,6 +165,12 @@ links in its body, never sub-issues, since sub-issues would make it a PRD and ch
 onto one branch. It is never built itself: it carries the marker `agent:tracking`, and both
 `implement:gate` and `implement-prd:gate` refuse an issue carrying it, blocked, beside the
 `wayfinder:*` refusal, saying to add `agent:implement` to the issues it lists instead.
+
+The issues and PRDs waiting to be built, in order, are the **queue**; a tracking issue writes it
+down, and its blocked-by links hold the order. Whether a set is one PRD or separate issues, and what
+a tracking issue holds, is [`ticket-shape.md`](./docs/agents/ticket-shape.md#when-a-set-is-a-prd);
+the check each issue passes before `agent:implement` goes on is the **readiness check**
+([`readiness-check.md`](./docs/agents/readiness-check.md)), not a workflow's gate.
 
 ### Round headers
 

@@ -178,6 +178,12 @@ stale. **Only note it in the brief** when the overlap is just wording in a share
 issues editing different lines of the same prompt: the second one's `update-branch` resolves that,
 and a needless block only delays it.
 
+**Block too when two changes owe the same paid check**, and merging one voids the other's result.
+Two review-prompt changes each owe a golden-PR comparison ([`evals/README.md`](../../evals/README.md)),
+and once one merges, the other's comparison was run against a prompt that is no longer `main`'s.
+So one is blocked on the other, even where their files never meet; the rules below decide which
+goes first. Grilling and briefing may run ahead of the order: only the build and its check wait.
+
 Where a block is owed, decide its direction with these, in order, stopping at the first that
 decides it:
 

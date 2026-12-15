@@ -4,8 +4,9 @@ Per-repo config for the `mattpocock/skills` engineering skills lives in `docs/ag
 files below were **generated** by `/setup-matt-pocock-skills` and then hand-extended — edit them
 directly, and do not re-run the skill to change one: it rewrites each file with its own defaults,
 and `triage-labels.md` would lose everything below its mapping table (`docs/ADOPTING.md` §4).
-[`ticket-shape.md`](./ticket-shape.md) is the exception: loop doctrine, hand-written,
-never regenerated.
+[`ticket-shape.md`](./ticket-shape.md) and [`readiness-check.md`](./readiness-check.md) are the
+exceptions: loop doctrine, hand-written, never regenerated. The first says when a set is a PRD and
+what a tracking issue holds; the second is the check made before `agent:implement` goes on.
 
 The loop's own skills, `conduct`, `issues-to-prd`, `merge-check` and `sweep-follow-ups`, live in
 [`skills/`](../../skills/README.md), outside the package. They read `GLOSSARY.md` and `docs/agents/`

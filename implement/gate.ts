@@ -6,7 +6,7 @@ import type { LoopReadingIo } from "../shared/command-io.js";
 import type { COMMANDS } from "../shared/contract.js";
 import type { InputValues } from "../shared/env.js";
 import { loopAccounts, type LoopAccounts } from "../shared/loop-accounts.js";
-import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, closingReference, IMPLEMENT_LABEL, issueBranch, issueStagedRef } from "../shared/record.js";
+import { ALLOW_PROTECTED_LABEL, BLOCKED_LABEL, closingReference, IMPLEMENT_LABEL, issueBranch, issueStagedRef, TRACKING_LABEL } from "../shared/record.js";
 import { stagedApproval, stopParts } from "../shared/staging.js";
 
 type Declared = (typeof COMMANDS)["implement:gate"];
@@ -163,8 +163,8 @@ interface Refusal {
  *
  * Then the rest of the shape, ahead of the open-PR read: an issue that must
  * never be implemented should not be handed "close that PR, then add the
- * label again", a remedy that leads straight back to a refusal. `wayfinder:*` ahead of the hierarchy, since a
- * planning ticket is refused whatever shape it has.
+ * label again", a remedy that leads straight back to a refusal. `wayfinder:*` and `agent:tracking` ahead of the
+ * hierarchy, since a planning ticket or a tracking issue is refused whatever shape it has.
  *
  * **A failed shape query fails the run**, deliberately, where every other
  * read here proceeds on a blip: "no answer" read as "standalone" is exactly
@@ -194,6 +194,13 @@ const preflight = async (
     return {
       kind: "refuse",
       sentence: `This is a planning issue (\`wayfinder:*\`), not buildable work. Add \`${IMPLEMENT_LABEL}\` to the issues it produces instead.`,
+      blocked: true,
+    };
+  }
+  if (shape.labels.includes(TRACKING_LABEL)) {
+    return {
+      kind: "refuse",
+      sentence: `This is a tracking issue (\`${TRACKING_LABEL}\`), not buildable work. Add \`${IMPLEMENT_LABEL}\` to the issues it lists instead.`,
       blocked: true,
     };
   }

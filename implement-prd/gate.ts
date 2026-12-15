@@ -15,6 +15,7 @@ import {
   prdStagedRef,
   prdBranchStem,
   sliceApprovedMark,
+  TRACKING_LABEL,
   VERDICT_CONTEXT,
 } from "../shared/record.js";
 import { readCriteriaChanges } from "../shared/review-output.js";
@@ -216,6 +217,14 @@ const preflight = async (parent: number, inputs: Inputs, io: Io): Promise<Ruling
     return {
       kind: "refuse",
       sentence: `This is a planning issue (\`wayfinder:*\`), not buildable work. Add \`${IMPLEMENT_LABEL}\` to the issues it produces instead.`,
+      blocked: true,
+    };
+  }
+  // A tracking issue given sub-issues by mistake reaches this workflow too.
+  if (shape.labels.includes(TRACKING_LABEL)) {
+    return {
+      kind: "refuse",
+      sentence: `This is a tracking issue (\`${TRACKING_LABEL}\`), not buildable work. Add \`${IMPLEMENT_LABEL}\` to the issues it lists instead.`,
       blocked: true,
     };
   }

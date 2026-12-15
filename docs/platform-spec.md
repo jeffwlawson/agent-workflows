@@ -444,6 +444,11 @@ works; for `agent:merge`, the maintainer's merge decision, armed until merged or
 [ADOPTING §3](./ADOPTING.md#3-labels)'s, and the build reads that table. A label is
 record: an orchestrator that answers one ***must*** give it that meaning.
 
+`agent:tracking` is a marker on a tracking issue (#1030), which lists other issues and is never
+built: no run answers it, adds it or takes it off. `implement:gate` and `implement-prd:gate`
+***must*** refuse an issue carrying it, blocked, after the closed-issue refusal and before the
+hierarchy and blocker refusals.
+
 `agent:allow-protected` is a maintainer's permission rather than a run's label (#891): no run
 answers it, and none adds it. An orchestrator ***must*** read it at the gate, out of the agent's
 reach, and hand it to publish as `ALLOW_PROTECTED`: on the issue for `implement`, on the sub-issue a
@@ -894,7 +899,8 @@ runs no model and needs no checkout. In order:
   included. A query that fails, or answers with no issue, fails the command: "no answer" is never
   read as "no sub-issues".
 - **The refusals**, in this order, each with its own sentence: an `ISSUE_STATE` that is not `open`;
-  a `wayfinder:*` label, blocked; a parent, blocked; open issues it is blocked by, blocked, one
+  a `wayfinder:*` label, blocked; an `agent:tracking` label, blocked; a parent, blocked; open
+  issues it is blocked by, blocked, one
   sentence for one and another for several; an open pull request whose body closes the issue
   (`Closes`, `Fixes` or `Resolves`, any case, then `#<n>`), not blocked. A failed read of the
   blockers is none; a failed read of the pull requests fails the command.
@@ -946,7 +952,7 @@ reads either as undecided, an empty `refused`.
 
 #### What it reads from the record
 
-- The issue's parent, sub-issue count and labels, for `wayfinder:*`.
+- The issue's parent, sub-issue count and labels, for `wayfinder:*` and `agent:tracking`.
 - The issues it is blocked by, and whether each is open.
 - The open pull requests' bodies, for one that closes the issue.
 - The tip of `agent/issue-<n>-<slug>` (§4.3), or that there is none.
@@ -1562,7 +1568,8 @@ out and before the agent's job. It runs no model and needs no checkout. In order
   deferred: nothing is written to the record, a closed issue included. A query that fails fails
   the command.
 - **The shape's refusals**, each with its own sentence: an `ISSUE_STATE` that is not `open`; a
-  `wayfinder:*` label, blocked; a parent, blocked; more than 100 sub-issues, blocked.
+  `wayfinder:*` label, blocked; an `agent:tracking` label, blocked; a parent, blocked; more than
+  100 sub-issues, blocked.
 - **The sub-issues**, read once, in the list's order, every page. A list shorter than the count
   fails the command, so a short read is never a chain whose slices all landed.
 - **The PRD branch**, found by its stem (§4.3). More than one fails the command, naming each; none
@@ -1644,7 +1651,8 @@ them has to start a run. A refusal or a deferral is a decision, and the command 
 
 #### What it reads from the record
 
-- The parent's parent, sub-issue count and labels, for `wayfinder:*`, and its sub-issues in order.
+- The parent's parent, sub-issue count and labels, for `wayfinder:*` and `agent:tracking`, and its
+  sub-issues in order.
 - `agent/prd-<parent>-` branches (§4.3), and the `Agent-Slice` trailers on the PRD branch.
 - The open pull requests into the PRD branch and from it, and the PRD PR's labels, draft state and
   body, for `agent:final-review requested` (§4.3).

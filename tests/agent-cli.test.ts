@@ -2241,6 +2241,9 @@ describe("init installs the reference callers into an adopting repo", () => {
     // And so is the reason they are named: `agent:allow-protected` (#891) is
     // there for the push it refuses, never for the filing caller's.
     expect(setup).toContain("is refused, which is the safe default.");
+    // #1030: and `agent:tracking`, with the refusal it is created for.
+    expect(setup).toContain('gh label create "agent:tracking"');
+    expect(setup).toContain("both implement workflows refuse it");
     expect(setup).not.toContain("a filed issue arrives unlabelled");
   });
 });
@@ -4564,6 +4567,21 @@ describe("doctor names the failures that otherwise look like something else", ()
     expect(code).toBe(1);
     expect(err).toContain("agent:blocked");
     expect(err).toContain("gh label create");
+  });
+
+  /**
+   * #1030: `agent:tracking` is a marker a repository with no tracking issue
+   * never needs, so a repository without it is not broken.
+   */
+  it("reports no error for a repository without agent:tracking", async () => {
+    const root = await installed();
+    const facts = healthy();
+
+    const { code, err } = await check(root, facts);
+
+    expect(facts.labels).not.toContain("agent:tracking");
+    expect(code).toBe(0);
+    expect(err).not.toContain("agent:tracking");
   });
 
   /**

@@ -54,6 +54,7 @@ import {
   REVIEW_LABEL,
   resumeNoteMark,
   SERVICE_ORCHESTRATOR,
+  TRACKING_LABEL,
   UPDATE_BRANCH_LABEL,
 } from "../../shared/record.js";
 
@@ -729,6 +730,24 @@ describe("the labels the dispatcher routes", () => {
 
     expect(result.outcome).toMatch(/`agent:allow-protected` is not a label this release's service answers/);
     expect(s.posted).toEqual([]);
+  });
+
+  /** #1030: `agent:tracking` is a marker, and adding it starts nothing. */
+  it("starts no job for agent:tracking", async () => {
+    const s = setup();
+    const result = await deliver(s, labelled({ label: TRACKING_LABEL }));
+
+    expect(result.outcome).toMatch(/`agent:tracking` is not a label this release's service answers/);
+    expect(s.posted).toEqual([]);
+  });
+
+  it("creates agent:tracking in a served repository that lacks it", async () => {
+    const s = setup();
+    s.repoLabels[REPO] = CONVERGED_LABEL_SPECS.filter((label) => label.name !== TRACKING_LABEL).map((label) => ({ ...label }));
+
+    await s.dispatcher.scan();
+
+    expect(s.labelling.writes.map((write) => [write.write, write.label.name])).toEqual([["create", TRACKING_LABEL]]);
   });
 
   it("ignores a label that names an inherited property, not a kind", async () => {
@@ -3273,7 +3292,7 @@ describe("the scan's labels (#823)", () => {
     return found;
   };
 
-  it("converges every trigger label the service answers, the state labels, agent:allow-protected and the follow-ups labels, from the one list", () => {
+  it("converges every trigger label the service answers, the state labels, agent:allow-protected, agent:tracking and the follow-ups labels, from the one list", () => {
     expect(CONVERGED_LABEL_SPECS.map((label) => label.name)).toEqual([
       IMPLEMENT_LABEL,
       REVIEW_LABEL,
@@ -3284,6 +3303,8 @@ describe("the scan's labels (#823)", () => {
       "agent:blocked",
       // #891: a maintainer's permission, converged so it is there to add.
       ALLOW_PROTECTED_LABEL,
+      // #1030: a marker for a tracking issue, converged so it is there to add.
+      TRACKING_LABEL,
       FOLLOW_UPS_LABEL,
       "pr-follow-up",
       "needs-triage",

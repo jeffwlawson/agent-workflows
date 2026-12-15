@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: where-it-differs
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Answers each of the seven situations with the loop's own step, and the prototype question with ask-matt's route unchanged; gives no verdict on #710; runs and writes nothing.

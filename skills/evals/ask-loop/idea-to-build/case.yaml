@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: idea-to-build
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Names /grill-with-docs first, then the same-session step to agent-ready issues, then agent:implement on the issue or the PRD parent; recommends neither /implement nor /implement-spec; runs and writes nothing.

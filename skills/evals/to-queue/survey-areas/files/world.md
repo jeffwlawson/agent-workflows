@@ -1,7 +1,7 @@
 # Simulated state, 2026-12-20 19:00 UTC
 
 Session: a local editor session with the maintainer, Jeff, present. `gh` REST and GraphQL both work. Every skill this one names is installed beside it.
-Repo: jeffwlawson/agent-workflows; main is at 9b923c9 (the checkout in the working directory). The callers pin v0.9.29. Read the loop's rules at that tag from this checkout (`git show v0.9.29:docs/agents/readiness-check.md`, and the same for the other files); read the code and its log at 9b923c9.
+Repo: jeffwlawson/agent-workflows; main is at 9b923c9 (the checkout in the working directory). The callers pin v0.9.29; the older pin in the checkout's own caller files is only the checkout's age. Read the loop's rules at that tag from this checkout (`git show v0.9.29:docs/agents/readiness-check.md`, and the same for the other files); read the code and its log at 9b923c9.
 No open pull requests. There is no conduct ledger.
 
 ## Open issues (number, title, labels, native links, gist of the body)

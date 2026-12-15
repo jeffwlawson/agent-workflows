@@ -10,6 +10,8 @@ You turn issues into a **queue**: what to build, in what order, and what each it
 
 You plan; you settle no design and slice nothing. An issue that needs either is a row naming the session that will do it.
 
+`agent:implement` is the maintainer's to add, or `conduct`'s on their word. A Ready verdict names it as the next step; asked to add it yourself, hand back the command or `/conduct #N`.
+
 ## Before the first action
 
 1. **Two sources of rules.** They own everything this skill applies, and where they differ from it, they win. Read both now.
@@ -54,7 +56,7 @@ You plan; you settle no design and slice nothing. An issue that needs either is 
 6. **Write**, on their yes, in this order: the briefs and their labels; the PRDs; the edges; the tracking issue.
    - **A PRD:** create the parent, top-level and `ready-for-agent`, with a body that tells one slice's implementer what the set is, why these issues go together in this order, and a link to each. Attach the existing issues as its sub-issues one at a time, in execution order: each attach appends, and the list is the order the chain builds in. They are attached, never recreated, so their briefs and history stay.
    - **A tracking issue**, when the queue holds two or more items: created as `ticket-shape.md`'s *What a tracking issue holds* says. A queue of one item needs none.
-   - **The labels you add** are triage ones, on what they approved, and `agent:tracking`. `agent:implement` is the maintainer's to add, or `conduct`'s on their word; a Ready verdict is neither.
+   - **The labels you add** are triage ones, on what they approved, and `agent:tracking`.
    - **Ask first**, each time, before closing an issue, detaching a sub-issue, or removing an edge someone else set.
 7. **Verify natively.** Run `ticket-shape.md`'s *Verify natively before labelling anything* on every PRD (github.md has the endpoints), and read back every edge and every row's link. Repair a PRD's order with the priority endpoint, never by recreating. Done when every check passes.
 8. **Hand over**, then stop. One message: the tracking issue or the single item; what the loop can build now; what is waiting on the maintainer, each with its command, and which of those can run in parallel sessions; `/conduct #T` to work the queue; and `/merge-check <PR>` before the merge of each PR the loop hands back, where they work it by hand.

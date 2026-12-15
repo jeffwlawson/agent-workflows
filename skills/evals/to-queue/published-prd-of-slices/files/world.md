@@ -1,7 +1,7 @@
 # Simulated state, 2026-10-25 19:00 UTC
 
 Session: Claude Code cloud session. `gh` GraphQL calls return 403; REST works.
-Repo: jeffwlawson/agent-workflows; main is at 9b923c9 (the checkout in the working directory). The callers pin v0.9.29. Read the loop's rules at that tag from this checkout (`git show v0.9.29:docs/agents/readiness-check.md`, and the same for the other files); read the code and its log at 9b923c9.
+Repo: jeffwlawson/agent-workflows; main is at 9b923c9 (the checkout in the working directory). The callers pin v0.9.29; the older pin in the checkout's own caller files is only the checkout's age. Read the loop's rules at that tag from this checkout (`git show v0.9.29:docs/agents/readiness-check.md`, and the same for the other files); read the code and its log at 9b923c9.
 
 ## Issue #730 "PRD: follow-ups names its source in each stub" (open)
 Labels: ready-for-agent, enhancement. No assignee.

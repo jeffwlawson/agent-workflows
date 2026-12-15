@@ -339,7 +339,7 @@ const failureComment = (inputs: Inputs, reason: string, retry: string): string =
 
 /**
  * The trigger label comes off however the run ends (#236), so it never
- * outlives the run, except where the plan's usage limit stopped it (#635),
+ * outlives the run, except where the plan's usage limit stopped it on the service (#635),
  * which keeps it on so the run resumes.
  */
 const removeTrigger = (pr: number, workflow: Writer): Promise<boolean> =>

@@ -122,8 +122,8 @@ describe("docs/agents/domain.md describes the glossary", () => {
  * This repository bridged the rename (#959) with `CONTEXT.md` a link to
  * `GLOSSARY.md`, while the last release it runs (ADR 0010) still read the old
  * name. Once its callers' pin and the box moved to a release that reads
- * `GLOSSARY.md`, nothing read the link, so #983 deleted it: a `CONTEXT.md`
- * back at the root is one `doctor` reports.
+ * `GLOSSARY.md`, nothing read the link, so #983 deleted it, and the test
+ * below fails if a `CONTEXT.md` comes back.
  */
 describe("the domain model's cutover", () => {
   it("has GLOSSARY.md as a file and no CONTEXT.md", () => {

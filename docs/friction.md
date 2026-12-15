@@ -2512,3 +2512,42 @@ it runs in, and the tests that held each step's shape held each step alone. The 
 `tests/workflows.test.ts` holds the job: the package runs in one of three forms and no other, and
 in a job that installs it early, every step runs from that install. The habit: a step moved into a
 job changes what the steps beside it can find, and the job is what the test has to read.
+
+## 2026-12-10: three prompt-touching PRs under #979, and the three seams that slipped
+
+Conducting #979 (#960/#994, #932/#995, #341/#996) landed three prompt-touching changes in a row,
+and every friction point sat in a seam around the loop rather than in the agents' code.
+
+First, `skills/conduct/scripts/snapshot` died on #995 with `/usr/bin/jq: Argument list too long`.
+`get()` already caches every REST body under `$cache/$key.json`, then reads it back into a shell
+variable and hands `$pull`, `$status` and `$runs` to `jq` as `--argjson` argv arguments. After
+several rounds and edits, `check-runs?per_page=100` crossed Linux's 128 KB `MAX_ARG_STRLEN`, which
+broke both `snapshot` and `wait-until`. The fix is `--slurpfile` against the cache files already on
+disk, for all three payloads, with a >128 KB payload in `tests/conduct-scripts.test.ts`.
+
+Second, `#995` passed three loop reviews and still reached pre-merge check with three escapes: two
+stale lines in `docs/platform-spec.md`'s own `fix` section (`AGENT_LOOP_LOGINS` still saying it
+was read only for the staged-change marker, and a `Service orchestrator:` bullet saying "No run
+link" 46 lines under the sentence that wired `RUN_URL`), plus two missing tests (`fix.yml`'s
+optional `RUN_URL` wiring and a direct unit test for `githubReader.pullRequestFeedback`). The doc
+misses repeat the 2026-09-27 lesson: the reviewer grepped for phrases it expected ("posts its
+refusal", "open or resolved") and missed sibling claims in the section it was already editing. The
+missing tests were mechanical gaps in the guards: `tests/platform-spec.test.ts` checks only required
+inputs, skipping optional `RUN_URL`, and `tests/engine/writes.test.ts` has no exhaustiveness check
+over `GitHubReader` (an audit turned up `labellers` still untested beside it).
+
+Third, every PR in the batch hit the `Eval-Waiver:` hand-off, because each changed a prompt no
+existing eval case measured, and `#932`'s new rule in `fix/prompt.md` (a scope-limiting maintainer
+comment overrides minor findings) turned out to collide with an existing golden case:
+`evals/fix/minor-finding-and-direction` (PR #732) ends its maintainer comment with "Keep everything
+else. The loop's review is clean; this is only about making the controls trustworthy" while grader
+01 requires fixing `fu-0b4e2f81` outside them. Finally, on `#995`'s re-review (`ba9ed1ec`), GitHub
+refused `review:publish` and `review/publish.ts` threw `NOT_POSTED` without `error.cause`'s
+message, while service `review:conclude` carries no run link, leaving `agent:blocked` with nothing
+actionable on the PR.
+
+The habits: never put API payloads on `argv` when they are already on disk; check mechanical
+exhaustiveness (`GitHubReader` methods, reusable `RUN_URL` wiring) in tests rather than review
+prose; read a modified `docs/platform-spec.md` command section end to end rather than grepping for
+yesterday's wording; and when a prompt rule changes, check existing golden cases for instructions
+that now contradict it.

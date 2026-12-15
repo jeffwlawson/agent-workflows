@@ -67,6 +67,12 @@ recovery it prints can run from, and so that what it holds (a credential, a rest
   unset stderr is the whole report.
 - **Pass a variable to a subprocess as `execFileSync` argv**, never inside a shell string. A git
   ref may legally contain `` ` ``, `$()`, `;`, `|` and `&`.
+- **Read every row and bullet of a modified command's section in `docs/platform-spec.md`.** When a
+  change alters a runner's or command's inputs, reads, writes, or orchestrator wiring, read its
+  entire section end to end — every `Inputs` and `Outputs` row, its *What it reads from the record*
+  list, and every bullet of its `Actions orchestrator:` and `Service orchestrator:` blocks — and
+  verify each claim against the new behaviour. Phrase searches alone miss sibling claims written in
+  different words.
 
 ## Tests
 

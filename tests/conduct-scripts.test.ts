@@ -174,3 +174,51 @@ describe("wait-until", () => {
     expect(lines).toHaveLength(1);
   });
 });
+
+describe("snapshot, on a large or malformed body", () => {
+  /** A JSON body over 150 KB: more than Linux allows in one command-line argument. */
+  const filler = "x".repeat(160 * 1024);
+
+  it("prints the full line when the check-runs body is over 150 KB", () => {
+    const runs = Array.from({ length: 900 }, (_, i) => ({ status: "completed", conclusion: i % 3 === 0 ? "failure" : "success", output: { text: "y".repeat(200) } }));
+    serve(`commits/${HEAD}/check-runs?per_page=100`, { check_runs: [...runs, { status: "queued", conclusion: null }] });
+    expect(fs.statSync(path.join(dir, "fake", `commits_${HEAD}_check-runs_per_page_100`)).size).toBeGreaterThan(150 * 1024);
+    const { status, lines } = run("snapshot", ["801"]);
+    expect(status).toBe(0);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({ n: 801, head: HEAD, checks: { ok: 600, failed: 300, pending: 1 } });
+  });
+
+  it("prints the full line when the pull body is over 150 KB", () => {
+    serve("pulls/801", { draft: false, head: { sha: HEAD }, mergeable_state: "clean", body: filler });
+    const { status, lines } = run("snapshot", ["801"]);
+    expect(status).toBe(0);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({ n: 801, head: HEAD, mergeable: "clean", checks: { ok: 1, failed: 1, pending: 1 } });
+  });
+
+  it("prints the full line when the combined-status body is over 150 KB", () => {
+    const review = { context: "agent-review", target_url: "https://example.com/review", state: "success", description: "Approval recommended" };
+    serve(`commits/${HEAD}/status`, { statuses: [review], filler });
+    const { status, lines } = run("snapshot", ["801"]);
+    expect(status).toBe(0);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({ n: 801, verdict: { state: "success" }, checks: { ok: 1, failed: 1, pending: 1 } });
+  });
+
+  it("names an item whose line it cannot build, exits non-zero, and still prints the others", () => {
+    serve(`commits/${HEAD}/check-runs?per_page=100`, { total_count: 0 });
+    const { status, stderr, lines, calls } = run("snapshot", ["801", "790"]);
+    expect(status).not.toBe(0);
+    expect(stderr).toContain("801");
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({ n: 790 });
+    expect(calls).toEqual([LISTING, "pulls/801", `commits/${HEAD}/status`, `commits/${HEAD}/check-runs?per_page=100`]);
+  });
+
+  it("makes wait-until count a poll with an item missing as failed, not a match on the next item", () => {
+    serve(`commits/${HEAD}/check-runs?per_page=100`, { total_count: 0 });
+    const { status, lines } = run("wait-until", ["0", ".[0].n == 790", "801", "790"], { EVERY: "1" });
+    expect(status).toBe(1);
+    expect(lines.some((line) => line.startsWith("MATCH"))).toBe(false);
+    expect(lines).toContainEqual(expect.stringMatching(/poll failed \(1 in a row\)$/));
+    expect(lines.at(-1)).toMatch(/^TIMEOUT /);
+  });
+});

@@ -185,7 +185,7 @@ try {
 
   // Before any outcome is written (#1003): a copy-out that lost the agent's
   // commits would otherwise post them as addressed, with nothing pushed.
-  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF, pullRequest: true });
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: INPUTS.BASE_REF, rescue: RESCUE_REF, pullRequest: true });
 
   const outcomes = filterOutcomes(result.output.threadOutcomes, feedback.threadIds);
   writeJson("thread_outcomes.json", outcomes);

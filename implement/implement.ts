@@ -109,7 +109,7 @@ try {
 
   // Before anything reads the commits (#1003): a copy-out out of the sandbox
   // that lost them, or replayed a merge of the base as copies, fails the run.
-  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, pullRequest: false });
+  checkCopyOut(SANDBOX, process.cwd(), { since: before, base: BASE_REF, rescue: RESCUE_REF, pullRequest: false });
 
   // Before the commit count, and whatever it finds: an agent that says the
   // issue no longer matches the code has said no pull request should open.

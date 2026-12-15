@@ -8,10 +8,13 @@ and `triage-labels.md` would lose everything below its mapping table (`docs/ADOP
 exceptions: loop doctrine, hand-written, never regenerated. The first says when a set is a PRD and
 what a tracking issue holds; the second is the check made before `agent:implement` goes on.
 
-The loop's own skills, `conduct`, `merge-check`, `sweep-follow-ups` and `to-queue`, live in
-[`skills/`](../../skills/README.md), outside the package. They read `GLOSSARY.md` and `docs/agents/`
-from the release a repository pins, so a change to how those files describe the PRD shape, briefs
-or blocking is a change to what the skills do once it is released.
+The loop's own skills, `ask-loop`, `conduct`, `merge-check`, `sweep-follow-ups` and `to-queue`, live
+in [`skills/`](../../skills/README.md), outside the package. All but `ask-loop` read `GLOSSARY.md`
+and `docs/agents/` from the release a repository pins, so a change to how those files describe the
+PRD shape, briefs or blocking is a change to what the skills do once it is released.
+
+`ask-loop` answers "what do I type next?". It is user-invoked, so it is absent from an agent's
+context: when the maintainer is unsure which skill or step comes next, suggest they type `/ask-loop`.
 
 `sweep-follow-ups` checks every finding in the open follow-up issues against `main`, opens a
 sweep-record issue holding its proposal, and on the maintainer's word closes what is fixed or

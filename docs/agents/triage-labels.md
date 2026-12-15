@@ -30,15 +30,16 @@ Beside them, upstream's `/triage` gives an issue a **category** role, also at it
 
 A triaged issue carries exactly one category role and one state role. `wontfix`, `bug` and
 `enhancement` are GitHub's stock labels. The category goes on when the issue is filed, beside
-`needs-triage` ([*Create an issue*](./issue-tracker.md#conventions)), because it picks the first
-skill:
+`needs-triage` ([*Create an issue*](./issue-tracker.md#conventions)), and `/triage` corrects one that
+was wrong at filing. It describes the issue, and does not pick the skill that comes first:
 
-| Category | First skill | Why |
-|---|---|---|
-| `bug` | `/triage` | Its verify step reproduces the report before anything is briefed. |
-| `enhancement` | `/grill-with-docs` | A design question is settled by grilling it with the maintainer, then briefed. |
-
-`/triage` corrects a category that was wrong at filing.
+- **An issue that exists** goes by what it still needs: [the readiness check](./readiness-check.md)
+  names its next step.
+- **Unsure where to start**: the maintainer types `/ask-loop`.
+- **A grilling ends with its issue agent-ready, in the same session**, while its decisions are still
+  in context: `/triage #N` for an issue that exists, `/to-tickets` for a new one, `/to-spec` then
+  `/to-tickets` for a build too big for one pull request. A grilled issue is never left
+  `needs-triage`.
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label
 string from these tables. Every label in them exists in this repo's tracker.

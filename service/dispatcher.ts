@@ -231,7 +231,7 @@ export interface DispatcherEdges {
   readonly version: string;
   /**
    * How many times a scan's job for an item's label that stays on across
-   * scans may start, at its first token request (#600), before the scan
+   * scans may start, at its first token request (#600), or at its ended notice where it asked for none (#948), before the scan
    * leaves the item for a person (#596). At least `1`.
    */
   readonly scanLimit: number;
@@ -610,7 +610,7 @@ interface Dispatched {
   readonly order: number;
   /**
    * The label a scan dispatched it for, whose count (`asks`) it adds to at
-   * its first token request, when it has started running (#600), and which
+   * its first token request, when it has started running (#600), or at its ended notice where it asked for none (#948), and which
    * it no longer carries once counted. Absent on a delivery's job, a job the
    * scan's limit is not applied to, and one already counted.
    */
@@ -646,7 +646,7 @@ const scanOf = (label: string | undefined): ScanOrigin => ({ counts: label, coun
 
 /**
  * What the dispatcher counts of one item's label a scan lists (#596): how many
- * times a scan's job for it has started, at its first token request (#600), and whether the comment saying the scan has
+ * times a scan's job for it has started, at its first token request (#600), or at its ended notice where it asked for none (#948), and whether the comment saying the scan has
  * stopped was posted.
  */
 interface Asked {
@@ -787,7 +787,7 @@ export const createDispatcher = (edges: DispatcherEdges) => {
   /** How many jobs have been reserved so far, which a delivery notes at its arrival. */
   let reservations = 0;
   /**
-   * Each item's label whose scan's job has started, at its first token request (#600), by `askedKey` (#596). Kept in
+   * Each item's label whose scan's job has started, at its first token request (#600), or at its ended notice where it asked for none (#948), by `askedKey` (#596). Kept in
    * memory, and in the state file where there is one (#618); dropped when a
    * scan no longer lists the item with the label, and reset by a delivery for it.
    */

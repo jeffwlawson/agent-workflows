@@ -33,7 +33,7 @@ export interface StoredJob {
   readonly posted: boolean;
   readonly scanned: boolean;
   readonly order: number;
-  /** The label a scan's dispatch of it is counted toward at its first token request (#600); absent where there is none, as in an older file. */
+  /** The label a scan's dispatch of it is counted toward at its first token request (#600), or at its ended notice where it asked for none (#948); absent where there is none, as in an older file. */
   readonly label?: string;
 }
 

@@ -66,14 +66,19 @@ for n in "$@"; do
   fi
   base=$(jq -c '{n: .number, pr: (.pull_request != null), state, merged: (.pull_request.merged_at != null),
     labels: [.labels[].name], comments, updated: .updated_at}' <<<"$item") || { unbuilt "$n"; continue; }
+  # jq reads an empty body as no input, and exits 0 having printed nothing.
+  [ -n "$base" ] || { unbuilt "$n"; continue; }
   if jq -e '.pr and .state == "open"' <<<"$base" >/dev/null; then
     pull=$(get "pulls/$n") || { rc=1; continue; }
-    head=$(jq -er .head.sha "$pull") || { unbuilt "$n"; continue; }
+    # The pull body is read once: the cache is shared with any other snapshot running, which can
+    # rewrite it after a push, and the head named must be the one whose status and checks are read.
+    pr=$(jq -ce '{draft, head: .head.sha, mergeable: .mergeable_state} | select(.head | type == "string")' "$pull") \
+      || { unbuilt "$n"; continue; }
+    head=$(jq -r .head <<<"$pr")
     status=$(get "commits/$head/status") || { rc=1; continue; }
     runs=$(get "commits/$head/check-runs?per_page=100") || { rc=1; continue; }
-    line=$(jq -c --slurpfile pull "$pull" --slurpfile status "$status" --slurpfile runs "$runs" '
-      $pull[0] as $pull | $status[0] as $status | $runs[0] as $runs | . + {
-      draft: $pull.draft, head: $pull.head.sha, mergeable: $pull.mergeable_state,
+    line=$(jq -c --argjson pr "$pr" --slurpfile status "$status" --slurpfile runs "$runs" '
+      $status[0] as $status | $runs[0] as $runs | . + $pr + {
       verdict: ([$status.statuses[] | select(.context == "agent-review")] | first
         | if . == null then null else {state, description, url: .target_url} end),
       statuses: ([$status.statuses[] | {(.context): .state}] | add // {}),

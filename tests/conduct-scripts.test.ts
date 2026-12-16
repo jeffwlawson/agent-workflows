@@ -23,6 +23,7 @@ cond="" target=""
 while [ $# -gt 0 ]; do case $1 in -H) cond=\${2#If-None-Match: }; shift 2 ;; api|-i) shift ;; *) target=$1; shift ;; esac; done
 target=\${target#repos/o/r/}
 echo "$target" >>"$FAKE_DIR/calls"
+[ -x "$FAKE_DIR/hook" ] && "$FAKE_DIR/hook" "$target"
 case $target in issues\\?*) echo x >>"$FAKE_DIR/listings" ;; esac
 gen=1
 [ -f "$FAKE_DIR/flip-after" ] && [ "$(wc -l <"$FAKE_DIR/listings")" -gt "$(cat "$FAKE_DIR/flip-after")" ] && gen=2
@@ -211,6 +212,44 @@ describe("snapshot, on a large or malformed body", () => {
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0] ?? "")).toMatchObject({ n: 790 });
     expect(calls).toEqual([LISTING, "pulls/801", `commits/${HEAD}/status`, `commits/${HEAD}/check-runs?per_page=100`]);
+  });
+
+  it("names an item whose issues/<n> body is empty, rather than printing a blank line", () => {
+    fs.writeFileSync(path.join(dir, "fake", "issues_700"), "");
+    const { status, stderr, lines } = run("snapshot", ["700", "790"]);
+    expect(status).not.toBe(0);
+    expect(stderr).toContain("#700");
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({ n: 790 });
+  });
+
+  it.each(["pulls/801", `commits/${HEAD}/status`, `commits/${HEAD}/check-runs?per_page=100`])(
+    "names a pull request whose %s body is empty, and still prints the others",
+    (target) => {
+      fs.writeFileSync(path.join(dir, "fake", target.replace(/[/?&=]/g, "_")), "");
+      const { status, stderr, lines } = run("snapshot", ["801", "790"]);
+      expect(status).not.toBe(0);
+      expect(stderr).toContain("#801");
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0] ?? "")).toMatchObject({ n: 790 });
+    },
+  );
+
+  it("reads the pull body once, so a concurrent rewrite of its cache cannot pair a new head with the old checks", () => {
+    // Another snapshot rewriting the cached pulls/801 after a push, while this one fetches the old head's status.
+    const other = "b".repeat(40);
+    fs.writeFileSync(
+      path.join(dir, "fake", "hook"),
+      `#!/usr/bin/env bash
+[ "$1" = "commits/${HEAD}/status" ] || exit 0
+key=$(printf %s pulls/801 | cksum | tr ' ' '-')
+printf '%s' '{"draft":true,"head":{"sha":"${other}"},"mergeable_state":"dirty"}' >"$CONDUCT_CACHE/$key.json"
+`,
+      { mode: 0o755 },
+    );
+    const { status, lines } = run("snapshot", ["801"]);
+    expect(status).toBe(0);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({ n: 801, head: HEAD, draft: false, mergeable: "clean" });
   });
 
   it("makes wait-until count a poll with an item missing as failed, not a match on the next item", () => {

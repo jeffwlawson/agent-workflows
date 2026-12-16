@@ -659,3 +659,173 @@ describe("merge:gate moves the queue on", () => {
     expect(asked()).toBe(false);
   });
 });
+
+/**
+ * A merge needs the label on as well as the arm (#1037): the gate reads
+ * `agent:merge` off the live pull request before it arms and at every poll,
+ * and where it is off ends `withdrawn`, writing nothing on the pull request,
+ * and moves the queue on.
+ */
+describe("merge:gate with agent:merge off", () => {
+  const off = (): void => {
+    github.pullRequests.get(PR)!.labels = [];
+  };
+  const prWrites = () => (made?.writes ?? []).filter((w) => w.args[0] === PR || w.type === "setCommitStatus" || w.type === "comment");
+
+  it("decides withdrawn, with no write, where an arm stands on a current, green, approved head", async () => {
+    armed(HEAD);
+    off();
+    await run(INPUTS({ ACTION: "synchronize", SENDER: "bob" }));
+
+    expect(decided).toEqual({ decision: "withdrawn", head: HEAD });
+    expect(prWrites()).toEqual([]);
+    expect(comments()).toEqual([]);
+    expect(logged.some((line) => line.includes(`${MERGE_LABEL} is off`) && line.includes("nothing was merged"))).toBe(true);
+  });
+
+  it("posts no arm on a writer's label it finds already off", async () => {
+    off();
+    await run();
+
+    expect(arms()).toEqual([]);
+    expect(prWrites()).toEqual([]);
+    expect(decided).toEqual({ decision: "withdrawn", head: HEAD });
+  });
+
+  it("posts no disarm where the head carries no arm", async () => {
+    off();
+    await run(INPUTS({ ACTION: "synchronize", SENDER: "bob" }));
+
+    expect(comments()).toEqual([]);
+    expect(prWrites()).toEqual([]);
+    expect(decided).toEqual({ decision: "withdrawn", head: HEAD });
+  });
+
+  it("decides withdrawn rather than disarming where the labelled head moved", async () => {
+    off();
+    github.pullRequests.get(PR)!.headSha = MOVED;
+    await run();
+
+    expect(comments()).toEqual([]);
+    expect(decided).toEqual({ decision: "withdrawn", head: MOVED });
+  });
+
+  it.each([
+    ["red", () => github.checks.set(HEAD, [check("CI / verify", "FAILURE")])],
+    ["behind", () => github.comparisons.set(`main...${HEAD}`, "diverged")],
+  ])("comes before saying a head is %s", async (_name, arrange) => {
+    armed(HEAD);
+    arrange();
+    off();
+    await run(INPUTS({ SENDER: LOOP }));
+
+    expect(decided).toEqual({ decision: "withdrawn", head: HEAD });
+    expect(prWrites()).toEqual([]);
+  });
+
+  it("decides withdrawn at the next poll where the label came off between two, though the head went green", async () => {
+    vi.useFakeTimers();
+    try {
+      let polls = 0;
+      github.checks.set(HEAD, [check("CI / verify", null)]);
+      const read = reads.reader.commitChecks;
+      reads.reader.commitChecks = async (sha, n) => {
+        polls += 1;
+        const seen = await read(sha, n);
+        // Pending at the first poll; then green, and the label off, before the second.
+        github.checks.set(HEAD, [check("CI / verify", "SUCCESS")]);
+        off();
+        return seen;
+      };
+      const done = run(INPUTS({ CHECK_WAIT_SECONDS: "60", CHECK_POLL_SECONDS: "5" }));
+      await vi.runAllTimersAsync();
+      await done;
+
+      expect(polls).toBe(1);
+      expect(decided).toEqual({ decision: "withdrawn", head: HEAD });
+      expect(writes()).toEqual(["loop setCommitStatus"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still ends wait where the pull request is found a draft", async () => {
+    armed(HEAD);
+    off();
+    github.pullRequests.get(PR)!.draft = true;
+    await run(INPUTS({ SENDER: LOOP }));
+
+    expect(decided).toEqual({ decision: "wait", head: HEAD });
+  });
+
+  it("moves the queue on: the next armed pull request that is behind and not red is asked for its refresh", async () => {
+    const NEXT = 20;
+    const NEXT_HEAD = "c".repeat(40);
+    github.pullRequests.set(NEXT, { number: NEXT, nodeId: `PR_${NEXT}`, state: "open", draft: false, headSha: NEXT_HEAD, title: "", body: "", labels: [MERGE_LABEL], baseRef: "main" });
+    github.statuses.set(NEXT_HEAD, [{ context: MERGE_CONTEXT, state: "success", targetUrl: null, description: ARMED, creator: LOOP }, verdict("success")]);
+    github.comparisons.set(`main...${NEXT_HEAD}`, "behind");
+    github.checks.set(NEXT_HEAD, [check("CI / verify", "SUCCESS")]);
+    armed(HEAD);
+    off();
+    await run(INPUTS({ SENDER: LOOP }));
+
+    expect(decided).toEqual({ decision: "withdrawn", head: HEAD });
+    expect(writes()).toEqual(["loop removeLabel", "loop addLabel"]);
+    expect(github.pullRequests.get(NEXT)?.labels).toContain(UPDATE_BRANCH_LABEL);
+  });
+});
+
+/**
+ * A gate trusts the arm it posted (#1037): GitHub's read can lag its write,
+ * so statuses read back after arming that omit the arm on an unchanged head
+ * do not disarm it.
+ */
+describe("merge:gate trusts the arm it posted", () => {
+  it("merges a current, green, approved head whose statuses, read after arming, omit the arm", async () => {
+    const read = reads.reader.commitStatuses;
+    reads.reader.commitStatuses = async (sha) => (await read(sha)).filter((s) => s.context !== MERGE_CONTEXT);
+    await run();
+
+    expect(decided).toEqual({ decision: "merge", head: HEAD });
+    expect(comments()).toEqual([]);
+    expect(labels()).toContain(MERGE_LABEL);
+    expect(writes()).toEqual(["loop setCommitStatus"]);
+  });
+
+  it("asks for a refresh, rather than disarming, where the statuses read after arming return only an older arm on the same commit", async () => {
+    github.comparisons.set(`main...${HEAD}`, "diverged");
+    armed(HEAD, 3);
+    const old = [...(github.statuses.get(HEAD) ?? [])];
+    const read = reads.reader.commitStatuses;
+    reads.reader.commitStatuses = async (sha) => (sha === HEAD ? old : read(sha));
+    await run();
+
+    expect(decided).toEqual({ decision: "behind", head: HEAD });
+    expect(comments().some((c) => c.includes("disarmed"))).toBe(false);
+    expect(labels()).toEqual([MERGE_LABEL, UPDATE_BRANCH_LABEL]);
+  });
+
+  it("still disarms where the head moved after it armed and the new head carries no arm, naming the armed commit and who armed it", async () => {
+    vi.useFakeTimers();
+    try {
+      github.checks.set(HEAD, [check("CI / verify", null)]);
+      let polls = 0;
+      const read = reads.reader.commitChecks;
+      reads.reader.commitChecks = async (sha, n) => {
+        polls += 1;
+        if (polls === 1) github.pullRequests.get(PR)!.headSha = MOVED;
+        return read(sha, n);
+      };
+      const done = run(INPUTS({ CHECK_WAIT_SECONDS: "60", CHECK_POLL_SECONDS: "5" }));
+      await vi.runAllTimersAsync();
+      await done;
+
+      expect(decided).toEqual({ decision: "disarmed", head: MOVED });
+      expect(comments()).toHaveLength(1);
+      expect(comments()[0]).toContain(`@alice armed \`${HEAD}\`, but the head of this PR is now \`${MOVED}\``);
+      expect(labels()).not.toContain(MERGE_LABEL);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

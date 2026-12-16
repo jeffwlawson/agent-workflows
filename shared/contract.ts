@@ -1188,16 +1188,22 @@ const MERGE_PUBLISH = {
  *   a push, or the loop's own label, arms nothing. A head with no arm
  *   disarms, but waits while `agent:update-branch` is on. A behind head gets
  *   `agent:update-branch` with the loop's token, or is disarmed after its
- *   arm's third clean refresh. A refusal, a disarm or the first red of a head
- *   asks for the next armed pull request's refresh, as `merge:publish` does
- *   after a merge (#590).
+ *   arm's third clean refresh. A merge needs `agent:merge` on as well as the
+ *   arm (#1037): read off the live pull request before the arm and at every
+ *   poll, a label found off is `withdrawn`, with nothing written on the pull
+ *   request and the arm left standing. A gate treats the arm it posted as
+ *   standing while the head is that commit, whatever a later read returns,
+ *   none or an older arm on that commit.
+ *   A refusal, a disarm, a withdrawal or the first red of a head asks for the
+ *   next armed pull request's refresh, as `merge:publish` does after a merge
+ *   (#590).
  *   Then it waits, bounded by `CHECK_WAIT_SECONDS` and polled every
  *   `CHECK_POLL_SECONDS`, while a required check or the verdict is pending or
  *   another trigger label is on. It reads the labeller's permission with the
  *   loop's token, and an arm only where `LOOP_LOGIN` posted it.
  *   `AGENT_LOOP_LOGINS` is whose verdicts and comments it reads. `gate.json`
- *   is its decision, `merge`, `wait`, `behind`, `red`, `disarmed` or
- *   `refused`, and the head it checked, written as soon as it decides and
+ *   is its decision, `merge`, `wait`, `behind`, `red`, `disarmed`,
+ *   `refused` or `withdrawn`, and the head it checked, written as soon as it decides and
  *   however it ends.
  * - `merge:publish` squash-merges the pull request on `merge`, the gate's
  *   decision read through `GATE_DIR`, guarded on the head the gate checked,
@@ -1206,7 +1212,9 @@ const MERGE_PUBLISH = {
  *   `agent:update-branch`, with the loop's token, on the next armed pull
  *   request into `BASE_REF`: the oldest arm by `LOOP_LOGIN` that is behind,
  *   not red by the verdicts of `AGENT_LOOP_LOGINS`, and has no trigger label
- *   on. On any other decision it does nothing.
+ *   on. Where `agent:merge` is off by then, read off the pull request just
+ *   before the merge (#1037), it merges nothing and asks for that refresh
+ *   all the same. On any other decision it does nothing.
  * - `merge:conclude` ends every merge run: on one that stopped
  *   (`JOB_STATUS` `failure` or `cancelled`), the failure comment, with the
  *   time limit where `TIMED_OUT` is `true`, a cancel, the mint's failure

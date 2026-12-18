@@ -33,13 +33,36 @@ inputs:
 # fix/extraction.md as the arm's prompt has it, set by the stage, never read
 # from the checkout; the scaffold excludes the file from git, so the
 # untracked files below never list it.
+# The note's sandbox section answers the eval tool, not this repository
+# (#723), as seen on Claude Code 2.1.351: `npm` and `npx` are links into a
+# folder its sandbox hides; and shell commands can write nowhere, not in the
+# checkout, not under `TMPDIR`, not under `/tmp/claude` (which 2.1.346 let them
+# write), so each command ends with a `cwd-...` error, and vitest, which needs
+# a folder to write in, runs no test. The typecheck writes nothing, and runs.
+# No upstream report of any of these was found. What would let a test run is a
+# folder the tool lets shell commands write; each line can go once a run shows
+# it false: `npm` on the path, a checkout or a `TMPDIR` shell commands can
+# write. The section states facts, not work: both arms of a comparison share it.
 note: |
   # EVAL REPLAY
 
   This fix run is a replay, run to measure the brief above. Nothing is pushed and GitHub is not
   reachable; the branch was checked out at `{{HEAD}}`, and `origin/{{BRANCH}}` still points there.
-  This checkout's `.git` is read-only, so a commit fails here: leave the change in the working tree,
+  The checkout's `.git` is read-only, so a commit fails here: leave the change in the working tree,
   which is what the replay grades.
+
+  ## The sandbox
+
+  Shell commands run in the eval tool's sandbox, which differs from a runner's:
+
+  - `npm` and `npx` do not run here: they are links into a folder the sandbox hides. `node` runs, so
+    the typecheck runs with `node` alone: `node node_modules/typescript/bin/tsc --noEmit`.
+  - The tests cannot be run here: vitest needs a folder to write in, and shell commands can write
+    nowhere in this sandbox, not in the checkout, not under `TMPDIR`, not under `/tmp/claude`.
+  - Shell commands cannot write anywhere in the checkout, `.git` included. The Edit and Write tools can:
+    make every edit with them.
+  - Most commands end with a `cwd-…: Read-only file system` line, and often a non-zero exit status,
+    from the sandbox: they say nothing about the command. Read its output for its result.
 
   ## The loop's output
 

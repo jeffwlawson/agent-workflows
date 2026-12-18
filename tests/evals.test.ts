@@ -795,6 +795,139 @@ describe("a replay of a base from before GLOSSARY.md", { timeout: 12 * SUBPROCES
 });
 
 /**
+ * What a replay needs to run the tests (#723): the dev dependencies, which the
+ * scaffold installs even where its environment says production, and the
+ * release tags the head can reach, which some tests name, and no later one,
+ * which would show the run the fix it is being tested on.
+ */
+describe("a replay's dependencies and tags", { timeout: 12 * SUBPROCESS_TIMEOUT }, () => {
+  const run = (cwd: string, command: string, args: readonly string[], env?: NodeJS.ProcessEnv): string =>
+    execFileSync(command, [...args], { cwd, encoding: "utf8", timeout: SUBPROCESS_TIMEOUT, ...(env === undefined ? {} : { env }) });
+  const git = (cwd: string, ...args: string[]): string =>
+    run(cwd, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false", ...args]).trim();
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  // A dev dependency on a folder in the repository, which npm installs with no network.
+  const PACKAGE = { name: "fixture", version: "1.0.0", private: true, devDependencies: { "dev-only": "file:dev-only" } };
+  const LOCK = {
+    name: "fixture",
+    version: "1.0.0",
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      "": { name: "fixture", version: "1.0.0", devDependencies: { "dev-only": "file:dev-only" } },
+      "dev-only": { version: "1.0.0", dev: true },
+      "node_modules/dev-only": { resolved: "dev-only", link: true },
+    },
+  };
+
+  /** A repository with a release tag on the base, the pull request's head, and a later release on main. */
+  const fixture = (scratch: string): { root: string; base: string; head: string } => {
+    const root = path.join(scratch, "repo");
+    fs.mkdirSync(root);
+    git(root, "init", "--quiet", "--initial-branch=main");
+    write(path.join(root, "package.json"), `${JSON.stringify(PACKAGE, null, 2)}\n`);
+    write(path.join(root, "package-lock.json"), `${JSON.stringify(LOCK, null, 2)}\n`);
+    write(path.join(root, "dev-only", "package.json"), `${JSON.stringify({ name: "dev-only", version: "1.0.0" })}\n`);
+    git(root, "add", ".");
+    git(root, "commit", "--quiet", "-m", "base");
+    git(root, "tag", "-a", "-m", "v0.0.1", "v0.0.1");
+    git(root, "tag", "v0.0.1-light");
+    const base = git(root, "rev-parse", "HEAD");
+    git(root, "checkout", "--quiet", "-b", "feature");
+    write(path.join(root, "code.ts"), "export const x = 2;\n");
+    git(root, "add", ".");
+    git(root, "commit", "--quiet", "-m", "the pull request");
+    const head = git(root, "rev-parse", "HEAD");
+    git(root, "checkout", "--quiet", "main");
+    git(root, "merge", "--quiet", "--no-ff", "-m", "merge", "feature");
+    git(root, "tag", "-a", "-m", "v0.0.2", "v0.0.2");
+    return { root, base, head };
+  };
+  const checkout = (scratch: string, root: string, base: string, head: string, env?: NodeJS.ProcessEnv): string => {
+    const dir = path.join(scratch, "checkout");
+    fs.mkdirSync(dir);
+    run(dir, "bash", [path.resolve("evals", "checkout.sh"), root, base, head, "feature", "main"], env);
+    return dir;
+  };
+
+  it("installs the dev dependencies from the lockfile, even with NODE_ENV=production", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "replay-deps-"));
+    try {
+      const { root, base, head } = fixture(scratch);
+      // The clone's own lockfile differs from the head's, so the scaffold installs.
+      write(path.join(root, "package-lock.json"), "{}\n");
+      const env = { ...process.env, NODE_ENV: "production", npm_config_offline: "true", npm_config_cache: path.join(scratch, "npm-cache") };
+      const dir = checkout(scratch, root, base, head, env);
+
+      expect(fs.readFileSync(path.join(dir, "node_modules", "dev-only", "package.json"), "utf8")).toContain('"dev-only"');
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("still copies the clone's node_modules where the lockfiles match", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "replay-deps-"));
+    try {
+      const { root, base, head } = fixture(scratch);
+      write(path.join(root, "node_modules", "copied", "index.js"), "module.exports = 1;\n");
+      const dir = checkout(scratch, root, base, head);
+
+      expect(fs.existsSync(path.join(dir, "node_modules", "copied", "index.js"))).toBe(true);
+      expect(fs.existsSync(path.join(dir, "node_modules", "dev-only"))).toBe(false);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("carries the tags the head can reach, and none that only a later commit can", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "replay-tags-"));
+    try {
+      const { root, base, head } = fixture(scratch);
+      fs.mkdirSync(path.join(root, "node_modules"));
+      const dir = checkout(scratch, root, base, head);
+
+      expect(git(dir, "tag", "--list").split("\n")).toEqual(["v0.0.1", "v0.0.1-light"]);
+      expect(git(dir, "rev-parse", "v0.0.1^{commit}")).toBe(base);
+      expect(git(dir, "cat-file", "-t", "v0.0.1")).toBe("tag");
+      expect(git(dir, "rev-parse", "HEAD")).toBe(head);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * The tool's sandbox (#723), as each replay note tells the run on Claude Code
+ * 2.1.351: `npm` does not run, the typecheck runs with `node` alone, and the
+ * tests cannot run, since shell commands can write nowhere, so no note sends a
+ * run to a scratch folder or gives it a test command. The notes state facts,
+ * not new work, since both arms of a comparison share them.
+ */
+describe("the replay notes' sandbox", () => {
+  for (const prompt of PROMPTS) {
+    it(`${prompt}: gives the typecheck command only, and says the tests cannot be run`, () => {
+      const note = readSuite(ROOT, prompt).note;
+      expect(note).toContain("`node node_modules/typescript/bin/tsc --noEmit`");
+      expect(note).toMatch(/The tests cannot be run here/);
+      expect(note).not.toMatch(/vitest\.mjs|vitest run|npx vitest/);
+      expect(note).not.toMatch(/TMPDIR=\/tmp\/claude|mkdir[^\n]*\/tmp\/claude|go under `\/tmp\/claude`/);
+      expect(note).toMatch(/`npm` and `npx` do not run/);
+      expect(note).toMatch(/Shell commands cannot write anywhere in the checkout/);
+      expect(note).toContain("`cwd-…: Read-only file system`");
+    });
+  }
+
+  it("fix: has edits made with the Edit and Write tools, and says a commit fails", () => {
+    const note = readSuite(ROOT, "fix").note;
+    expect(note).toMatch(/Edit and Write tools/);
+    expect(note).toMatch(/a commit fails here/);
+  });
+});
+
+/**
  * The before arm of `ab` is what the runner produced at its ref (#783): its
  * prompt and the inputs that prompt was written for. A case input reshaped
  * alongside the prompt is read at the arm's ref, so the before arm does not

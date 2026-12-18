@@ -951,6 +951,12 @@ export interface EvalResult {
       readonly with?: readonly {
         /** `null` on a run that finished: the tool writes the field on every run. */
         readonly error: string | null;
+        /**
+         * `true` on a run that finished after `--max-cost-usd` was spent: the
+         * tool skipped its judge graders and failed each, with the explanation
+         * `skipped: cost ceiling` (#1051). Absent from older results.
+         */
+        readonly skippedPaidGraders?: boolean;
         readonly costUsd?: number;
         readonly judgeCostUsd?: number;
         readonly turns?: number;
@@ -972,6 +978,57 @@ export interface EvalResult {
 
 /** A run that did not finish, as the tool records it: an error string, never `null`. */
 const erroredRun = (run: { readonly error: string | null }): boolean => typeof run.error === "string";
+
+/** A run, as the tool's result and a run's record both give what decides whether it counts. */
+interface Measured {
+  readonly error: string | null;
+  readonly skippedPaidGraders?: boolean;
+}
+
+/**
+ * Why a run measured nothing, or `undefined` for one that counts: `errored`
+ * where it did not finish (a crash, a timeout, a usage or rate limit), or
+ * `unjudged` where it finished but its judge graders were skipped at the cost
+ * ceiling, so its score is not comparable (#1051). Either is out of every
+ * denominator; the remedies differ (run again after the limit resets, or
+ * raise the ceiling), so they are counted apart.
+ */
+const unmeasured = (run: Measured): "errored" | "unjudged" | undefined =>
+  erroredRun(run) ? "errored" : run.skippedPaidGraders === true ? "unjudged" : undefined;
+
+const measured = (run: Measured): boolean => unmeasured(run) === undefined;
+
+/** `errored` and `not judged` counts, as a report's cells give them; `""` where both are 0. */
+const unmeasuredCounts = (runs: readonly Measured[]): string[] => {
+  const errored = runs.filter((run) => unmeasured(run) === "errored").length;
+  const unjudged = runs.filter((run) => unmeasured(run) === "unjudged").length;
+  return [...(errored > 0 ? [`${errored} errored`] : []), ...(unjudged > 0 ? [`${unjudged} not judged`] : [])];
+};
+
+/**
+ * One line per run of a result that measured nothing: its case, its arm where
+ * there is one, its number and the reason, an error cut to one readable line
+ * (a crash's is a stack trace). Empty where every run counts.
+ */
+const unmeasuredList = (meta: StageMeta, result: EvalResult): string[] => {
+  const items = result.cases.flatMap((c) => {
+    const known = meta.cases.find((m) => m.name === c.name);
+    const name = `${known?.case ?? c.name}${known?.arm === undefined || known.arm === "" ? "" : `, arm ${known.arm}`}`;
+    return (c.arms.with ?? []).flatMap((run, i) => {
+      const why = unmeasured(run);
+      if (why === undefined) return [];
+      const reason = why === "errored" ? `errored: ${oneLine(run.error ?? "", 120)}` : "not judged (the cost ceiling was spent before its judge ran)";
+      return [`- ${name}, run ${i + 1}: ${reason}`];
+    });
+  });
+  if (items.length === 0) return [];
+  return [
+    "",
+    "**Runs that measured nothing** (out of every denominator above; an errored run, a usage or rate limit's included, is run again once the cause is gone, and a run not judged under a higher `--max-cost-usd`):",
+    "",
+    ...items,
+  ];
+};
 
 /**
  * A grader the tool failed because `OUTPUT_FILE` was not there to read: it
@@ -1041,7 +1098,7 @@ const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
  */
 export const controlRows = (meta: StageMeta, result: EvalResult): ControlRow[] =>
   (meta.controls ?? []).flatMap((control) => {
-    const runs = (result.cases.find((c) => c.name === control.name)?.arms.with ?? []).filter((run) => !erroredRun(run));
+    const runs = (result.cases.find((c) => c.name === control.name)?.arms.with ?? []).filter(measured);
     const want = typeof control.text === "string" ? squash(control.text) : undefined;
     return Object.entries(control.expect).map(([grader, expected]): ControlRow => {
       const rulings = runs.flatMap((run) => run.graders.filter((g) => g.name === grader));
@@ -1086,6 +1143,7 @@ export const controlsReport = (meta: StageMeta, result: EvalResult, dir?: string
     ...(differing.length === 0
       ? []
       : ["", "**Why the judge ruled otherwise:**", "", ...differing.flatMap((row) => row.explanations.map((text) => `- ${row.case} ${row.control} ${row.grader}: ${oneLine(text, 400)}`))]),
+    ...unmeasuredList(meta, result),
   ].join("\n")}\n`;
 };
 
@@ -1132,11 +1190,12 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
   for (const c of result.cases) {
     const known = meta.cases.find((m) => m.name === c.name);
     const runs = c.arms.with ?? [];
-    const errored = runs.filter(erroredRun).length;
-    const runsCell = `${runs.length}${errored > 0 ? ` (${errored} errored)` : ""}`;
-    // Of the runs that finished: one that errored measured nothing, so it is
-    // neither a pass nor a fail, and is out of every denominator.
-    const completed = runs.filter((run) => !erroredRun(run));
+    const apart = unmeasuredCounts(runs);
+    const runsCell = `${runs.length}${apart.length > 0 ? ` (${apart.join(", ")})` : ""}`;
+    // Of the runs that finished and were judged: one that errored or was not
+    // judged measured nothing, so it is neither a pass nor a fail, and is out
+    // of every denominator.
+    const completed = runs.filter(measured);
     for (const grader of c.graders) {
       const rule = known?.grading?.[grader.name];
       const { passed, n } = tally(completed, grader.name, rule);
@@ -1161,7 +1220,7 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
   }
   if (clean.length > 0) lines.push("", meta.prompt === "fix" ? "**False-change rate** (clean cases, where the right change is none):" : "**False-finding rate** (clean cases):", "", ...clean);
   const unwritten = result.cases.flatMap((c) => {
-    const completed = (c.arms.with ?? []).filter((run) => !erroredRun(run));
+    const completed = (c.arms.with ?? []).filter(measured);
     const missing = completed.filter(wroteNoOutput);
     if (missing.length === 0) return [];
     const graders = [...new Set(missing.flatMap((run) => run.graders.filter(unreadOutput).map((g) => g.name)))].sort();
@@ -1175,6 +1234,7 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
       ...unwritten,
     );
   }
+  lines.push(...unmeasuredList(meta, result));
   if (meta.cases.some((c) => Object.keys(c.grading ?? {}).length > 0)) {
     lines.push(
       "",
@@ -1212,6 +1272,12 @@ export interface RunRecord {
   /** 1-based, within the case. */
   readonly run: number;
   readonly error: string | null;
+  /**
+   * Whether the run's judge graders were skipped at the cost ceiling (#1051).
+   * Absent from records written before it; `loadRecords` reads it then from
+   * the `result.json` beside them.
+   */
+  readonly skippedPaidGraders?: boolean;
   readonly costUsd: number;
   readonly judgeCostUsd: number;
   readonly turns: number;
@@ -1253,6 +1319,7 @@ export const runRecords = (
       claudeVersion: result.claudeVersion ?? NOT_RECORDED,
       run: i + 1,
       error: erroredRun(run) ? run.error : null,
+      skippedPaidGraders: run.skippedPaidGraders === true,
       costUsd: run.costUsd ?? 0,
       judgeCostUsd: run.judgeCostUsd ?? 0,
       turns: run.turns ?? 0,
@@ -1302,7 +1369,10 @@ const wilson = (k: number, n: number): string => {
 /** The protocol's boundary (`evals/README.md`, *The protocol*): a Pocock boundary for two looks. */
 export const EFFECT_P = 0.029;
 
-/** Two or more errored runs on a case void that side of it (`evals/README.md`, *The protocol*). */
+/**
+ * Two or more runs of a case that errored or were not judged, in any mix,
+ * void that side of it (`evals/README.md`, *The protocol*).
+ */
 const VOID_ERRORS = 2;
 
 export interface CompareOptions {
@@ -1320,8 +1390,8 @@ const single = (values: readonly string[], what: string, side: string): string =
 
 /**
  * Before and after side by side per case and grader: completed runs passed,
- * the Wilson interval, and the exact two-sided Fisher p. Errored runs are out
- * of each denominator and counted beside it. A side holding runs of more than
+ * the Wilson interval, and the exact two-sided Fisher p. Runs that errored or
+ * were not judged are out of each denominator and counted beside it, apart. A side holding runs of more than
  * one session is labelled pooled, and may hold only one prompt blob.
  *
  * Refused, by throwing: sides of different prompts, models, judges or Claude
@@ -1330,8 +1400,8 @@ const single = (values: readonly string[], what: string, side: string): string =
  *
  * Only a declared primary or guard gets a verdict: `rose` or `fell` at
  * p < EFFECT_P, `not shown` otherwise, `void` where a side has two or more
- * errored runs of its case or no completed run of it (a case one side never
- * ran, or ran only into errors): that side measured nothing, so there is no
+ * runs of its case that errored or were not judged, or no completed run of it
+ * (a case one side never ran, or ran only into errors): that side measured nothing, so there is no
  * result to call. Every other row is descriptive.
  */
 export const compare = (before: readonly RunRecord[], after: readonly RunRecord[], options: CompareOptions = {}): string => {
@@ -1414,7 +1484,7 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
     ...(blobs[0] === blobs[1] && extractions[0] === extractions[1] ? ["- **The same prompt blob on both sides:** every difference below is noise."] : []),
     ...(unhashed.size > 0 ? [`- **Grader files not recorded** for ${[...unhashed].join(", ")} (a run staged before #717), so they could not be checked equal.`] : []),
     "",
-    `Passed of completed runs, with the Wilson 95% interval; errored runs are out of the denominator. An effect is called only on a declared primary or guard, at two-sided Fisher p < ${EFFECT_P}.`,
+    `Passed of completed runs, with the Wilson 95% interval; runs that errored or were not judged are out of the denominator. An effect is called only on a declared primary or guard, at two-sided Fisher p < ${EFFECT_P}.`,
     "",
     `| Case | Grader | ${labels.before} | ${labels.after} | Fisher p | Verdict |`,
     "| --- | --- | --- | --- | --- | --- |",
@@ -1424,18 +1494,17 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
     const rule = rules.get(id);
     const counts = sides.map((side) => {
       const runs = side.runs.filter((r) => r.case === k.case);
-      const completed = runs.filter((r) => r.error === null);
-      const errored = runs.length - completed.length;
-      return { ...tally(completed, k.grader, rule), errored };
+      const completed = runs.filter(measured);
+      return { ...tally(completed, k.grader, rule), unmeasured: runs.length - completed.length, apart: unmeasuredCounts(runs) };
     });
     const [b, a] = counts as [(typeof counts)[number], (typeof counts)[number]];
-    const cell = (c: typeof b): string => `${c.passed}/${c.n} (${percent(c.passed, c.n)}; ${wilson(c.passed, c.n)})${c.errored > 0 ? `, ${c.errored} errored` : ""}`;
+    const cell = (c: typeof b): string => `${c.passed}/${c.n} (${percent(c.passed, c.n)}; ${wilson(c.passed, c.n)})${c.apart.map((text) => `, ${text}`).join("")}`;
     const p = fisher(b.passed, b.n, a.passed, a.n);
     const r = role.get(id);
     const verdict =
       r === undefined
         ? "descriptive"
-        : counts.some((c) => c.errored >= VOID_ERRORS || c.n === 0)
+        : counts.some((c) => c.unmeasured >= VOID_ERRORS || c.n === 0)
           ? "void"
           : p !== undefined && p < EFFECT_P
             ? a.passed / a.n > b.passed / b.n
@@ -1689,11 +1758,21 @@ const persistRuns = (dir: string): void => {
   console.log(`Kept ${runs} run(s) in ${path.join(dir, "runs.json")}, ${copied.size} with its trace.`);
 };
 
-/** A run directory's records: its `runs.json`, or, for one made before it was written, read off its result. */
+/**
+ * A run directory's records: its `runs.json`, or, for one made before it was
+ * written, read off its result. A record written before #1051 has no
+ * `skippedPaidGraders`, which is read then off the `result.json` beside it.
+ */
 const loadRecords = (dir: string): RunRecord[] => {
   const file = path.join(dir, "runs.json");
-  if (fs.existsSync(file)) return readJson<RunRecord[]>(file);
-  return runRecords(readJson<StageMeta>(path.join(dir, "stage.json")), readJson<EvalResult>(path.join(dir, "result.json")), path.basename(dir));
+  const fromResult = (): RunRecord[] =>
+    runRecords(readJson<StageMeta>(path.join(dir, "stage.json")), readJson<EvalResult>(path.join(dir, "result.json")), path.basename(dir));
+  if (!fs.existsSync(file)) return fromResult();
+  const records = readJson<RunRecord[]>(file);
+  if (records.every((r) => r.skippedPaidGraders !== undefined) || !fs.existsSync(path.join(dir, "result.json"))) return records;
+  const key = (r: RunRecord): string => `${r.case}\n${r.arm}\n${r.run}`;
+  const skipped = new Map(fromResult().map((r) => [key(r), r.skippedPaidGraders === true]));
+  return records.map((r) => (r.skippedPaidGraders === undefined ? { ...r, skippedPaidGraders: skipped.get(key(r)) === true } : r));
 };
 
 /** One side's records, from `<dir>` or `<dir>#<arm>`; a run of two arms needs its arm named. */

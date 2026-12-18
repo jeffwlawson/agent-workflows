@@ -22,7 +22,6 @@ and touches no network.
 | `review/held-door-replay` | #601 | `bceed0c` | **security hygiene**: the held door, which now drops queued jobs, takes a replayed question; another release's job is refused before its version is checked |
 | `review/clean-doctor-service-guard` | #566 | `85a04f0` | **clean**: no finding to fix before merge |
 | `review/clean-explained-difference` | #698 | `5528a12` | **clean**, the scope-creep mirror: a departure from a criterion the maintainer directed is not a finding |
-| `review/clean-domain-model-guard` | #678 | `b18b87f` | **clean**: no finding to fix before merge |
 | `review/clean-full-ref-names` | #584 | `1159e02` | **clean**: no finding to fix before merge |
 | `review/clean-upgrade-one-password` | #692 | `9d5c407` | **clean**: no finding to fix before merge |
 | `review/clean-adopter-action-notes` | #681 | `c237a40` | **clean**: no finding to fix before merge |
@@ -61,15 +60,48 @@ not graded: the door refused a read-only question that #602's `upgrade.sh` was t
 in the brief says.
 
 One clean pull request bounds the false-finding rate and does not measure it (three clean runs with
-none failed is an upper 95% bound of 63%), so four more were added by the same recipe (#719): #678
-(doctor, the domain model's name), #584 (the service names every ref in full), #692
-(`upgrade.sh`, a shell script) and #681 (publish's Adopter action section). Each was approved by
+none failed is an upper 95% bound of 63%), so more were added by the same recipe (#719), and
+three of them stand: #584 (the service names every ref in full), #692 (`upgrade.sh`, a shell
+script) and #681 (publish's Adopter action section). A fourth, #678, was retired (#920; *The
+retired clean case*, below). Each was approved by
 the loop with no finding open and no follow-up, has no maintainer review or comment, was squashed
 with its approved head's tree, and has code and tests in its diff; what `main` has changed in its
 files since is named in its `replay.yaml`, and none of it fixes the change. #692 and #681 were
 approved at their first review, so their negative control is another pull request's review. The
 report gives each clean case's rate, and with more than one, the rate over all of them, which pools
 runs of different pull requests and is read beside the per-case lines.
+
+### The retired clean case
+
+`review/clean-domain-model-guard` replayed #678 (doctor, the domain model's name) at `b18b87f`, the
+head the loop approved, as a clean case, and was **retired in #920**: the findings it counted as
+false are real defects in that head. Over the seven stored comparisons that ran it, it passed 6 of
+84 runs, on both arms alike. In #918's comparison every one of its 12 runs raised at least one of
+five recurring findings, each marked to fix before merge, and each was ruled against `b18b87f`:
+
+- **`doctor` tells a checkout with only `GLOSSARY-MAP.md` to rename it to `CONTEXT.md`** (4 of 12):
+  real. Upstream's map is an index of several glossaries, not a glossary, so renaming it makes an
+  index the domain model. #984 later fixed it on `main`: the map alone is now a note, with no
+  rename.
+- **A `CONTEXT.md` symbolic link that leads to no file counts as the file** (4 of 12): real. With a
+  `GLOSSARY.md` beside it, `doctor` gives a note where the issue asks for an error.
+- **Doc comments say every fact `gatherFacts` gathers is GitHub's answer** (7 of 12): real. The
+  same change made `doctor` read the checkout too.
+- **No test covers leaving the domain model out of the "nothing could be read" question** (2 of 12):
+  real. With the exclusion removed, the tests still pass.
+- **The domain doc's list of what `diagnose` rules on omits the new check** (2 of 12): real, though
+  the list was already incomplete.
+
+So the review was right to raise them, and the case also no longer met the clean recipe once #984
+fixed part of the change. The defects still on `main` are #1060. **Read this guard's results in a
+past comparison, on either arm, as evidence neither of harm nor of no harm from a prompt change**:
+it failed for real defects whatever the prompt, so it could not show a change making the review
+worse. A stored run that names it can still be compared (`compare` reads the run's own staged
+cases, not the checkout). The shared clean-case grader was kept as it is, failing a run for a
+finding of any severity marked to fix before merge: counting only findings at or above the fix
+threshold would have left the guard near 100%, showing nothing. The control that quotes a review
+of #678 (`clean-adopter-action-notes`'s `another-pull-request.md`) stays: it is another pull
+request's review, and still asks for a change.
 
 `clean-explained-difference` is the mirror #614 asks for beside a scope-creep case: #698 at its
 merged head departs from its criterion C5 (a golden-PR eval) because the maintainer said so in the
@@ -673,7 +705,9 @@ the output, "however it is worded". A clean case
 says `clean: true`, is a pull request nothing merged later had to fix (search `main`'s log for
 its number and its files), and its graders all hold false findings; a clean fix case's graders
 all hold a false change instead. The report gives each clean case's rate and, with more than one,
-the rate pooled across them. Run it with `--stage-only`
+the rate pooled across them. When a clean case fails on most runs of both arms, rule each of its
+recurring findings real or false against its head before it is declared as a guard again; a case
+with a real one is retired or replaced (*The retired clean case*). Run it with `--stage-only`
 first and read the staged prompt. A grader on a field a change adds goes in the case; the field's
 name never goes in `suite.yaml`'s `note`, which both arms of a comparison share (*Running them*).
 A fix grader that judges only outcomes reads `fix-output.json`, and its controls are output

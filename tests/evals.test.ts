@@ -218,6 +218,12 @@ describe("the review evals' cases", () => {
     expect(cases.filter((c) => c.clean).length).toBeGreaterThanOrEqual(1);
   });
 
+  // #920: #678's head held the real defects its clean case counted as false
+  // findings, so the case was retired; evals/README.md records why.
+  it("replay no clean pull request retired for a real defect in its head", () => {
+    expect(cases.filter((c) => c.clean && c.pr === 678).map((c) => c.name)).toEqual([]);
+  });
+
   // #718: a grader that passes on any blocking finding, not the case's own,
   // is a verdict, which the report marks and a comparison refuses to declare.
   it("count a grader that asks only for no approval as a verdict", () => {

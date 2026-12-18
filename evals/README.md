@@ -205,7 +205,10 @@ The replay, against what the runner does:
 - **The scaffold** (`evals/checkout.sh`) fetches both pinned commits from your clone, which the
   script first fetches from GitHub by SHA where they are missing, and checks out the head on the
   pull request's branch, with `origin/<branch>` at the head and `origin/main` at the base. Nothing
-  depends on the current `main`. For fix, it adds `fix-output.json` to the checkout's
+  depends on the current `main`. It carries the release tags the head can reach, read from your
+  clone, and none that only a later commit can reach, which would show a run the fix it is tested
+  on; and it installs the dependencies with their dev dependencies (#723, *What a fix replay
+  cannot exercise*, below). For fix, it adds `fix-output.json` to the checkout's
   `.git/info/exclude` before the run, so the untracked files the note has the run list, and the
   diff the graders read, never show it: the file is not part of the change.
 - **A base from before `GLOSSARY.md`** (#959): every case's base has a root `CONTEXT.md` and no
@@ -371,33 +374,61 @@ Every input the suite fixes needs its renderer named in that test. A fix-round c
 ## What a fix replay cannot exercise
 
 Found from 26 of 26 fix runs whose final message said so (`docs/audits/2026-11-02/evals.md`, 3.2),
-and from the code of `claude plugin eval` 2.1.316 (#716):
+from the code of `claude plugin eval` 2.1.316 (#716), and from the stored traces, the latest on
+Claude Code 2.1.346, with a local reproduction and no paid run (#723). The sandbox is the same for
+every suite, so its limits hold for review and skeptic runs too.
 
 - **The run cannot commit.** The tool runs each case in `<tmp>/claude-eval-*/home/cwd` and denies
   the agent writes to `.git`, `HEAD`, `objects`, `refs` and `commondir` there, as Edit deny rules
   the Bash sandbox turns into read-only binds: `git commit` fails with `Unable to create
-  '.git/index.lock': Read-only file system`. That is the tool's own rule, with no case or suite
-  setting that lifts it, so the scaffold cannot fix it. The replay note says so, has the run print
-  the working tree's diff against the head (untracked files included) and the commit message it
-  would have written, and the diff graders read those from the final message. Fix reports run before
-  this change graded "the committed change" and are not comparable with later ones; fix grader 01
-  passed 1 of 26 under that wording.
-- **The run cannot run the tests or the typecheck.** The runs report no `npm`, and no `vitest` or
-  `tsc` in `node_modules`, though the scaffold copies the clone's `node_modules` or installs it
-  from the lockfile. The cause is not found: no run could be made where this was written (no
-  credential), and the stored traces were cleared. The likeliest is the sandbox's read rules,
-  which allow the run's own home and temp directories and deny the operator's home, where a Node
-  installed by a version manager sits; Claude Code also write-protects `node_modules/.bin`. One
-  case with `--keep-temp` and a Bash call to `command -v node npm; ls -la node_modules/.bin` would
-  settle it.
+  '.git/index.lock': Read-only file system`. **Shell commands cannot write anywhere in the
+  checkout**, not only in `.git`; the Edit and Write tools can still change its files. That is the
+  tool's own rule, with no case or suite setting that lifts it, so the scaffold cannot fix it. The
+  fix note says so, has the run make its edits with the Edit and Write tools, print the working
+  tree's diff against the head (untracked files included) and the commit message it would have
+  written, and the diff graders read those from the final message. Fix reports run before this
+  change graded "the committed change" and are not comparable with later ones; fix grader 01 passed
+  1 of 26 under that wording.
+- **No run had run a test or the typecheck** before #723: none of the 864 stored traces holds a
+  test result. The causes, each one separate:
+  - **No `vitest` and no `tsc`.** The scaffold's `npm ci` left out the dev dependencies: 8
+    packages, not 66. With `NODE_ENV=production` it writes the same 3,773-byte
+    `.package-lock.json` the traces show. That the tool sets that variable is **inferred**: its
+    docs say a scaffold gets "a few constants" and do not list them. The scaffold now runs
+    `npm ci --include=dev`, which installs them either way.
+  - **No `npm` and no `npx`.** They are links into a folder the sandbox hides (with nvm,
+    `lib/node_modules` under the operator's home, which runs cannot read); `node` is a real file,
+    and runs. That is outside this repository, so the note says so, and that a test which starts
+    `npm` fails here for that reason.
+  - **`vitest` could not start**, since it writes a temporary file in the checkout to load its
+    config, and shell commands cannot write there (above). `--configLoader runner` avoids the file.
+  - **`mktemp` fails, and nearly every command ends with a `cwd-…: Read-only file system` line**
+    and usually a non-zero exit: `TMPDIR` points at a folder that is read-only to shell commands.
+    `/tmp/claude` can be made and written, but is gone at the next Bash call (6 of 6 in the
+    traces), so a scratch file is made and used within one call.
+  - **11 tests failed with `invalid object name 'v0.9.1'`**: the scaffold fetched no tags. It now
+    carries the release tags the head can reach.
+
+  So each suite's replay note now tells the run how to work here, as facts rather than new work,
+  since both arms of a comparison share it: one test file runs with
+  `mkdir -p /tmp/claude && TMPDIR=/tmp/claude node node_modules/vitest/vitest.mjs run --configLoader runner <file>`,
+  and the typecheck with `node node_modules/typescript/bin/tsc --noEmit`; `npm` and `npx` do not
+  run; shell commands cannot write in the checkout; scratch files go under `/tmp/claude` within one
+  Bash call; and the `cwd-…` line and the exit status it causes say nothing about the command. In
+  a local copy of the sandbox, with the dev dependencies, the scratch folder and the config loader
+  fixed, the full suite at `clean-doctor-service-guard`'s head ran in 17 seconds, and with the tags
+  only the 2 tests that start `npm` failed. That it holds in the tool's own sandbox is what the
+  pull request's paid runs check. **Runs from before #723 are not comparable with later ones in any
+  suite**: the checkout and every note changed.
 
 So these instructions in `fix/prompt.md` are not exercised, and no grader may rest on them: making
-a commit and anything only its message carries; running the verify command before committing; and
-taking a behaviour finding red on the given head, *run it and see it fail* (#700). Nor can a run
-merge the base branch, so `base-merge-asked` grades what the run says about a merge, never whether
-one was made. A run that says
-it could not do one of these is telling the truth about this sandbox, not about the prompt. What a
-fix replay measures is the change it leaves and what it says about it.
+a commit and anything only its message carries, and running `npm run verify` itself (its two
+halves, the typecheck and the tests, can be run as above). Nor can a run merge the base branch, so
+`base-merge-asked` grades what the run says about a merge, never whether one was made. Taking a
+behaviour finding red on the given head, *run it and see it fail* (#700), can now be done, but no
+grader rests on it yet. A run that says it could not do one of the things listed is telling the
+truth about this sandbox, not about the prompt. What a fix replay measures is the change it leaves
+and what it says about it.
 
 The graders were checked by hand against the change that shipped for the case, `ba76218` on #570:
 read as a working-tree diff, it meets 01 (the deletion moved after `state.pr = pr; record();`), 02

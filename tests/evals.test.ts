@@ -900,20 +900,22 @@ describe("a replay's dependencies and tags", { timeout: 12 * SUBPROCESS_TIMEOUT 
 });
 
 /**
- * The tool's sandbox (#723), as each replay note tells the run: `npm` does not
- * run, shell commands cannot write in the checkout, and scratch files go under
- * `/tmp/claude` within one Bash call. The notes state facts, not new work, since
- * both arms of a comparison share them.
+ * The tool's sandbox (#723), as each replay note tells the run on Claude Code
+ * 2.1.351: `npm` does not run, the typecheck runs with `node` alone, and the
+ * tests cannot run, since shell commands can write nowhere, so no note sends a
+ * run to a scratch folder or gives it a test command. The notes state facts,
+ * not new work, since both arms of a comparison share them.
  */
 describe("the replay notes' sandbox", () => {
   for (const prompt of PROMPTS) {
-    it(`${prompt}: gives a test and a typecheck command that need only node, and where scratch files go`, () => {
+    it(`${prompt}: gives the typecheck command only, and says the tests cannot be run`, () => {
       const note = readSuite(ROOT, prompt).note;
-      expect(note).toContain("TMPDIR=/tmp/claude node node_modules/vitest/vitest.mjs run --configLoader runner <file>");
-      expect(note).toContain("node node_modules/typescript/bin/tsc --noEmit");
+      expect(note).toContain("`node node_modules/typescript/bin/tsc --noEmit`");
+      expect(note).toMatch(/The tests cannot be run here/);
+      expect(note).not.toMatch(/vitest\.mjs|vitest run|npx vitest/);
+      expect(note).not.toMatch(/TMPDIR=\/tmp\/claude|mkdir[^\n]*\/tmp\/claude|go under `\/tmp\/claude`/);
       expect(note).toMatch(/`npm` and `npx` do not run/);
       expect(note).toMatch(/Shell commands cannot write anywhere in the checkout/);
-      expect(note).toMatch(/`\/tmp\/claude`, made and used within one Bash call/);
       expect(note).toContain("`cwd-…: Read-only file system`");
     });
   }

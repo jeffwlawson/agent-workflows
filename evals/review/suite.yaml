@@ -111,14 +111,15 @@ inputs:
 # the review into structured output, does not run here, so the findings have to
 # be in the final message for a grader to read.
 # The note's sandbox section answers the eval tool, not this repository
-# (#723), as seen on Claude Code 2.1.346: `npm` and `npx` are links into a
-# folder its sandbox hides; shell commands cannot write in the checkout, where
-# vitest writes a file to load its config unless `--configLoader runner` is
-# given; and `TMPDIR` is read-only to them, so each command ends with a
-# `cwd-...` error. No upstream report of any of these was found. Each line can
-# go once a run shows it false: `npm` on the path, a checkout that shell
-# commands can write, a `TMPDIR` they can write. The section states facts, not
-# work: both arms of a comparison share it.
+# (#723), as seen on Claude Code 2.1.351: `npm` and `npx` are links into a
+# folder its sandbox hides; and shell commands can write nowhere, not in the
+# checkout, not under `TMPDIR`, not under `/tmp/claude` (which 2.1.346 let them
+# write), so each command ends with a `cwd-...` error, and vitest, which needs
+# a folder to write in, runs no test. The typecheck writes nothing, and runs.
+# No upstream report of any of these was found. What would let a test run is a
+# folder the tool lets shell commands write; each line can go once a run shows
+# it false: `npm` on the path, a checkout or a `TMPDIR` shell commands can
+# write. The section states facts, not work: both arms of a comparison share it.
 note: |
   # EVAL REPLAY
 
@@ -130,13 +131,10 @@ note: |
   Shell commands run in the eval tool's sandbox, which differs from a runner's:
 
   - `npm` and `npx` do not run here: they are links into a folder the sandbox hides. `node` runs, so
-    a test or the typecheck runs with `node` alone. A test that starts `npm` fails here for that
-    reason, whatever the change.
-  - One test file: `mkdir -p /tmp/claude && TMPDIR=/tmp/claude node node_modules/vitest/vitest.mjs run --configLoader runner <file>`.
-    The typecheck: `node node_modules/typescript/bin/tsc --noEmit`.
+    the typecheck runs with `node` alone: `node node_modules/typescript/bin/tsc --noEmit`.
+  - The tests cannot be run here: vitest needs a folder to write in, and shell commands can write
+    nowhere in this sandbox, not in the checkout, not under `TMPDIR`, not under `/tmp/claude`.
   - Shell commands cannot write anywhere in the checkout, `.git` included.
-  - Scratch files go under `/tmp/claude`, made and used within one Bash call: the folder is gone at
-    the next.
   - Most commands end with a `cwd-…: Read-only file system` line, and often a non-zero exit status,
     from the sandbox: they say nothing about the command. Read its output for its result.
 

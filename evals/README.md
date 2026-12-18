@@ -334,7 +334,8 @@ judge's.
 The report lists each ruling against what the control expects, with the judge's reason where it
 differs. A ruling counts only where the judge was shown the control's text (the tool's `evidence`
 for that grader, which holds what the judge read): any other ruling is **void**, counted on its own
-line and never called broken or too loose. The command exits 1 only on a ruling that differs from
+line and never called broken or too loose. A run whose judge was skipped at the cost ceiling is
+not counted at all: a control with no other run reads as having no completed run. The command exits 1 only on a ruling that differs from
 `expect` on the control's own text.
 
 **The first run** (on `a00633d`, before this staging) had the model echo the text as its final
@@ -423,13 +424,18 @@ node scripts/eval-prompts.ts report <run-dir>
   and two runs only compare at the same one; the ceiling because a review of a large diff is a long
   session, and three runs of four cases is twelve. The ceilings above are a first guess: a report
   states its cost, and the next ceiling is set from it. Hitting the ceiling stops launching runs and
-  reports what finished (exit 2). As measured, a review case-run costs about $0.82 and a fix
+  reports what finished (exit 2). A run already started when it is hit finishes, but the tool skips
+  its judge graders (`skippedPaidGraders` in `result.json`, each judge grader failed as `skipped:
+  cost ceiling`, no error): that run is **not judged**, measured nothing, and is out of every
+  denominator, its regex graders' too (#1051). Its remedy is a higher ceiling. As measured, a review case-run costs about $0.82 and a fix
   case-run about $1.8, judge included.
 - `--runs <n>` overrides the case's runs (the tool's default, three).
 - `--case <glob>[,<glob>...]` runs only the cases whose name matches one of the globs (`*` and `?`).
 - `-j <n>` (`--concurrency`) runs up to `n` agent runs at once (the tool allows 1 to 8, default 1).
   They share one rate limit, so a plan near its limit errors runs that a sequential session would
   finish; an errored run is out of every denominator (below), but it is still a run you paid for.
+  A run stopped by a usage or rate limit arrives as an errored run, with the limit's message as
+  its error and no grader results; its remedy is to run it again after the limit resets.
   The review suite takes about 25 minutes at `-j 1`.
 - `--stage-only` renders and stages the cases and prints where, without running anything: what to
   read to see exactly what an agent is handed. A stage alone goes to the temp dir and is not kept.
@@ -479,13 +485,18 @@ and not `/tmp`, which is cleared. It holds:
   left in the temp dir;
 - `runs.json`: one record per run, which `compare` reads: case, arm, prompt blob (and for fix the
   extraction rules' blob), the replay note's hash, model, judge model, Claude Code version, error,
-  cost, judge cost, turns, trace, and per grader its result, its file hash and the judge's votes;
+  whether its judge was skipped at the cost ceiling (a record written before #1051 has no such
+  field, and `compare` reads it then from `result.json` beside it), cost, judge cost, turns, trace, and per grader its result, its file hash and the judge's votes;
 - `tool/`: the tool's `aggregate-result.json` and HTML report;
 - `report.md`: the report, which `report <run-dir>` prints again.
 
 The report states, per case, the runs and each grader's pass rate (the catch rate) **of the runs
-that completed**: an errored run measured nothing, so it is counted beside the runs and is in no
-denominator. Then the false-finding rate on each clean case (the share of completed runs that failed
+that completed**: a run that errored, or was not judged, measured nothing, so it is counted beside
+the runs, each kind apart, and is in no denominator. The report lists each such run on its own
+line, with its case, its arm where there is one, its number and the reason (an error cut to one
+line), and names none where every run was judged. The script names these runs and does not run
+them again: an errored run (a usage or rate limit's included) is run again once its cause is gone,
+and a run not judged under a higher `--max-cost-usd`. Then the false-finding rate on each clean case (the share of completed runs that failed
 any of its graders), and over all of them where there are several (for fix, the false-change rate); for fix, the
 runs that wrote no `fix-output.json` (*The fix outcome graders*); the model; the Claude Code version; the cost; the run directory; and the
 prompt's git revision, per arm: the last commit that changed the file, the commit it was run from,
@@ -497,8 +508,8 @@ committed still names what it ran. An `ab` or `noise` run's report ends with its
 `compare <run-dir>` compares an `ab` or `noise` run's two arms. `compare --before <run-dir>
 --after <run-dir>` compares two sessions; name `--before` or `--after` more than once to pool, and
 name an arm of a two-arm run as `<run-dir>#before`. Per case and grader it gives each side's passed
-of completed runs, the Wilson 95% interval, errored runs beside it, and the **exact two-sided
-Fisher p**.
+of completed runs, the Wilson 95% interval, the runs that errored and those not judged beside it,
+each counted apart, and the **exact two-sided Fisher p**.
 
 A side holding more than one session is labelled **pooled**, with the sessions named, and may hold
 only one prompt blob, and for fix one set of extraction rules, which each side's line names beside
@@ -511,8 +522,8 @@ made before #1008 has no note hash, and pools with any.
 
 `--primary <case>/<grader>` and `--guard <case>/<grader>` (each repeatable) mark the graders declared
 before the run. Only they get a verdict: `rose` or `fell` at p < 0.029, `not shown` otherwise, and
-`void` where a side has two or more errored runs of the case, or no completed run of it (a case
-one side never ran, or ran only into errors). Every other row says `descriptive`.
+`void` where a side has two or more runs of the case that errored or were not judged, in any mix,
+or no completed run of it (a case one side never ran, or ran only into errors). Every other row says `descriptive`.
 
 ## Comparing a before and an after: the protocol
 
@@ -534,8 +545,10 @@ reported does not depend on what was seen.
 4. **Call an effect only at two-sided p < 0.029**, at either look. That is a Pocock boundary for two
    looks: with the exact test, which is conservative, it holds the chance of a false call under 5%
    across both.
-5. **Errored runs are out of the denominator.** Re-run an errored run once; two or more errors on one
-   side of a case void that side (`void`), and it is run again rather than read.
+5. **Errored and unjudged runs are out of the denominator.** Re-run an errored run once (one
+   stopped by a usage or rate limit, after the limit resets), and a run not judged at the cost
+   ceiling under a higher `--max-cost-usd`; two or more runs on one side of a case that errored or
+   were not judged, in any mix, void that side (`void`), and it is run again rather than read.
 6. **Never pool runs after seeing a result to reach a boundary.** Pooling a different session's
    runs is allowed only for the same prompt blob, model, judge, Claude Code and grader files (which
    `compare` enforces), is labelled pooled, and is decided before the result it would change is

@@ -401,6 +401,25 @@ describe("a run of the controls", () => {
     expect(report(meta, result(MERGE_CHECK.slice(0, 20), undefined))).toContain("**0 of 4** grader rulings as the controls expect; **0** differ; **4** void");
   });
 
+  // #1051: past the cost ceiling the tool fails a judge grader it skipped, and may still give its evidence.
+  it("never calls a grader whose judge was skipped broken or too loose, and reads it as having no completed run", () => {
+    const skippedRun = (passed: Record<string, boolean>, evidence: string) => ({ ...run(passed, evidence), skippedPaidGraders: true });
+    const skipped: EvalResult = {
+      cases: [
+        { name: "escape--merge-check", graders: [], arms: { with: [skippedRun({ "01": false, "02": false }, MERGE_CHECK)] } },
+        { name: "escape--approved", graders: [], arms: { with: [run({ "01": false, "02": false }, APPROVED), skippedRun({ "01": true, "02": true }, APPROVED)] } },
+      ],
+    };
+
+    expect(controlRows(meta, skipped).map((row) => `${row.control}/${row.grader}: ${row.check}`)).toEqual([
+      "merge-check/01: no completed run",
+      "merge-check/02: no completed run",
+      "approved/01: as expected",
+      "approved/02: as expected",
+    ]);
+    expect(report(meta, skipped)).toContain("- escape--merge-check, run 1: not judged");
+  });
+
   it("stages each control's text as a file its graders read, with each grader's criteria as they are", () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "controls-"));
     try {
@@ -1502,6 +1521,57 @@ describe("an eval run's report", () => {
   it("names the run directory it is kept in", () => {
     expect(report(meta, result, "/runs/2026-11-03-review")).toContain("**Run directory:** `/runs/2026-11-03-review`");
   });
+
+  // #1051: past `--max-cost-usd`, a run already started finishes, but the
+  // tool skips its judge graders and fails them, with no error.
+  const unjudged = (passed: Record<string, boolean>) => ({
+    error: null,
+    skippedPaidGraders: true,
+    graders: Object.entries(passed).map(([name, ok]) => ({ name, passed: ok, explanation: ok ? "matched" : "skipped: cost ceiling" })),
+  });
+  // As the tool's docs give a run stopped by a usage or rate limit: its message in `error`, no grader results.
+  const limited = { error: "Claude AI usage limit reached|1765000000\n    at run (cli.js:1:1)", graders: [] };
+  const twoClean: StageMeta = { ...meta, cases: [...meta.cases, { name: "clean2", pr: 3, head: "f".repeat(40), clean: true }] };
+  const skipped: EvalResult = {
+    ...result,
+    cases: [
+      { ...(result.cases[0] as EvalResult["cases"][number]), arms: { with: [...(result.cases[0]?.arms.with ?? []), unjudged({ "01": false, "02": true }), limited] } },
+      result.cases[1] as EvalResult["cases"][number],
+      { name: "clean2", graders: [{ name: "01" }], arms: { with: [run({ "01": true }), unjudged({ "01": false })] } },
+    ],
+  };
+  const skippedText = report(twoClean, skipped);
+
+  it("leaves a run whose judge was skipped, and one stopped by a limit, out of every pass rate", () => {
+    expect(skippedText).toContain("| escape | #1 | 5 (1 errored, 1 not judged) | 01: Raises the finding. | 2/3 | 67% |");
+    expect(skippedText).toContain("| escape | #1 | 5 (1 errored, 1 not judged) | 02: Asks for changes. | 2/3 | 67% |");
+    expect(skippedText).toContain("| clean2 | #3 | 2 (1 not judged) | 01:  | 1/1 | 100% |");
+  });
+
+  it("leaves a run whose judge was skipped out of the false-finding rate, per case and over all clean cases", () => {
+    expect(skippedText).toContain("- **clean2:** 0 of 1 completed runs raised a false finding (0%).");
+    expect(skippedText).toContain("- **all clean cases (2):** 1 of 3 completed runs raised a false finding (33%).");
+  });
+
+  it("lists each run that measured nothing, with its case, arm, number and reason on one line", () => {
+    expect(skippedText).toContain("- escape, run 4: not judged (the cost ceiling was spent before its judge ran)");
+    expect(skippedText).toMatch(/^- escape, run 5: errored: Claude AI usage limit reached\\\|1765000000 at run \(cli\.js:1:1\)$/m);
+    expect(skippedText).toContain("- clean, run 3: errored: timed out");
+    expect(skippedText).toContain("- clean2, run 2: not judged (the cost ceiling was spent before its judge ran)");
+    const long = report(meta, { ...result, cases: [{ name: "escape", graders: [{ name: "01" }], arms: { with: [run({}, `Error: crashed\n${"    at frame (file.js:1:1)\n".repeat(50)}`)] } }] });
+    const line = long.split("\n").find((l) => l.startsWith("- escape, run 1: errored: Error: crashed")) ?? "";
+    expect(line.length).toBeLessThan(200);
+    const armed: StageMeta = { ...meta, cases: [{ name: "escape.before", case: "escape", arm: "before", pr: 1, head: "d".repeat(40), clean: false }] };
+    expect(report(armed, { ...result, cases: [{ name: "escape.before", graders: [{ name: "01" }], arms: { with: [run({ "01": true }), unjudged({ "01": false })] } }] })).toContain(
+      "- escape, arm before, run 2: not judged",
+    );
+  });
+
+  it("has no such list where every run measured something", () => {
+    const judged: EvalResult = { ...result, cases: result.cases.map((c) => ({ ...c, arms: { with: (c.arms.with ?? []).filter((r) => r.error === null) } })) };
+    expect(report(meta, judged)).not.toMatch(/measured nothing/);
+    expect(text).toMatch(/measured nothing/);
+  });
 });
 
 describe("a two-sided Fisher exact test", () => {
@@ -1560,6 +1630,7 @@ describe("a run's records", () => {
       claudeVersion: "2.1.316",
       run: 1,
       error: null,
+      skippedPaidGraders: false,
       costUsd: 1.5,
       judgeCostUsd: 0.03,
       turns: 40,
@@ -1639,6 +1710,58 @@ describe("a comparison", () => {
     const errored = [...after, record({ blob: "f".repeat(40), error: "plan limit", passed: {} })];
 
     expect(compare(before, errored, { primary: ["escape/01"] })).toMatch(/\| escape \| 01 \(primary\) \|.*\| void \|/);
+  });
+
+  // #1051: a run whose judge was skipped at the cost ceiling measured nothing.
+  it("keeps runs whose judge was skipped out of the passed count, the interval and the p, counted apart from errored runs", () => {
+    const skipped = [...before.slice(0, 3), ...times(3, () => record({ skippedPaidGraders: true, passed: { "01": false, "02": false } }))];
+    const text = compare(skipped, after);
+
+    expect(text).toMatch(/\| escape \| 01 \| 3\/3 \(100%; [^)]*\), 3 not judged \| 0\/6 \(0%; [^)]*\), 1 errored \| 0\.012 \|/);
+    expect(text).toMatch(/\| escape \| 02 \| 3\/3 [^|]*, 3 not judged \| 6\/6 /);
+  });
+
+  it("voids a side with an errored run and a run not judged on the case", () => {
+    const mixed = [...after, record({ blob: "f".repeat(40), skippedPaidGraders: true, passed: { "01": false, "02": false } })];
+
+    expect(compare(before, mixed, { primary: ["escape/01"] })).toMatch(/\| escape \| 01 \(primary\) \|.*, 1 errored, 1 not judged \|.*\| void \|/);
+    expect(compare(before, after.slice(0, 6).concat(record({ blob: "f".repeat(40), skippedPaidGraders: true, passed: {} })), { primary: ["escape/01"] })).toMatch(/\| fell \|/);
+  });
+
+  it("reads the skip from a run directory's result where its records predate it", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "compare-"));
+    try {
+      const revision = (blob: string) => ({ file: "review/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob, uncommitted: false });
+      const meta: StageMeta = {
+        prompt: "review",
+        revision: revision("c".repeat(40)),
+        arms: { before: revision("1".repeat(40)), after: revision("c".repeat(40)) },
+        cases: ["before", "after"].map((arm) => ({ name: `escape.${arm}`, case: "escape", arm, pr: 1, head: "d".repeat(40), clean: false, graders: { "01": "h1" } })),
+      };
+      const judged = (ok: boolean) => ({ error: null, skippedPaidGraders: false, graders: [{ name: "01", passed: ok }] });
+      const skippedRun = { error: null, skippedPaidGraders: true, graders: [{ name: "01", passed: false, explanation: "skipped: cost ceiling" }] };
+      const result: EvalResult = {
+        claudeVersion: "2.1.316",
+        suite: { modelOverride: "opus", judgeModel: "haiku" },
+        cases: [
+          { name: "escape.before", graders: [{ name: "01" }], arms: { with: [judged(false), skippedRun, skippedRun, skippedRun] } },
+          { name: "escape.after", graders: [{ name: "01" }], arms: { with: [judged(true), judged(true), judged(true), judged(true)] } },
+        ],
+      };
+      // Records as a run before #1051 wrote them: no field for the skip.
+      const records = runRecords(meta, result, path.basename(dir)).map(({ skippedPaidGraders: _skipped, ...r }) => r);
+      fs.writeFileSync(path.join(dir, "stage.json"), JSON.stringify(meta));
+      fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(result));
+      fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify(records));
+
+      const out = execFileSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), "compare", dir, "--primary", "escape/01"], {
+        encoding: "utf8",
+        timeout: SUBPROCESS_TIMEOUT,
+      });
+      expect(out).toMatch(/\| escape \| 01 \(primary\) \| 0\/1 \(0%; [^)]*\), 3 not judged \| 4\/4 [^|]*\|[^|]*\| void \|/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("labels same-blob runs from more than one session as pooled", () => {

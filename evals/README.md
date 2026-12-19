@@ -65,7 +65,7 @@ section). Two more, #678 and #692, were retired (#920 and #1059; *The retired cl
 below). Each was approved by
 the loop with no finding open and no follow-up, has no maintainer review or comment, was squashed
 with its approved head's tree, and has code and tests in its diff; what `main` has changed in its
-files since is named in its `replay.yaml`. #681 was
+files since is named in its `replay.yaml`, and for #681 none of it fixes the change. #681 was
 approved at its first review, so its negative control is another pull request's review. The
 report gives each clean case's rate, and with more than one, the rate over all of them, which pools
 runs of different pull requests and is read beside the per-case lines.

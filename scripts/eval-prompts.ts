@@ -1563,6 +1563,293 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
   return `${lines.join("\n")}\n`;
 };
 
+/** One stored run as `analyze` reads it: its record, and its trace where one was kept. */
+export interface StoredRun {
+  readonly record: RunRecord;
+  /** Where its trace is kept, as the list names it; absent where the record names none. */
+  readonly tracePath?: string;
+  /** The trace's text; absent where there was none to read at `tracePath`. */
+  readonly trace?: string;
+}
+
+/** A grader passing at most this share of its runs can hardly fall; at least 1 minus it, hardly rise. */
+const STUCK = 0.2;
+/** Under this many counted runs a grader is not called stuck. */
+const STUCK_MIN_RUNS = 6;
+/** The share of rulings with votes whose votes disagree, from which a grader is listed as split. */
+const SPLIT = 0.1;
+/** A run more than this many times its median, or less than its inverse, is an outlier. */
+const OUTLIER = 2;
+/** A failure message seen in fewer than this share of the traced runs is counted on one line. */
+const RARE = 0.1;
+
+/**
+ * The name a shell or a coreutil opens its own message with: lowercase, with
+ * no extension, alone or as an absolute path (`cat`, `/bin/bash`). Not a
+ * file a `grep` names (`x/README.md:416:`), nor a capitalised word of prose
+ * (`Reason:`).
+ */
+const PROG = String.raw`(?:/[^\s/:]+)*/?[a-z][a-z0-9_+-]*`;
+
+/**
+ * A line of a tool's output that says something failed: the shell's and
+ * coreutils' own words, `prog: [...: ]<strerror>` with the error ending the
+ * line, and `prog: cannot <verb> '<operand>'` with the operand quoted as they
+ * quote it; and git's, npm's and node's leading `fatal:`, `error:`, `npm ERR!`,
+ * `npm error` or `Error:`, in their own case and with the colon. Narrow on
+ * purpose: a Bash result is read whether or not it is marked failed, and a
+ * `cat` or `grep` of source would match anything looser.
+ */
+const FAILURE_LINE = [
+  new RegExp(String.raw`^${PROG}: (?:.*: )?(?:command not found|No such file or directory|Permission denied|Operation not permitted|Read-only file system|Is a directory|Not a directory)$`),
+  new RegExp(String.raw`^${PROG}: (?:failed to|cannot|can't|unable to) [^'‘"]*['‘"]`),
+  /^(?:fatal:|error:|npm ERR! |npm error )/,
+  /^Error: /,
+];
+
+/** What differs per run in a failure message, replaced so the same failure groups as one. */
+const normalise = (line: string): string =>
+  line
+    .replace(/<\/?tool_use_error>/g, "")
+    // The shell's working-directory file, path and all (Claude Code 2.1.316):
+    // `<sandboxTmpDir>/cwd-<id>` under its sandbox, `<tmp>/claude-<id>-cwd`
+    // outside it, `<id>` being 4 hex digits with a `-<suffix>` on some calls.
+    // Before the sandbox rule, which would leave this file's name behind.
+    .replace(/(?:\/[^\s/:'"‘’]+)*\/(?:cwd-[0-9a-f]{4}(?:-[^\s/:'"‘’]+)?|claude-[0-9a-f]{4}(?:-[^\s/:'"‘’]+)?-cwd)(?=[\s:'"‘’),]|$)/g, "<cwd-file>")
+    .replace(/(?:\/[^\s/:'"‘’]+)*\/claude-eval-[A-Za-z0-9_]+/g, "<sandbox>")
+    .replace(/(?:\/private)?\/tmp\/e-[A-Za-z0-9_]+/g, "<sandbox>")
+    .replace(/\b[0-9a-f]{7,40}\b/g, "<sha>")
+    .replace(/\bline \d+/g, "line N")
+    .replace(/:\d+(?=[:\s),]|$)/g, ":N")
+    .trim();
+
+/** A trace's tool calls: per result, its tool's name, whether it was marked failed, and its text. */
+type ToolCall = { readonly tool: string; readonly failed: boolean; readonly text: string };
+
+/** A trace's tool calls, or the line that does not parse: an unread line is never a line with no failures. */
+const toolCalls = (trace: string): { calls: ToolCall[] } | { badLine: number } => {
+  const names = new Map<string, string>();
+  const calls: ToolCall[] = [];
+  const lines = trace.split("\n");
+  for (const [i, line] of lines.entries()) {
+    if (line.trim() === "") continue;
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      return { badLine: i + 1 };
+    }
+    const e = (typeof entry === "object" && entry !== null ? entry : {}) as { type?: unknown; message?: { content?: unknown } };
+    const content = Array.isArray(e.message?.content) ? (e.message.content as Record<string, unknown>[]) : [];
+    for (const block of content) {
+      if (typeof block !== "object" || block === null) continue;
+      if (e.type === "assistant" && block["type"] === "tool_use" && typeof block["id"] === "string") {
+        names.set(block["id"], typeof block["name"] === "string" ? block["name"] : "(unknown tool)");
+      }
+      if (e.type === "user" && block["type"] === "tool_result") {
+        const body = block["content"];
+        const text =
+          typeof body === "string"
+            ? body
+            : Array.isArray(body)
+              ? body.flatMap((part: unknown) => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? [(part as { text: string }).text] : [])).join("\n")
+              : "";
+        const id = block["tool_use_id"];
+        calls.push({ tool: (typeof id === "string" ? names.get(id) : undefined) ?? "(unknown tool)", failed: block["is_error"] === true, text });
+      }
+    }
+  }
+  return { calls };
+};
+
+/**
+ * A tool call's failure messages, normalised: from every Bash result, marked
+ * failed or not, since a failure inside a pipeline exits 0, each line that
+ * reads as a failure; from another tool's, only where marked failed. A result
+ * marked failed with no line recognised says so, rather than counting as none.
+ */
+const failureMessages = (call: ToolCall): string[] => {
+  if (call.tool !== "Bash" && !call.failed) return [];
+  const lines = call.text.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !/^Exit code \d+$/.test(line));
+  const found = lines.filter((line) => FAILURE_LINE.some((re) => re.test(line)));
+  const messages = found.length > 0 ? found : call.failed ? [call.tool === "Bash" || lines[0] === undefined ? "(marked failed; no message recognised)" : lines[0]] : [];
+  return [...new Set(messages.map(normalise))];
+};
+
+const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+};
+
+/**
+ * What stored runs show across sessions, with no model call (#1053): graders
+ * stuck near 0% or 100%, graders whose judge's votes split, runs far from
+ * their arm's median cost or turns, and the tool calls that failed, grouped
+ * by message. Descriptive only: no verdict, no p.
+ *
+ * Runs count as `report` counts them: a run that errored or was not judged
+ * is in no list, and the opening lines count each kind apart. A grader's row
+ * pools its runs of one prompt, case and grader file over every session, arm
+ * and prompt revision given; a grader whose file changed has a row per file.
+ */
+export const analyze = (runs: readonly StoredRun[]): string => {
+  const records = runs.map((r) => r.record);
+  const sessions = [...new Set(records.map((r) => r.session))];
+  const counted = runs.filter((r) => measured(r.record));
+  const apart = unmeasuredCounts(records);
+  const lines = [
+    "### Eval analysis",
+    "",
+    `- **Read:** ${sessions.length} session(s): ${sessions.join(", ")}`,
+    `- **Runs:** ${records.length} run(s): ${counted.length} counted; left out ${apart.length === 0 ? "none" : apart.join(", ")} (in no list below)`,
+  ];
+
+  // One row per prompt, case, grader, grader file and rule.
+  type Row = { prompt: PromptName; case: string; grader: string; hash: string | null; rule: GraderRule | undefined; runs: RunRecord[] };
+  const rows = new Map<string, Row>();
+  for (const { record: r } of counted) {
+    for (const g of r.graders) {
+      const key = JSON.stringify([r.prompt, r.case, g.name, g.hash, g.rule ?? null]);
+      const row = rows.get(key) ?? { prompt: r.prompt, case: r.case, grader: g.name, hash: g.hash, rule: g.rule, runs: [] };
+      row.runs.push(r);
+      rows.set(key, row);
+    }
+  }
+  const head = (row: Row): string =>
+    `| ${row.prompt} | ${row.case} | ${graderLabel(row.grader, row.rule)} | ${row.hash === null ? "(not recorded)" : `\`${row.hash.slice(0, 12)}\``} |`;
+
+  const rated = [...rows.values()].map((row) => ({ row, ...tally(row.runs, row.grader, row.rule) }));
+  const judged = rated.filter((r) => r.n >= STUCK_MIN_RUNS);
+  const few = rated.length - judged.length;
+  const stuckTable = (list: typeof rated): string[] =>
+    list.length === 0
+      ? ["None."]
+      : ["| Prompt | Case | Grader | File | Passed | Rate |", "| --- | --- | --- | --- | --- | --- |", ...list.map((r) => `${head(r.row)} ${r.passed}/${r.n} | ${percent(r.passed, r.n)} |`)];
+  lines.push(
+    "",
+    "#### Stuck graders",
+    "",
+    `Over the runs each is counted over, as \`report\` counts them. ${few} grader${few === 1 ? "" : "s"} counted over too few runs (under ${STUCK_MIN_RUNS}) to call stuck.`,
+    "",
+    `**Cannot fall** (passed at most ${100 * STUCK}%: no use as a guard, which must be able to fall):`,
+    "",
+    ...stuckTable(judged.filter((r) => r.passed / r.n <= STUCK)),
+    "",
+    `**Cannot rise** (passed at least ${100 * (1 - STUCK)}%: no use as a primary, which must be able to rise; what a guard should look like):`,
+    "",
+    ...stuckTable(judged.filter((r) => r.passed / r.n >= 1 - STUCK)),
+  );
+
+  const splits = [...rows.values()]
+    .map((row) => {
+      const voted = row.runs.flatMap((r) => r.graders.filter((g) => g.name === row.grader && g.hash === row.hash && g.judgeVotes.length > 0));
+      return { row, split: voted.filter((g) => new Set(g.judgeVotes).size > 1).length, of: voted.length };
+    })
+    .filter((s) => s.of > 0 && s.split / s.of >= SPLIT)
+    .sort((a, b) => b.split / b.of - a.split / a.of);
+  lines.push(
+    "",
+    "#### Split votes",
+    "",
+    `Graders whose judge's votes disagreed in at least ${100 * SPLIT}% of the rulings that have votes, most split first.`,
+    "",
+    ...(splits.length === 0
+      ? ["None."]
+      : ["| Prompt | Case | Grader | File | Split | Rulings with votes | Share |", "| --- | --- | --- | --- | --- | --- | --- |", ...splits.map((s) => `${head(s.row)} ${s.split} | ${s.of} | ${percent(s.split, s.of)} |`)]),
+  );
+
+  const groups = new Map<string, StoredRun[]>();
+  for (const run of counted) {
+    const key = JSON.stringify([run.record.session, run.record.case, run.record.arm]);
+    groups.set(key, [...(groups.get(key) ?? []), run]);
+  }
+  const outliers: string[] = [];
+  for (const group of groups.values()) {
+    for (const [measure, value, show] of [
+      ["turns", (r: RunRecord) => r.turns, (n: number) => String(n)],
+      ["cost", (r: RunRecord) => r.costUsd, (n: number) => `$${n.toFixed(2)}`],
+    ] as const) {
+      const mid = median(group.map((run) => value(run.record)));
+      if (mid <= 0) continue;
+      for (const run of group) {
+        const ratio = value(run.record) / mid;
+        if (ratio <= OUTLIER && ratio >= 1 / OUTLIER) continue;
+        const r = run.record;
+        outliers.push(`| ${r.session} | ${r.case} | ${r.arm} | ${r.run} | ${measure} | ${show(value(r))} | ${show(mid)} | ${ratio.toFixed(1)}x | ${run.tracePath === undefined ? "(no trace)" : `\`${run.tracePath}\``} |`);
+      }
+    }
+  }
+  lines.push(
+    "",
+    "#### Outlier runs",
+    "",
+    `Counted runs whose cost or turns are more than ${OUTLIER} times, or less than 1/${OUTLIER} of, the median for the same session, case and arm.`,
+    "",
+    ...(outliers.length === 0
+      ? ["None."]
+      : ["| Session | Case | Arm | Run | Measure | Value | Median | Ratio | Trace |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |", ...outliers]),
+  );
+
+  const unread: string[] = [];
+  let traced = 0;
+  let total = 0;
+  let failed = 0;
+  const messages = new Map<string, { tools: Set<string>; calls: number; runs: Set<number> }>();
+  for (const [index, run] of counted.entries()) {
+    const r = run.record;
+    const name = `${r.session} ${r.case}${r.arm === "" ? "" : `.${r.arm}`} run ${r.run}`;
+    if (run.tracePath === undefined) {
+      unread.push(`- ${name}: no trace kept`);
+      continue;
+    }
+    if (run.trace === undefined) {
+      unread.push(`- ${name}: no trace at \`${run.tracePath}\``);
+      continue;
+    }
+    const read = toolCalls(run.trace);
+    if ("badLine" in read) {
+      unread.push(`- ${name}: line ${read.badLine} of \`${run.tracePath}\` does not parse`);
+      continue;
+    }
+    traced += 1;
+    for (const call of read.calls) {
+      total += 1;
+      if (call.failed) failed += 1;
+      for (const message of failureMessages(call)) {
+        const group = messages.get(message) ?? { tools: new Set(), calls: 0, runs: new Set() };
+        group.tools.add(call.tool);
+        group.calls += 1;
+        group.runs.add(index);
+        messages.set(message, group);
+      }
+    }
+  }
+  const sorted = [...messages.entries()].sort(([, a], [, b]) => b.runs.size - a.runs.size || b.calls - a.calls);
+  const common = sorted.filter(([, g]) => g.runs.size >= RARE * traced);
+  const rare = sorted.filter(([, g]) => g.runs.size < RARE * traced);
+  const rareCalls = rare.reduce((n, [, g]) => n + g.calls, 0);
+  lines.push(
+    "",
+    "#### Failed tool calls",
+    "",
+    `${failed} of ${total} tool calls were marked failed, over ${traced} traced runs. Messages are read line by line: from every Bash result, marked failed or not, and from another tool's only where marked failed; the sandbox path, the shell's working-directory file, line numbers and SHAs are replaced.`,
+    "",
+    ...(common.length === 0
+      ? ["None."]
+      : [
+          "| Message | Tools | Calls | Runs |",
+          "| --- | --- | --- | --- |",
+          ...common.map(([message, g]) => `| \`${oneLine(message, 200).replaceAll("`", "'")}\` | ${[...g.tools].sort().join(", ")} | ${g.calls} | ${g.runs.size} |`),
+        ]),
+    ...(rare.length === 0
+      ? []
+      : ["", `${rare.length} more message${rare.length === 1 ? "" : "s"}, each seen in under ${100 * RARE}% of the ${traced} traced runs (${rareCalls} call${rareCalls === 1 ? "" : "s"}).`]),
+    ...(unread.length === 0 ? [] : ["", `**${unread.length} run(s) not read**, so in no count above, never as runs with no failures:`, "", ...unread]),
+  );
+  return `${lines.join("\n")}\n`;
+};
+
 /** A prompt a pull request changes, by its blob at the merge-base and at the head. */
 export interface PromptChange {
   readonly prompt: PromptName;
@@ -1698,6 +1985,7 @@ const USAGE = [
   "  node scripts/eval-prompts.ts report <run-dir>",
   "  node scripts/eval-prompts.ts compare <ab-or-noise-run-dir> [--primary <case>/<grader>]... [--guard <case>/<grader>]...",
   "  node scripts/eval-prompts.ts compare --before <run-dir>[#<arm>]... --after <run-dir>[#<arm>]... [--primary ...]... [--guard ...]...",
+  "  node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]",
 ].join("\n");
 
 const refuse = (why: string): never => {
@@ -1897,6 +2185,50 @@ const runCompare = (args: readonly string[]): void => {
   console.log(text);
 };
 
+/**
+ * `analyze`: every run of each run directory named, pooled, with its trace
+ * where one was kept, as Markdown on stdout. It writes nothing. A run of the
+ * controls is refused: its graders are meant to pass or fail, and its report
+ * already sets each ruling against what it should be.
+ */
+const runAnalyze = (args: readonly string[]): void => {
+  if (args.length === 0) refuse("`analyze` takes one or more run directories, each one a run of cases printed.");
+  const flag = args.find((arg) => arg.startsWith("-"));
+  if (flag !== undefined) refuse(`Refusing \`${flag}\`: \`analyze\` takes only run directories.`);
+  const runs: StoredRun[] = [];
+  // A directory named twice is one session, not two to pool.
+  for (const dir of [...new Set(args)]) {
+    const stageFile = path.join(dir, "stage.json");
+    if (!fs.existsSync(stageFile) || !(fs.existsSync(path.join(dir, "runs.json")) || fs.existsSync(path.join(dir, "result.json")))) {
+      refuse(`${dir} is not a run directory (it has no stage.json beside a runs.json or result.json): pass a directory a run of cases printed.`);
+    }
+    let records: RunRecord[] = [];
+    try {
+      if (readJson<StageMeta>(stageFile).controls !== undefined) {
+        refuse(`${dir} is a run of the controls, whose graders are meant to pass or fail, and whose report already checks each ruling: pass a run of cases (\`<prompt>\`, \`ab\` or \`noise\`).`);
+      }
+      records = loadRecords(dir);
+    } catch (error) {
+      refuse(`${dir} could not be read as a run directory (${error instanceof Error ? error.message : String(error)}): pass a directory a run of cases printed.`);
+    }
+    for (const record of records) {
+      if (record.trace === null) {
+        runs.push({ record });
+        continue;
+      }
+      const tracePath = path.join(dir, record.trace);
+      let trace: string | undefined;
+      try {
+        trace = fs.readFileSync(tracePath, "utf8");
+      } catch {
+        trace = undefined;
+      }
+      runs.push({ record, tracePath, ...(trace === undefined ? {} : { trace }) });
+    }
+  }
+  console.log(analyze(runs));
+};
+
 /** The options every command that runs cases takes. */
 interface RunOptions {
   readonly model: string;
@@ -2017,6 +2349,10 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   }
   if (first === "compare") {
     runCompare(rest);
+    process.exit(0);
+  }
+  if (first === "analyze") {
+    runAnalyze(rest);
     process.exit(0);
   }
   if (first === "check-comparison") {

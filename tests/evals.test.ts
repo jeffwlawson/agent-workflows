@@ -44,6 +44,7 @@ import {
   promptChanges,
   type Arm,
   type EvalResult,
+  type GraderRule,
   type RunRecord,
   type StoredRun,
   type StageMeta,
@@ -2528,14 +2529,14 @@ type SourceRun = {
   readonly message?: string | null;
   readonly graders: Readonly<Record<string, { passed: boolean; votes?: boolean[]; evidence?: string }>>;
 };
-const regradeSource = (stored: Readonly<Record<string, string>>, runs: readonly SourceRun[], over: { readonly judge?: string; readonly caseName?: string; readonly prompt?: "fix" | "review" } = {}): string => {
+const regradeSource = (stored: Readonly<Record<string, string>>, runs: readonly SourceRun[], over: { readonly judge?: string; readonly caseName?: string; readonly prompt?: "fix" | "review"; readonly grading?: Record<string, GraderRule> } = {}): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-source-"));
   const caseName = over.caseName ?? REGRADE_CASE;
   const blob = (text: string): string => createHash("sha1").update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest("hex");
   const meta: StageMeta = {
     prompt: over.prompt ?? "fix",
     revision: { file: `${over.prompt ?? "fix"}/prompt.md`, head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false },
-    cases: [{ name: caseName, case: caseName, pr: 1, head: "d".repeat(40), clean: false, graders: Object.fromEntries(Object.entries(stored).map(([g, text]) => [g, blob(text)])) }],
+    cases: [{ name: caseName, case: caseName, pr: 1, head: "d".repeat(40), clean: false, graders: Object.fromEntries(Object.entries(stored).map(([g, text]) => [g, blob(text)])), ...(over.grading === undefined ? {} : { grading: over.grading }) }],
   };
   fs.mkdirSync(path.join(dir, "evals", caseName, "graders"), { recursive: true });
   for (const [g, text] of Object.entries(stored)) fs.writeFileSync(path.join(dir, "evals", caseName, "graders", `${g}.md`), text);
@@ -2829,7 +2830,7 @@ describe("a regrade's report", () => {
     const reviewGrader = (name: string): string => fs.readFileSync(path.join(ROOT, "evals", "review", GIVEN_CASE, "graders", `${name}.md`), "utf8");
     const rewordedReview = (name: string): string => `${reviewGrader(name).trimEnd()} An earlier wording.\n`;
     const stagedReview = (stored: Record<string, string>, runs: readonly SourceRun[]): StageMeta => {
-      const source = regradeSource(stored, runs, { caseName: GIVEN_CASE, prompt: "review" });
+      const source = regradeSource(stored, runs, { caseName: GIVEN_CASE, prompt: "review", grading: { "02": { kind: "given", grader: "01" } } });
       const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
       try {
         return stageRegrade(ROOT, source, out);
@@ -2857,6 +2858,29 @@ describe("a regrade's report", () => {
       expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02 given 01, current wording: 01's ruling is unknown`);
     });
 
+    it("counts the stored wording of a grader made `given` another since over every run, under its own rule", () => {
+      const fail = { passed: false, votes: [false, false, false] };
+      const source = regradeSource({ "01": reviewGrader("01"), "02": rewordedReview("02") }, [{ message: "early", graders: { "01": pass, "02": pass } }, { message: "late", graders: { "01": fail, "02": fail } }], { caseName: GIVEN_CASE, prompt: "review" });
+      const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
+      let meta: StageMeta;
+      try {
+        meta = stageRegrade(ROOT, source, out);
+      } finally {
+        fs.rmSync(source, { recursive: true, force: true });
+        fs.rmSync(out, { recursive: true, force: true });
+      }
+      const text = report(
+        meta,
+        session(meta, {
+          [name(1)]: { "02": judged(true, "early"), "02-stored": judged(true, "early") },
+          [name(2)]: { "02": judged(true, "late"), "02-stored": judged(false, "late") },
+        }),
+      );
+
+      expect(text).toContain(`| ${GIVEN_CASE} |  | 02 (rule: none → given 01) | 1/2 | 1/2 | 1/1 | 0 |`);
+      expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02: stored wording fail (FAIL FAIL FAIL); current wording pass (PASS PASS PASS); the current wording's rule (given 01) does not count this run`);
+    });
+
     it("counts a run given a conditioning grader that changed by its ruling judged now, and names the run where that ruling is void", () => {
       const meta = stagedReview({ "01": rewordedReview("01"), "02": rewordedReview("02") }, [{ message: "early", graders: { "01": pass, "02": pass } }, skipped]);
       const text = report(
@@ -2870,6 +2894,38 @@ describe("a regrade's report", () => {
       expect(text).toContain(`| ${GIVEN_CASE} |  | 02 given 01 | 1/1 | 1/1 | 1/2 | 0 |`);
       expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02 given 01, stored wording: 01's ruling is unknown (its ruling in the stored wording is void)`);
     });
+  });
+
+  it("counts each wording under its own rule, names both rules on the row, and says above the differing runs which differ by rule", () => {
+    // 01 was counted given 03 when the run was graded; the case now counts it by its pass rate alone.
+    const source = regradeSource(
+      { ...unchanged(), "01": reworded("01") },
+      [ran(true, {}, "one"), ran(true, {}, "two"), ran(false, { "03": { passed: false, votes: [false, false, false] } }, "three")],
+      { grading: { "01": { kind: "given", grader: "03" } } },
+    );
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
+    let meta: StageMeta;
+    try {
+      meta = stageRegrade(ROOT, source, out);
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+    const name = (n: number): string => `${REGRADE_CASE}--run-${n}`;
+    const text = report(
+      meta,
+      session(meta, {
+        [name(1)]: { "01": judged(true, "one"), "01-stored": judged(true, "one") },
+        [name(2)]: { "01": judged(false, "two"), "01-stored": judged(true, "two") },
+        [name(3)]: { "01": judged(true, "three"), "01-stored": judged(false, "three") },
+      }),
+    );
+
+    // The stored wording counts only runs 1 and 2, which passed 03; the current wording counts all three.
+    expect(text).toContain(`| ${REGRADE_CASE} |  | 01 (rule: given 03 → none) | 2/2 | 2/2 | 2/3 | 0 |`);
+    expect(text).toMatch(/rule changed.*01 \(given 03 → none\)/i);
+    expect(text).toContain(`- ${REGRADE_CASE}, run 3, grader 01: stored wording fail (FAIL FAIL FAIL); current wording pass (PASS PASS PASS); the stored wording's rule (given 03) does not count this run`);
+    expect(text).toContain(`- ${REGRADE_CASE}, run 2, grader 01: stored wording pass (PASS PASS PASS); current wording fail (FAIL FAIL FAIL)\n`);
   });
 
   it("names a run this session measured nothing on by the source's run number, out of both wordings' counts", () => {

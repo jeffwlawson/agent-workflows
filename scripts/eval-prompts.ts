@@ -1379,6 +1379,9 @@ const tally = (runs: readonly Graded[], grader: string, rule: GraderRule | undef
   return { passed: over.filter((run) => passes(run, grader)).length, n: over.length };
 };
 
+/** A grader's rule in a sentence: `given 01`, `verdict`, or `none` (counted by its pass rate). */
+const ruleText = (rule: GraderRule | undefined): string => (rule === undefined ? "none" : rule.kind === "verdict" ? "verdict" : `given ${rule.grader}`);
+
 /** A grader as a table names it: `04 (verdict)`, `02 given 01`, or its name. */
 const graderLabel = (name: string, rule: GraderRule | undefined): string =>
   rule === undefined ? name : rule.kind === "verdict" ? `${name} (verdict)` : `${name} given ${rule.grader}`;
@@ -1521,6 +1524,12 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
   type Column = { passed: number; n: number };
   type Row = { case: string; arm: string; grader: string; kind: RegradedGrader["kind"]; rule?: GraderRule; firstRule?: GraderRule; first: Graded[]; stored: Graded[]; current: Graded[]; void: number };
   const rows = new Map<string, Row>();
+  /** A grader's rule in one wording: the stored wording's is the one the source run holds, the current wording's the case's now. */
+  const columnRule = (g: { readonly rule?: GraderRule; readonly firstRule?: GraderRule }, column: "stored" | "current"): GraderRule | undefined =>
+    column === "stored" ? g.firstRule : g.rule;
+  const ruleChanged = (g: { readonly kind: RegradedGrader["kind"]; readonly rule?: GraderRule; readonly firstRule?: GraderRule }): boolean =>
+    g.kind === "changed" && ruleText(g.rule) !== ruleText(g.firstRule);
+  const changedRules: string[] = [];
   const moved: string[] = [];
   const voids: string[] = [];
   const lost: string[] = [];
@@ -1566,6 +1575,8 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
       if (r.firstJudged && g.kind === "changed") row.first.push({ graders: Object.entries(r.firstRulings).map(([name, passed]) => ({ name, passed })) });
       const ruling = rulings?.get(g.name);
       if (ruling === undefined) continue;
+      // The wordings whose rule is `given` a grader this run did not pass, so their count leaves it out.
+      const uncounted = new Set<"stored" | "current">();
       for (const column of ["stored", "current"] as const) {
         const value = ruling[column];
         if (value === "void") {
@@ -1573,18 +1584,25 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
           voids.push(`- ${where}, grader ${g.name}, ${column} wording: the judge was not shown the staged text`);
         } else if (value !== undefined) {
           const now = known(column);
+          // Each wording is counted under its own rule: the stored one under the rule the source run holds, the current one under the case's.
+          const rule = columnRule(g, column);
           // Under `given`, a run whose conditioning ruling is unknown is in no count, and is named: not read as a fail.
-          const condition = g.rule?.kind === "given" ? g.rule.grader : undefined;
+          const condition = rule?.kind === "given" ? rule.grader : undefined;
           if (condition !== undefined && !now.has(condition)) {
-            unknownCondition.push(`- ${where}, grader ${graderLabel(g.name, g.rule)}, ${column} wording: ${condition}'s ruling is unknown (${unknownWhy(column, condition)})`);
+            unknownCondition.push(`- ${where}, grader ${graderLabel(g.name, rule)}, ${column} wording: ${condition}'s ruling is unknown (${unknownWhy(column, condition)})`);
           } else {
             row[column].push({ graders: [...now].map(([name, passed]) => ({ name, passed })) });
+            if (condition !== undefined && now.get(condition) !== true) uncounted.add(column);
           }
         }
       }
       const { stored, current } = ruling;
       if (stored !== undefined && stored !== "void" && current !== undefined && current !== "void" && stored.passed !== current.passed) {
-        moved.push(`- ${where}, grader ${g.name}: stored wording ${votesText(stored)}; current wording ${votesText(current)}`);
+        // Where the rules differ, a run one wording's rule does not count differs by that rule as much as by wording: say so.
+        const outOf = ruleChanged(g)
+          ? (["stored", "current"] as const).filter((column) => uncounted.has(column)).map((column) => `; the ${column} wording's rule (${ruleText(columnRule(g, column))}) does not count this run`)
+          : [];
+        moved.push(`- ${where}, grader ${g.name}: stored wording ${votesText(stored)}; current wording ${votesText(current)}${outOf.join("")}`);
       }
     }
   }
@@ -1594,7 +1612,10 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
   };
   const table = [...rows.values()].map((row) => {
     const added = row.kind === "added";
-    return `| ${row.case} | ${row.arm} | ${graderLabel(row.grader, row.rule)} | ${added ? "no earlier ruling (added since)" : cell(row.first, row.grader, row.firstRule)} | ${added ? "n/a (no stored wording)" : cell(row.stored, row.grader, row.rule)} | ${cell(row.current, row.grader, row.rule)} | ${row.void} |`;
+    const changedRule = ruleChanged(row);
+    if (changedRule) changedRules.push(`${row.grader} (${ruleText(row.firstRule)} → ${ruleText(row.rule)}) of ${row.case}${row.arm === "" ? "" : `, arm ${row.arm}`}`);
+    const label = changedRule ? `${row.grader} (rule: ${ruleText(row.firstRule)} → ${ruleText(row.rule)})` : graderLabel(row.grader, row.rule);
+    return `| ${row.case} | ${row.arm} | ${label} | ${added ? "no earlier ruling (added since)" : cell(row.first, row.grader, row.firstRule)} | ${added ? "n/a (no stored wording)" : cell(row.stored, row.grader, row.firstRule)} | ${cell(row.current, row.grader, row.rule)} | ${row.void} |`;
   });
   const lines = [
     `### \`${meta.prompt}\` regrade, for checking graders only`,
@@ -1616,6 +1637,12 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
     "",
     "**Runs whose ruling differs between the two wordings** (the judge's votes; the tool's judge answers one word, three times a ruling, and records no reason):",
     "",
+    ...(changedRules.length === 0
+      ? []
+      : [
+          `The rule changed along with the wording for ${changedRules.join("; ")}. Each wording is counted under its own rule, so a run below that one wording's rule does not count differs by rule, not by wording alone: each such run says so.`,
+          "",
+        ]),
     ...(moved.length === 0 ? ["None."] : moved),
     ...(voids.length === 0 ? [] : ["", "**Void rulings** (the judge's `evidence` does not hold the text staged, so the ruling is in neither wording's count):", "", ...voids]),
     ...(unknownCondition.length === 0

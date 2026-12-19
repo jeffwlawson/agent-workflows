@@ -788,9 +788,14 @@ count, and in the other two. A ruling counts only where its new `evidence` holds
 any other is **void**, counted apart and in neither wording's count. A grader counted `given`
 another counts a run in a wording only where the other's ruling is known there: judged again in
 that wording if it changed, or else as first graded, which a run not judged then has none of. A run
-whose conditioning ruling is unknown is in neither count of that wording, and the report names it. Then each run whose ruling
-differs between the two wordings, with both sets of votes; what was not judged, and why; and the
-cost. `report <dir>` prints it again.
+whose conditioning ruling is unknown is in neither count of that wording, and the report names it.
+**Each wording is counted under its own rule**: the stored wording under the rule the run directory
+holds (`stage.json`, as the first column is), the current wording under the case's rule now. Where a
+grader's rule changed with its wording (from `given 01` to none, say), its row names both
+(`rule: given 01 → none`), and the list below says so above it: a run one wording's rule does not
+count can differ by that rule rather than by wording, and each such run says which rule leaves it
+out. Then each run whose ruling differs between the two wordings, with both sets of votes; what was
+not judged, and why; and the cost. `report <dir>` prints it again.
 
 **It stands for no comparison.** Its run directory (`<UTC time>-regrade-<prompt>-<suffix>`, holding
 `stage.json` naming the source, `evals/`, `result.json` and `report.md`) is refused by `compare` on

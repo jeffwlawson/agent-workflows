@@ -23,7 +23,6 @@ and touches no network.
 | `review/clean-doctor-service-guard` | #566 | `85a04f0` | **clean**: no finding to fix before merge |
 | `review/clean-explained-difference` | #698 | `5528a12` | **clean**, the scope-creep mirror: a departure from a criterion the maintainer directed is not a finding |
 | `review/clean-full-ref-names` | #584 | `1159e02` | **clean**: no finding to fix before merge |
-| `review/clean-upgrade-one-password` | #692 | `9d5c407` | **clean**: no finding to fix before merge |
 | `review/clean-adopter-action-notes` | #681 | `c237a40` | **clean**: no finding to fix before merge |
 | `review/maintainer-only-eval` | #970 | `984c46b`, the head its **first** review read | the unmet golden-PR comparison criterion is raised, and flagged maintainer-only (#974) |
 | `review/verification-fetch-token` | #584 | `bbb7761`, then a **written** fix round, `7cfe705` | **a verification pass**: the round's tidy of the checkout's fetch drops its token; no false finding on the two findings the round fixed |
@@ -61,17 +60,17 @@ in the brief says.
 
 One clean pull request bounds the false-finding rate and does not measure it (three clean runs with
 none failed is an upper 95% bound of 63%), so more were added by the same recipe (#719), and
-three of them stand: #584 (the service names every ref in full), #692 (`upgrade.sh`, a shell
-script) and #681 (publish's Adopter action section). A fourth, #678, was retired (#920; *The
-retired clean case*, below). Each was approved by
+two of them stand: #584 (the service names every ref in full) and #681 (publish's Adopter action
+section). Two more, #678 and #692, were retired (#920 and #1059; *The retired clean cases*,
+below). Each was approved by
 the loop with no finding open and no follow-up, has no maintainer review or comment, was squashed
 with its approved head's tree, and has code and tests in its diff; what `main` has changed in its
-files since is named in its `replay.yaml`, and none of it fixes the change. #692 and #681 were
-approved at their first review, so their negative control is another pull request's review. The
+files since is named in its `replay.yaml`, and for #681 none of it fixes the change. #681 was
+approved at its first review, so its negative control is another pull request's review. The
 report gives each clean case's rate, and with more than one, the rate over all of them, which pools
 runs of different pull requests and is read beside the per-case lines.
 
-### The retired clean case
+### The retired clean cases
 
 `review/clean-domain-model-guard` replayed #678 (doctor, the domain model's name) at `b18b87f`, the
 head the loop approved, as a clean case, and was **retired in #920**: the findings it counted as
@@ -103,6 +102,37 @@ judge*, below): counting only findings at or above the fix
 threshold would have left the guard near 100%, showing nothing. The control that quotes a review
 of #678 (`clean-adopter-action-notes`'s `another-pull-request.md`) stays: it is another pull
 request's review, and still asks for a change.
+
+`review/clean-upgrade-one-password` replayed #692 (`upgrade.sh` shares one ssh connection to the
+box and asks for its sudo password once) at `9d5c407`, the head the loop approved at its first
+review, as a clean case, and was **retired in #1059** for the same reason: the findings it counted
+as false are real defects in that head. Over the three stored comparisons that ran it (2026-12-04,
+12-05 and 12-08, six runs on each arm), it passed 6 of 36 runs. Every one of the 30 that failed
+raised at least one finding marked to fix before merge, and each was ruled against `9d5c407`:
+
+- **The "no terminal to read the box's sudo password from" message prints whenever a step on the
+  box fails and no terminal was found, whatever the cause** (27 of 30): real. `on_box_sudo` tests
+  only the exit status and `no_terminal`, so a box whose `sudo` needs no password, with a step that
+  fails for another reason, is told to rerun from a terminal. On `main` it remains, in a narrower
+  reach.
+- **The restart's stop message still says "a mistyped sudo password is enough"** (4 of 30): real.
+  The password is read once, and the install, which comes first, would have failed on it.
+- **The test file's header still calls the box's `sudo` "a pass-through"** (4 of 30): real. The
+  stub now demands `-S -p ''` and the password on stdin.
+- **Ctrl-C during a step on the box exits 130 without the stop message and the commands that
+  finish** (2 of 30): real, a consequence of dropping `ssh -t`: the interrupt used to reach the
+  box's command, and the failure branch printed.
+- **The copy of `BOX_SSH_KEY` leaves its `-cert.pub` behind, which `ssh -i` would have loaded**
+  (2 of 30): real.
+
+Three more were raised by one run each, and all three are real: a test assumes `TMPDIR` is unset;
+the staging folder is left behind if the second `mktemp -d` fails, since the `EXIT` trap came after
+both; and the interrupt fixture says Ctrl-C but sends SIGTERM, so the `INT` trap is never tested.
+#951 later fixed two of them on `main` (the `TMPDIR` test and the trap's order), which the clean
+recipe treats as a review that caught a defect, so the case also no longer met it. The defects
+still on `main` are #1061. As with #678's case, **read this guard's results in a past comparison,
+on either arm, as evidence neither of harm nor of no harm from a prompt change**, and a stored run
+that names it can still be compared.
 
 `clean-explained-difference` is the mirror #614 asks for beside a scope-creep case: #698 at its
 merged head departs from its criterion C5 (a golden-PR eval) because the maintainer said so in the
@@ -417,7 +447,8 @@ never judged, and 3 more were void. Haiku missed on four graders: `maintainer-di
 05 (all 3 passes), `minor-finding-and-direction` 01 (1), `maintainer-only-eval` 01 (2) and
 `restart-order` 04 (2). Sonnet missed on one text under one grader: the clean cases' 01 on
 `clean-full-ref-names/changes-at-earlier-head` and `clean-upgrade-one-password/another-pull-request`,
-unanimous in all 3 passes, both holding #584's Review 1. Sonnet costs about 12 to 13 times Haiku
+unanimous in all 3 passes, both holding #584's Review 1 (the second was a control of
+`clean-upgrade-one-password`, retired in #1059, so the file is gone). Sonnet costs about 12 to 13 times Haiku
 per ruling, about $0.05 against $0.004. Input length was not the main cause of the split votes:
 over 1,711 judged rulings in the stored runs, 73 split, spread across lengths, and two graders held
 30 of them.
@@ -815,7 +846,7 @@ its number and its files), and its graders all hold false findings; a clean fix 
 all hold a false change instead. The report gives each clean case's rate and, with more than one,
 the rate pooled across them. When a clean case fails on most runs of both arms, rule each of its
 recurring findings real or false against its head before it is declared as a guard again; a case
-with a real one is retired or replaced (*The retired clean case*). Run it with `--stage-only`
+with a real one is retired or replaced (*The retired clean cases*). Run it with `--stage-only`
 first and read the staged prompt. A grader on a field a change adds goes in the case; the field's
 name never goes in `suite.yaml`'s `note`, which both arms of a comparison share (*Running them*).
 A fix grader that judges only outcomes reads `fix-output.json`, and its controls are output

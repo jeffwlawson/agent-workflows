@@ -220,10 +220,11 @@ describe("the review evals' cases", () => {
     expect(cases.filter((c) => c.clean).length).toBeGreaterThanOrEqual(1);
   });
 
-  // #920: #678's head held the real defects its clean case counted as false
-  // findings, so the case was retired; evals/README.md records why.
+  // #920 and #1059: #678's and #692's heads held the real defects their clean
+  // cases counted as false findings, so the cases were retired; evals/README.md
+  // records why.
   it("replay no clean pull request retired for a real defect in its head", () => {
-    expect(cases.filter((c) => c.clean && c.pr === 678).map((c) => c.name)).toEqual([]);
+    expect(cases.filter((c) => c.clean && [678, 692].includes(c.pr)).map((c) => c.name)).toEqual([]);
   });
 
   // #718: a grader that passes on any blocking finding, not the case's own,

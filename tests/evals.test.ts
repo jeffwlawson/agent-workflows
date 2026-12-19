@@ -1706,6 +1706,49 @@ describe("an eval run's report", () => {
     );
   });
 
+  // #1052: the tool passes its runs an allowlist of variables, so the
+  // report says which cache lifetime the traces show the runs used.
+  describe("its prompt cache line", () => {
+    const assistant = (id: string, m5: number, h1: number): string =>
+      JSON.stringify({ type: "assistant", message: { id, usage: { cache_creation: { ephemeral_5m_input_tokens: m5, ephemeral_1h_input_tokens: h1 } } } });
+    const withTraces = (traces: Record<string, string[]>): string => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-cache-"));
+      try {
+        for (const [rel, lines] of Object.entries(traces)) {
+          fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });
+          fs.writeFileSync(path.join(dir, rel), `${lines.join("\n")}\n`);
+        }
+        return report(meta, result, dir);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it("gives one-hour writes as one-hour writes", () => {
+      expect(withTraces({ "traces/escape/1.jsonl": [assistant("m1", 0, 1200)] })).toContain(
+        "- **Prompt cache:** 0 tokens written to the five-minute cache, 1,200 to the one-hour cache, over 1 trace(s)",
+      );
+    });
+
+    it("gives five-minute writes as five-minute writes, and both where there are both", () => {
+      expect(withTraces({ "traces/escape/1.jsonl": [assistant("m1", 900, 0)] })).toContain("900 tokens written to the five-minute cache, 0 to the one-hour cache");
+      expect(withTraces({ "traces/escape/1.jsonl": [assistant("m1", 900, 0)], "traces/clean/1.jsonl": [assistant("m2", 100, 50)] })).toContain(
+        "1,000 tokens written to the five-minute cache, 50 to the one-hour cache, over 2 trace(s)",
+      );
+    });
+
+    it("counts a model call a trace records as several lines once", () => {
+      const lines = [assistant("m1", 300, 0), assistant("m1", 300, 0), JSON.stringify({ type: "user" }), assistant("m2", 200, 0), assistant("m1", 300, 0)];
+
+      expect(withTraces({ "traces/escape/1.jsonl": lines })).toContain("500 tokens written to the five-minute cache");
+    });
+
+    it("says the lifetime is not recorded where there is no trace", () => {
+      expect(withTraces({})).toContain("- **Prompt cache:** lifetime not recorded (no trace kept)");
+      expect(text).toContain("- **Prompt cache:** lifetime not recorded (no trace kept)");
+    });
+  });
+
   it("has no such list where every run measured something", () => {
     const judged: EvalResult = { ...result, cases: result.cases.map((c) => ({ ...c, arms: { with: (c.arms.with ?? []).filter((r) => r.error === null) } })) };
     expect(report(meta, judged)).not.toMatch(/measured nothing/);
@@ -1971,5 +2014,60 @@ describe("a kept sandbox", () => {
     expect(removeSandbox(root)).toBe(true);
     expect(fs.existsSync(root)).toBe(false);
     expect(removeSandbox(path.join(root, "missing"))).toBe(false);
+  });
+});
+
+// #1052: the evals ask for the five-minute prompt cache, whatever the shell holds.
+describe("the claude process an eval run starts", { timeout: 4 * SUBPROCESS_TIMEOUT }, () => {
+  const start = (ttl: string | undefined): { ttl: string; keep: string; args: string[]; dir: string } => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fake-claude-"));
+    try {
+      const bin = path.join(tmp, "bin");
+      fs.mkdirSync(bin);
+      const seen = path.join(tmp, "seen");
+      fs.writeFileSync(
+        path.join(bin, "claude"),
+        `#!/bin/sh\nprintf '%s\\n' "\${CLAUDE_CODE_PROMPT_CACHE_TTL-unset}" "\${KEEP_ME-unset}" "$@" > "${seen}"\n`,
+        { mode: 0o755 },
+      );
+      const { CLAUDE_CODE_PROMPT_CACHE_TTL: _ttl, ...env } = process.env;
+      const runs = path.join(tmp, "runs");
+      try {
+        execFileSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), "controls", "review", "--model", "m", "--max-cost-usd", "1"], {
+          encoding: "utf8",
+          timeout: SUBPROCESS_TIMEOUT,
+          stdio: "pipe",
+          env: { ...env, PATH: `${bin}${path.delimiter}${env["PATH"] ?? ""}`, EVAL_RUNS_DIR: runs, KEEP_ME: "kept", ...(ttl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: ttl }) },
+        });
+      } catch {
+        // The fake writes no result, so the script exits 1 after starting it.
+      }
+      const [seenTtl = "", keep = "", ...args] = fs.readFileSync(seen, "utf8").replace(/\n$/, "").split("\n");
+      return { ttl: seenTtl, keep, args, dir: path.join(runs, fs.readdirSync(runs)[0] ?? "") };
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+
+  it("asks for the five-minute cache whether the shell sets none or the one-hour one", () => {
+    expect(start(undefined).ttl).toBe("5m");
+    expect(start("1h").ttl).toBe("5m");
+  });
+
+  it("passes the rest of the environment and the same arguments as before", () => {
+    const { keep, args, dir } = start(undefined);
+
+    expect(keep).toBe("kept");
+    expect(args).toEqual([
+      "plugin", "eval", dir,
+      "--scaffold", "--trust-plugin",
+      "--ablation", "none", "--no-publish",
+      "--threshold", "0",
+      "--model", "m",
+      "--max-cost-usd", "1",
+      "--json", path.join(dir, "result.json"),
+      "--output-dir", path.join(dir, "tool"),
+      "--runs", "1",
+    ]);
   });
 });

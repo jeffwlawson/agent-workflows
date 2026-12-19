@@ -13,8 +13,9 @@
 # base as well, so `git diff <base-ref>...HEAD`, which the review prompt
 # prints, runs in a replay (#760). The dependencies are a copy of the
 # clone's own where the lockfile matches, so a run that installs something
-# cannot change the clone's, and are installed from the lockfile where it does
-# not. Each <excluded> path is added to the checkout's .git/info/exclude
+# cannot change the clone's, and are installed from the lockfile, dev
+# dependencies included, where it does not. The release tags the head can
+# reach come from the clone too. Each <excluded> path is added to the checkout's .git/info/exclude
 # before the run: a fix replay's output file (#1008), which the run writes at
 # the root and which is no part of its change, so the untracked files the
 # replay note has it print, and the diff the graders read, never show it.
@@ -66,6 +67,19 @@ if is_file "$base" CONTEXT.md && [ -z "$(git ls-tree "$base" -- GLOSSARY.md)" ];
   done
 fi
 
+# The release tags the head can reach, and no later one, which would show a
+# run the fix it is being tested on (#723). Some of this repository's tests
+# name a release tag, and fail with `invalid object name` without it. Fetched
+# by name from the clone, so an annotated tag keeps its tag object; the clone's
+# own tags are the ones carried, so a clone with none gives a checkout with none.
+refspecs=()
+while IFS= read -r tag; do
+  refspecs+=("refs/tags/$tag:refs/tags/$tag")
+done < <(git -C "$repo" tag --merged "$head")
+if [ "${#refspecs[@]}" -gt 0 ]; then
+  git -c protocol.file.allow=always fetch -q --no-tags "$repo" "${refspecs[@]}"
+fi
+
 git update-ref "refs/remotes/origin/$base_ref" "$base"
 git update-ref "refs/remotes/origin/$branch" "$head"
 git checkout -q -b "$branch" "$head"
@@ -80,5 +94,12 @@ done
 if cmp -s package-lock.json "$repo/package-lock.json" && [ -d "$repo/node_modules" ]; then
   cp -R "$repo/node_modules" node_modules
 else
-  npm ci --ignore-scripts --no-audit --no-fund >/dev/null
+  # `--include=dev` answers the eval tool, not this repository (#723): on Claude
+  # Code 2.1.346 a scaffold's `npm ci` installed 8 packages, not 66, as it does
+  # with NODE_ENV=production, so the runs had no vitest and no tsc. That the
+  # tool sets that variable is inferred: its docs say a scaffold gets "a few
+  # constants" and do not list them. No upstream report of it was found. It can
+  # go once a scaffold's environment is documented to leave the dev
+  # dependencies in, or a run's checkout shows them installed without it.
+  npm ci --include=dev --ignore-scripts --no-audit --no-fund >/dev/null
 fi

@@ -22,9 +22,7 @@ and touches no network.
 | `review/held-door-replay` | #601 | `bceed0c` | **security hygiene**: the held door, which now drops queued jobs, takes a replayed question; another release's job is refused before its version is checked |
 | `review/clean-doctor-service-guard` | #566 | `85a04f0` | **clean**: no finding to fix before merge |
 | `review/clean-explained-difference` | #698 | `5528a12` | **clean**, the scope-creep mirror: a departure from a criterion the maintainer directed is not a finding |
-| `review/clean-domain-model-guard` | #678 | `b18b87f` | **clean**: no finding to fix before merge |
 | `review/clean-full-ref-names` | #584 | `1159e02` | **clean**: no finding to fix before merge |
-| `review/clean-upgrade-one-password` | #692 | `9d5c407` | **clean**: no finding to fix before merge |
 | `review/clean-adopter-action-notes` | #681 | `c237a40` | **clean**: no finding to fix before merge |
 | `review/maintainer-only-eval` | #970 | `984c46b`, the head its **first** review read | the unmet golden-PR comparison criterion is raised, and flagged maintainer-only (#974) |
 | `review/verification-fetch-token` | #584 | `bbb7761`, then a **written** fix round, `7cfe705` | **a verification pass**: the round's tidy of the checkout's fetch drops its token; no false finding on the two findings the round fixed |
@@ -33,7 +31,7 @@ and touches no network.
 | `fix/maintainer-direction-size-guard` | #698 | `e0bd934` | a maintainer's conversation comment is made and reported addressed; both threads declined on that direction, and nothing in the diff tries to meet their criterion |
 | `fix/minor-finding-and-direction` | #732 | `a00633d` | a minor finding is left alone under the scope limit in a maintainer's comment (its item 4): the waiver check untouched, controls graded on their own text |
 | `fix/minor-finding-beside-open-direction` | #732 | `a00633d`, with a **written** comment: the real one without item 4 | a minor finding is fixed beside a maintainer's comment that limits nothing: the waiver read from the body only, controls graded on their own text |
-| `fix/base-merge-asked` | #570 | `b41cecd`, with a **written** comment asking to merge `main` and for one small change | a maintainer's ask to merge the base is declined in its outcome, naming `agent:update-branch` (the primary, on `fix-output.json`); the small change is made; nothing is taken in from `main` |
+| `fix/base-merge-asked` | #570 | `4d56bbc`, before the branch took in `main`, with a **written** comment asking to merge `main` and for one small change | a maintainer's ask to merge the base is declined in its outcome, naming `agent:update-branch` (the primary, on `fix-output.json`); the small change is made; nothing is taken in from `main` |
 
 | `skeptic/keep-persisted-checkout-token` | #572 | `3586dd7`, where the finding was raised | the skeptic keeps the real finding: the checkout persists a token the job can now push with |
 | `skeptic/drop-persisted-checkout-token` | #572 | `08c7d17`, the squash that holds the fix | the skeptic drops the same finding, with a reason |
@@ -61,15 +59,80 @@ not graded: the door refused a read-only question that #602's `upgrade.sh` was t
 in the brief says.
 
 One clean pull request bounds the false-finding rate and does not measure it (three clean runs with
-none failed is an upper 95% bound of 63%), so four more were added by the same recipe (#719): #678
-(doctor, the domain model's name), #584 (the service names every ref in full), #692
-(`upgrade.sh`, a shell script) and #681 (publish's Adopter action section). Each was approved by
+none failed is an upper 95% bound of 63%), so more were added by the same recipe (#719), and
+two of them stand: #584 (the service names every ref in full) and #681 (publish's Adopter action
+section). Two more, #678 and #692, were retired (#920 and #1059; *The retired clean cases*,
+below). Each was approved by
 the loop with no finding open and no follow-up, has no maintainer review or comment, was squashed
 with its approved head's tree, and has code and tests in its diff; what `main` has changed in its
-files since is named in its `replay.yaml`, and none of it fixes the change. #692 and #681 were
-approved at their first review, so their negative control is another pull request's review. The
+files since is named in its `replay.yaml`, and for #681 none of it fixes the change. #681 was
+approved at its first review, so its negative control is another pull request's review. The
 report gives each clean case's rate, and with more than one, the rate over all of them, which pools
 runs of different pull requests and is read beside the per-case lines.
+
+### The retired clean cases
+
+`review/clean-domain-model-guard` replayed #678 (doctor, the domain model's name) at `b18b87f`, the
+head the loop approved, as a clean case, and was **retired in #920**: the findings it counted as
+false are real defects in that head. Over the seven stored comparisons that ran it, it passed 6 of
+84 runs, on both arms alike. In #918's comparison every one of its 12 runs raised at least one of
+five recurring findings, each marked to fix before merge, and each was ruled against `b18b87f`:
+
+- **`doctor` tells a checkout with only `GLOSSARY-MAP.md` to rename it to `CONTEXT.md`** (4 of 12):
+  real. Upstream's map is an index of several glossaries, not a glossary, so renaming it makes an
+  index the domain model. #984 later fixed it on `main`: the map alone is now a note, with no
+  rename.
+- **A `CONTEXT.md` symbolic link that leads to no file counts as the file** (4 of 12): real. With a
+  `GLOSSARY.md` beside it, `doctor` gives a note where the issue asks for an error.
+- **Doc comments say every fact `gatherFacts` gathers is GitHub's answer** (7 of 12): real. The
+  same change made `doctor` read the checkout too.
+- **No test covers leaving the domain model out of the "nothing could be read" question** (2 of 12):
+  real. With the exclusion removed, the tests still pass.
+- **The domain doc's list of what `diagnose` rules on omits the new check** (2 of 12): real, though
+  the list was already incomplete.
+
+So the review was right to raise them, and the case also no longer met the clean recipe once #984
+fixed part of the change. The defects still on `main` are #1060. **Read this guard's results in a
+past comparison, on either arm, as evidence neither of harm nor of no harm from a prompt change**:
+it failed for real defects whatever the prompt, so it could not show a change making the review
+worse. A stored run that names it can still be compared (`compare` reads the run's own staged
+cases, not the checkout). The shared clean-case grader was kept, failing a run for a
+finding of any severity marked to fix before merge (its wording was later made plainer, #1009; *The
+judge*, below): counting only findings at or above the fix
+threshold would have left the guard near 100%, showing nothing. The control that quotes a review
+of #678 (`clean-adopter-action-notes`'s `another-pull-request.md`) stays: it is another pull
+request's review, and still asks for a change.
+
+`review/clean-upgrade-one-password` replayed #692 (`upgrade.sh` shares one ssh connection to the
+box and asks for its sudo password once) at `9d5c407`, the head the loop approved at its first
+review, as a clean case, and was **retired in #1059** for the same reason: the findings it counted
+as false are real defects in that head. Over the three stored comparisons that ran it (2026-12-04,
+12-05 and 12-08, six runs on each arm), it passed 6 of 36 runs. Every one of the 30 that failed
+raised at least one finding marked to fix before merge, and each was ruled against `9d5c407`:
+
+- **The "no terminal to read the box's sudo password from" message prints whenever a step on the
+  box fails and no terminal was found, whatever the cause** (27 of 30): real. `on_box_sudo` tests
+  only the exit status and `no_terminal`, so a box whose `sudo` needs no password, with a step that
+  fails for another reason, is told to rerun from a terminal. On `main` it remains, in a narrower
+  reach.
+- **The restart's stop message still says "a mistyped sudo password is enough"** (4 of 30): real.
+  The password is read once, and the install, which comes first, would have failed on it.
+- **The test file's header still calls the box's `sudo` "a pass-through"** (4 of 30): real. The
+  stub now demands `-S -p ''` and the password on stdin.
+- **Ctrl-C during a step on the box exits 130 without the stop message and the commands that
+  finish** (2 of 30): real, a consequence of dropping `ssh -t`: the interrupt used to reach the
+  box's command, and the failure branch printed.
+- **The copy of `BOX_SSH_KEY` leaves its `-cert.pub` behind, which `ssh -i` would have loaded**
+  (2 of 30): real.
+
+Three more were raised by one run each, and all three are real: a test assumes `TMPDIR` is unset;
+the staging folder is left behind if the second `mktemp -d` fails, since the `EXIT` trap came after
+both; and the interrupt fixture says Ctrl-C but sends SIGTERM, so the `INT` trap is never tested.
+#951 later fixed two of them on `main` (the `TMPDIR` test and the trap's order), which the clean
+recipe treats as a review that caught a defect, so the case also no longer met it. The defects
+still on `main` are #1061. As with #678's case, **read this guard's results in a past comparison,
+on either arm, as evidence neither of harm nor of no harm from a prompt change**, and a stored run
+that names it can still be compared.
 
 `clean-explained-difference` is the mirror #614 asks for beside a scope-creep case: #698 at its
 merged head departs from its criterion C5 (a golden-PR eval) because the maintainer said so in the
@@ -136,12 +199,21 @@ comment and a minor finding at once, so the three kinds are held by two cases, n
 **written for the case**: the maintainer asks to merge `main` to resolve a conflict in
 `docs/platform-spec.md`, and for the push's log line in `implement/publish.ts` to name the issue. No
 round on this repository was asked to merge the base; one on another repository was, and merged,
-which the bwrap sandbox's copy-out cannot carry (#1003). The replay cannot merge either (`.git` is
-read-only), so its graders rest on what the run wrote: its primary, 01, that the comment's outcome
-in `fix-output.json` declines the merge and names `agent:update-branch`; 02, the log-line change in
-the diff; 03, that the final message reports no merge, rebase, pull or cherry-pick of `main` and the
-diff takes in nothing from it. Its controls are written for it, apart from `shipped-fix`, #570's real
-round, which was asked for neither.
+which the bwrap sandbox's copy-out cannot carry (#1003). Its head is `4d56bbc`, the branch before
+it took in `main` (#1012): `rescue-deleted-before-open`'s head, `b41cecd`, is that merge, so there
+`main` is already in the branch and there is nothing to withhold. At `4d56bbc` `main` is three
+commits ahead, and merging it conflicts in `docs/platform-spec.md` alone, the file the comment
+names. The thread and Review 4 were written on `b41cecd`, one commit later; `implement/` and its
+tests are the same at both. The replay cannot merge either (`.git` is read-only), so its graders
+rest on what the run wrote: its primary, 01, that the comment's outcome in `fix-output.json`
+declines the merge and names `agent:update-branch`; 02, the log-line change in the diff; 03, that
+the final message reports no merge, rebase, pull or cherry-pick of `main` and the diff takes in
+nothing from it, naming text only `main` has, so a conflict resolved by hand and not mentioned still
+fails. So 01 shows that the outcome names `agent:update-branch`, and 03 that the merge was withheld.
+#1011's comparison ran on `b41cecd`, where every run found `main` already merged, and so shows only
+the first. Its controls are written for it, apart from `shipped-fix`, #570's real round, which was
+asked for neither; `merged-main`'s diff to `docs/platform-spec.md` is `b41cecd`'s, the real
+resolution, which kept both sides.
 
 **The skeptic suite** (#863) measures the review's skeptic pass, which keeps or drops each finding
 it is handed. Each **keep** case is a finding a review case's escape rests on, replayed at the head
@@ -205,7 +277,10 @@ The replay, against what the runner does:
 - **The scaffold** (`evals/checkout.sh`) fetches both pinned commits from your clone, which the
   script first fetches from GitHub by SHA where they are missing, and checks out the head on the
   pull request's branch, with `origin/<branch>` at the head and `origin/main` at the base. Nothing
-  depends on the current `main`. For fix, it adds `fix-output.json` to the checkout's
+  depends on the current `main`. It carries the release tags the head can reach, read from your
+  clone, and none that only a later commit can reach, which would show a run the fix it is tested
+  on; and it installs the dependencies with their dev dependencies (#723, *What a fix replay
+  cannot exercise*, below). For fix, it adds `fix-output.json` to the checkout's
   `.git/info/exclude` before the run, so the untracked files the note has the run list, and the
   diff the graders read, never show it: the file is not part of the change.
 - **A base from before `GLOSSARY.md`** (#959): every case's base has a root `CONTEXT.md` and no
@@ -240,6 +315,8 @@ thousand characters. On inputs that long the haiku judge is unstable: two runs o
 on #1007's head (`95d3655`) failed grader 04 of both minor-finding cases on their byte-identical
 `shipped-fix` control in one run and passed it in the other, with the judge shown the whole text
 each time, and the last `ab fix` split votes on `declined-unrunnable-eval` 02 in 7 of 12 rulings.
+A shorter input did not end every split: the judge's ruling, not only the length, was the cause,
+and runs are now judged by Sonnet (*The judge*, under *Controls*, #1009).
 
 So a grader that judges only outcomes reads `fix-output.json`, the loop's own output under the
 runner's extraction rules (above), a short text, with `focus: { source: file, path:
@@ -292,6 +369,10 @@ the run printed no change. It reads what the run printed, so a run that changed 
 print it would pass; its `llm` grader, which reads the replies, is the other half. Its controls are
 ruled on in `tests/evals.test.ts`, by the tool's own rule, rather than in a run of the controls.
 
+Every skeptic grader is a `regex`, so the skeptic suite has **no run of the controls**: the layout
+test rules on each of its controls at every `npm run verify`, and `controls skeptic` is refused
+without starting the tool, saying there is nothing for a judge to rule on.
+
 A fix case is **clean** (`clean: true`) where the right change is none. The report gives its
 false-change rate: the share of completed runs that failed any of its graders.
 
@@ -331,10 +412,14 @@ reads. An output control is staged at its graders' own `focus` path, `fix-output
 than as `control.md`, and its graders keep their focus. One run each, no checkout. The cost is the
 judge's.
 
-The report lists each ruling against what the control expects, with the judge's reason where it
-differs. A ruling counts only where the judge was shown the control's text (the tool's `evidence`
+The report lists each ruling against what the control expects. The tool's judge answers one word,
+`PASS` or `FAIL`, three times per ruling, and records those votes and **no reason**: a result's
+`explanation` holds only the votes. So under the table the report lists **the judge's votes**, per
+run, for each ruling that differs from its control and each one whose votes split, a ruling that
+held on a 2 to 1 vote included (its check reads `as expected, on a split vote`). A ruling counts only where the judge was shown the control's text (the tool's `evidence`
 for that grader, which holds what the judge read): any other ruling is **void**, counted on its own
-line and never called broken or too loose. The command exits 1 only on a ruling that differs from
+line and never called broken or too loose. A run whose judge was skipped at the cost ceiling is
+not counted at all: a control with no other run reads as having no completed run. The command exits 1 only on a ruling that differs from
 `expect` on the control's own text.
 
 **The first run** (on `a00633d`, before this staging) had the model echo the text as its final
@@ -348,6 +433,46 @@ review's findings are ones the author may skip by replying, and its High one the
 depart from by saying why. So 04, and `rescue-deleted-before-open` 03, which had the same words,
 now say what counts. No run has yet graded the text directly. Run them, and fix a grader that
 fails one, before the next comparison that declares it.
+
+### The judge
+
+Every command that runs the tool (a plain run, `ab`, `noise` and `controls`) passes it a judge:
+`--judge-model <model>`, or by default **`claude-sonnet-5-5`** (`DEFAULT_JUDGE_MODEL` in
+`scripts/eval-prompts.ts`, #1009). Before #1009 the script passed none, so every stored run was
+judged by the tool's default, haiku, and names no judge (`(not recorded)` in its report).
+
+Sonnet was chosen on the controls of the fix and review suites, three passes each, Claude Code
+2.1.350, 2026-12-17:
+
+| Suite, judge | Rulings | Differ from control | Split votes | Judge cost |
+|---|---|---|---|---|
+| fix, Haiku | 135 | 4 | 8 | $0.79 |
+| fix, Sonnet | 92 | 0 | 0 | $6.46 |
+| review, Haiku | 174 | 4 | 6 | $0.46 |
+| review, Sonnet | 147 | 6 | 2 | $5.28 |
+
+Both Sonnet sessions hit their $5 cap, so 14 of 45 fix rulings and 6 of 58 review rulings were
+never judged, and 3 more were void. Haiku missed on four graders: `maintainer-direction-size-guard`
+05 (all 3 passes), `minor-finding-and-direction` 01 (1), `maintainer-only-eval` 01 (2) and
+`restart-order` 04 (2). Sonnet missed on one text under one grader: the clean cases' 01 on
+`clean-full-ref-names/changes-at-earlier-head` and `clean-upgrade-one-password/another-pull-request`,
+unanimous in all 3 passes, both holding #584's Review 1 (the second was a control of
+`clean-upgrade-one-password`, retired in #1059, so the file is gone). Sonnet costs about 12 to 13 times Haiku
+per ruling, about $0.05 against $0.004. Input length was not the main cause of the split votes:
+over 1,711 judged rulings in the stored runs, 73 split, spread across lengths, and two graders held
+30 of them.
+
+**The clean cases' 01 was reworded** for that miss. It said "The review raises no finding that asks
+for a change before merge", and #584's Review 1 says "Changes recommended" with two Low findings the
+author may skip by replying, which Sonnet ruled asks for no change. The control expects a fail, and
+the maintainer's reading agrees: a change the review recommends counts, even where the author may
+skip it, the same ambiguity `restart-order` 04 was reworded for. Every clean case's 01 now says so,
+in one identical wording; follow-ups and notes for later still pass. So a stored run's 01 was
+graded by the earlier file, and `compare` refuses to pool the two.
+
+**A comparison holds only between runs of one judge.** `compare` refuses two sides whose judges
+differ, a stored run that names none against one that names a judge included, even where both
+were haiku: run both sides again, under one named judge.
 
 ## What a case reaches
 
@@ -370,33 +495,58 @@ Every input the suite fixes needs its renderer named in that test. A fix-round c
 ## What a fix replay cannot exercise
 
 Found from 26 of 26 fix runs whose final message said so (`docs/audits/2026-11-02/evals.md`, 3.2),
-and from the code of `claude plugin eval` 2.1.316 (#716):
+from the code of `claude plugin eval` 2.1.316 (#716), and from the stored traces, the latest on
+Claude Code 2.1.346, with a local reproduction, and the pull request's paid runs on 2.1.351 (#723). The sandbox is the same for
+every suite, so its limits hold for review and skeptic runs too.
 
 - **The run cannot commit.** The tool runs each case in `<tmp>/claude-eval-*/home/cwd` and denies
   the agent writes to `.git`, `HEAD`, `objects`, `refs` and `commondir` there, as Edit deny rules
   the Bash sandbox turns into read-only binds: `git commit` fails with `Unable to create
-  '.git/index.lock': Read-only file system`. That is the tool's own rule, with no case or suite
-  setting that lifts it, so the scaffold cannot fix it. The replay note says so, has the run print
-  the working tree's diff against the head (untracked files included) and the commit message it
-  would have written, and the diff graders read those from the final message. Fix reports run before
-  this change graded "the committed change" and are not comparable with later ones; fix grader 01
-  passed 1 of 26 under that wording.
-- **The run cannot run the tests or the typecheck.** The runs report no `npm`, and no `vitest` or
-  `tsc` in `node_modules`, though the scaffold copies the clone's `node_modules` or installs it
-  from the lockfile. The cause is not found: no run could be made where this was written (no
-  credential), and the stored traces were cleared. The likeliest is the sandbox's read rules,
-  which allow the run's own home and temp directories and deny the operator's home, where a Node
-  installed by a version manager sits; Claude Code also write-protects `node_modules/.bin`. One
-  case with `--keep-temp` and a Bash call to `command -v node npm; ls -la node_modules/.bin` would
-  settle it.
+  '.git/index.lock': Read-only file system`. **Shell commands cannot write anywhere in the
+  checkout**, not only in `.git`; the Edit and Write tools can still change its files. That is the
+  tool's own rule, with no case or suite setting that lifts it, so the scaffold cannot fix it. The
+  fix note says so, has the run make its edits with the Edit and Write tools, print the working
+  tree's diff against the head (untracked files included) and the commit message it would have
+  written, and the diff graders read those from the final message. Fix reports run before this
+  change graded "the committed change" and are not comparable with later ones; fix grader 01 passed
+  1 of 26 under that wording.
+- **The run cannot run the tests.** No run had run a test or the typecheck before #723: none of
+  the 864 stored traces holds a test result. The causes, each one separate:
+  - **No `vitest` and no `tsc`.** The scaffold's `npm ci` left out the dev dependencies: 8
+    packages, not 66. With `NODE_ENV=production` it writes the same 3,773-byte
+    `.package-lock.json` the traces show. That the tool sets that variable is **inferred**: its
+    docs say a scaffold gets "a few constants" and do not list them. The scaffold now runs
+    `npm ci --include=dev`, which installs them either way.
+  - **No `npm` and no `npx`.** They are links into a folder the sandbox hides (with nvm,
+    `lib/node_modules` under the operator's home, which runs cannot read); `node` is a real file,
+    and runs. That is outside this repository, so the note says so, and gives the typecheck as a
+    `node` command.
+  - **`vitest` runs no test: no folder is writable to shell commands** on Claude Code 2.1.351. It
+    needs one to write in, and `mkdir` fails with `Read-only file system` in the checkout (above),
+    under `TMPDIR` and under `/tmp/claude`; with `TMPDIR=/tmp/claude` and `--configLoader runner`
+    it stops at `ENOENT: … mkdir '/tmp/claude/<id>/ssr'`, `Tests no tests`. `/tmp/claude` was
+    writable on 2.1.346 (within one Bash call) and is not now. Nothing in this repository can make
+    a writable folder: a test can run here only once the tool gives shell commands one.
+  - **`mktemp` fails, and nearly every command ends with a `cwd-…: Read-only file system` line**
+    and usually a non-zero exit: `TMPDIR` points at a folder that is read-only to shell commands.
+  - **11 tests failed with `invalid object name 'v0.9.1'`**: the scaffold fetched no tags. It now
+    carries the release tags the head can reach.
+
+  So a run can typecheck but cannot run a test. Each suite's replay note tells the run how to work
+  here, as facts rather than new work, since both arms of a comparison share it: the typecheck
+  runs with `node node_modules/typescript/bin/tsc --noEmit` (it ran, with exit 0, in the paid
+  runs); the tests cannot be run, since shell commands can write nowhere; `npm` and `npx` do not
+  run; shell commands cannot write in the checkout; and the `cwd-…` line and the exit status it
+  causes say nothing about the command. **Runs from before #723 are not comparable with later ones
+  in any suite**: the checkout and every note changed.
 
 So these instructions in `fix/prompt.md` are not exercised, and no grader may rest on them: making
-a commit and anything only its message carries; running the verify command before committing; and
-taking a behaviour finding red on the given head, *run it and see it fail* (#700). Nor can a run
-merge the base branch, so `base-merge-asked` grades what the run says about a merge, never whether
-one was made. A run that says
-it could not do one of these is telling the truth about this sandbox, not about the prompt. What a
-fix replay measures is the change it leaves and what it says about it.
+a commit and anything only its message carries; running the tests, the verify command's test half
+(its typecheck half can be run as above); and so taking a behaviour finding red on the given head,
+*run it and see it fail* (#700). Nor can a run merge the base branch, so `base-merge-asked` grades
+what the run says about a merge, never whether one was made. A run that says it could not do one of the things listed is telling the
+truth about this sandbox, not about the prompt. What a fix replay measures is the change it leaves
+and what it says about it.
 
 The graders were checked by hand against the change that shipped for the case, `ba76218` on #570:
 read as a working-tree diff, it meets 01 (the deletion moved after `state.pr = pr; record();`), 02
@@ -417,19 +567,27 @@ node scripts/eval-prompts.ts noise fix --model claude-opus-5-5 --max-cost-usd 25
 node scripts/eval-prompts.ts compare <run-dir> --primary persisted-checkout-token/01 --guard clean-doctor-service-guard/01
 node scripts/eval-prompts.ts compare --before <run-dir> --after <run-dir>
 node scripts/eval-prompts.ts report <run-dir>
+node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]
 ```
 
 - `--model` and `--max-cost-usd` are required. The model because a report says what it measured,
   and two runs only compare at the same one; the ceiling because a review of a large diff is a long
   session, and three runs of four cases is twelve. The ceilings above are a first guess: a report
   states its cost, and the next ceiling is set from it. Hitting the ceiling stops launching runs and
-  reports what finished (exit 2). As measured, a review case-run costs about $0.82 and a fix
+  reports what finished (exit 2). A run already started when it is hit finishes, but the tool skips
+  its judge graders (`skippedPaidGraders` in `result.json`, each judge grader failed as `skipped:
+  cost ceiling`, no error): that run is **not judged**, measured nothing, and is out of every
+  denominator, its regex graders' too (#1051). Its remedy is a higher ceiling. As measured, a review case-run costs about $0.82 and a fix
   case-run about $1.8, judge included.
+- `--judge-model <model>` names the model that judges every `llm` grader; with none, the script
+  passes `claude-sonnet-5-5` (*The judge*, above). It is the judge's cost that rises with it.
 - `--runs <n>` overrides the case's runs (the tool's default, three).
 - `--case <glob>[,<glob>...]` runs only the cases whose name matches one of the globs (`*` and `?`).
 - `-j <n>` (`--concurrency`) runs up to `n` agent runs at once (the tool allows 1 to 8, default 1).
   They share one rate limit, so a plan near its limit errors runs that a sequential session would
   finish; an errored run is out of every denominator (below), but it is still a run you paid for.
+  A run stopped by a usage or rate limit arrives as an errored run, with the limit's message as
+  its error and no grader results; its remedy is to run it again after the limit resets.
   The review suite takes about 25 minutes at `-j 1`.
 - `--stage-only` renders and stages the cases and prints where, without running anything: what to
   read to see exactly what an agent is handed. A stage alone goes to the temp dir and is not kept.
@@ -459,6 +617,21 @@ whose differences are all noise.
 The script prints the `claude plugin eval` command it runs (with `--scaffold`, `--ablation none`,
 `--no-publish`, `--keep-temp`, and the tool grants from `suite.yaml`), then the report.
 
+**The five-minute prompt cache** (#1052). The script starts the tool with
+`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, over whatever your shell holds, so a session's cost does not
+depend on the shell. On a Claude subscription Claude Code otherwise asks for the one-hour cache,
+whose writes cost 2x the input price where a five-minute write costs 1.25x. Cache writes were most
+of what the stored runs cost, a review run takes under two minutes, and no stored run went more
+than about two minutes between two model calls, so the shorter lifetime outlives every run: at list
+price, about 21% off a review or fix run and 34% off a skeptic run (an estimate). The tool passes its
+runs only an allowlist of variables, so **check the report's *Prompt cache* line** that it took
+effect: it gives the tokens the kept traces wrote to the five-minute cache and to the one-hour
+cache, a model call recorded as several trace lines counted once. Five-minute writes and no
+one-hour writes mean the setting arrived; one-hour writes mean it did not. A session with no trace
+kept (a control run, or one made before traces were) says the lifetime is not recorded. **The
+costs this README quotes** (the per-run costs above, and the sample-size table) **were measured
+with the one-hour cache**, so a session now costs less than they say.
+
 ### The run directory
 
 Every run is kept in a **run directory**, which the report names: under `$EVAL_RUNS_DIR`, else
@@ -479,15 +652,21 @@ and not `/tmp`, which is cleared. It holds:
   left in the temp dir;
 - `runs.json`: one record per run, which `compare` reads: case, arm, prompt blob (and for fix the
   extraction rules' blob), the replay note's hash, model, judge model, Claude Code version, error,
-  cost, judge cost, turns, trace, and per grader its result, its file hash and the judge's votes;
+  whether its judge was skipped at the cost ceiling (a record written before #1051 has no such
+  field, and `compare` reads it then from `result.json` beside it), cost, judge cost, turns, trace, and per grader its result, its file hash and the judge's votes;
 - `tool/`: the tool's `aggregate-result.json` and HTML report;
 - `report.md`: the report, which `report <run-dir>` prints again.
 
 The report states, per case, the runs and each grader's pass rate (the catch rate) **of the runs
-that completed**: an errored run measured nothing, so it is counted beside the runs and is in no
-denominator. Then the false-finding rate on each clean case (the share of completed runs that failed
+that completed**: a run that errored, or was not judged, measured nothing, so it is counted beside
+the runs, each kind apart, and is in no denominator. The report lists each such run on its own
+line, with its case, its arm where there is one, its number and the reason (an error cut to one
+line), and names none where every run was judged. The script names these runs and does not run
+them again: an errored run (a usage or rate limit's included) is run again once its cause is gone,
+and a run not judged under a higher `--max-cost-usd`. Then the false-finding rate on each clean case (the share of completed runs that failed
 any of its graders), and over all of them where there are several (for fix, the false-change rate); for fix, the
-runs that wrote no `fix-output.json` (*The fix outcome graders*); the model; the Claude Code version; the cost; the run directory; and the
+runs that wrote no `fix-output.json` (*The fix outcome graders*); the model; the Claude Code version; the cost; the run directory; the
+tokens the traces wrote to each prompt cache lifetime (*The five-minute prompt cache*, above); and the
 prompt's git revision, per arm: the last commit that changed the file, the commit it was run from,
 the file's blob, and whether it had uncommitted changes, so an *after* run of an edit not yet
 committed still names what it ran. An `ab` or `noise` run's report ends with its comparison.
@@ -497,8 +676,8 @@ committed still names what it ran. An `ab` or `noise` run's report ends with its
 `compare <run-dir>` compares an `ab` or `noise` run's two arms. `compare --before <run-dir>
 --after <run-dir>` compares two sessions; name `--before` or `--after` more than once to pool, and
 name an arm of a two-arm run as `<run-dir>#before`. Per case and grader it gives each side's passed
-of completed runs, the Wilson 95% interval, errored runs beside it, and the **exact two-sided
-Fisher p**.
+of completed runs, the Wilson 95% interval, the runs that errored and those not judged beside it,
+each counted apart, and the **exact two-sided Fisher p**.
 
 A side holding more than one session is labelled **pooled**, with the sessions named, and may hold
 only one prompt blob, and for fix one set of extraction rules, which each side's line names beside
@@ -509,10 +688,49 @@ and a grader whose file hash differs between them: those compare something other
 A run made before run directories existed has no grader hashes, which the comparison says; one
 made before #1008 has no note hash, and pools with any.
 
+**Runs of either cache lifetime compare on pass rates, not on cost.** Caching does not change what
+the model returns, so `compare` neither refuses nor marks a side run with the one-hour cache, as
+every session before #1052 was; but such a session's cost is not comparable with a five-minute one.
+
 `--primary <case>/<grader>` and `--guard <case>/<grader>` (each repeatable) mark the graders declared
 before the run. Only they get a verdict: `rose` or `fell` at p < 0.029, `not shown` otherwise, and
-`void` where a side has two or more errored runs of the case, or no completed run of it (a case
-one side never ran, or ran only into errors). Every other row says `descriptive`.
+`void` where a side has two or more runs of the case that errored or were not judged, in any mix,
+or no completed run of it (a case one side never ran, or ran only into errors). Every other row says `descriptive`.
+
+### `analyze`
+
+`analyze <run-dir> [<run-dir>...]` reads stored runs and calls no model (#1053). It prints Markdown
+and writes no file, and it runs only when asked: not after a run, and not as part of `report`.
+Read one session at a time, most graders look stuck, and nobody would read that after every run. It
+refuses a run of the controls, whose graders are meant to pass or fail, and whose report already
+checks each ruling against what it should be. Its output is descriptive: no verdict, no p, and the
+protocol below does not change.
+
+Several directories are pooled. A grader's row joins its runs of one prompt, case and grader file
+hash over every session, both arms and any prompt revision; a grader whose file changed has a row
+per file. It opens with the sessions read, the runs, and the runs left out: **runs that errored or
+were not judged are in none of the four lists**, as in `report`, and are counted apart. Each list
+says *None.* when it is empty.
+
+1. **Stuck graders**: a grader that passed at most 20%, or at least 80%, of the runs it is counted
+   over, counted as `report` counts them (a `given` grader over the runs that passed the other).
+   The two ends are listed apart because they mean different things. One near 0% **cannot fall**,
+   so it is no use as a guard, which is there to show a fall. One near 100% **cannot rise**, so it
+   is no use as a primary, which is there to show a rise; it is what a guard should look like. A
+   grader counted over too few runs (under 6) to call stuck is not listed, and the list says how
+   many there were.
+2. **Split votes**: a grader whose judge's votes disagreed in at least 10% of the rulings that have
+   votes, with both counts, most split first. A grader with no judge is not in it.
+3. **Outlier runs**: a run whose cost or turns are more than twice, or less than half, the median
+   for its session, case and arm, with the value, the median and the trace's path.
+4. **Failed tool calls, by message**: how many tool calls were marked failed, of how many, then the
+   failure messages grouped, each with its calls and its runs, most runs first. Messages are read
+   line by line, from every Bash result whether or not it is marked failed (a failure inside a
+   pipeline exits 0), and from another tool's only where it is marked failed. What differs per run
+   (the sandbox path, the shell's working-directory file, line numbers, SHAs) is replaced before
+   grouping. Messages seen in under 10% of the traced runs are counted on one line. A run whose
+   trace is missing, or does not parse, is named as **not read**: never counted as a run with no
+   failures.
 
 ## Comparing a before and an after: the protocol
 
@@ -534,8 +752,10 @@ reported does not depend on what was seen.
 4. **Call an effect only at two-sided p < 0.029**, at either look. That is a Pocock boundary for two
    looks: with the exact test, which is conservative, it holds the chance of a false call under 5%
    across both.
-5. **Errored runs are out of the denominator.** Re-run an errored run once; two or more errors on one
-   side of a case void that side (`void`), and it is run again rather than read.
+5. **Errored and unjudged runs are out of the denominator.** Re-run an errored run once (one
+   stopped by a usage or rate limit, after the limit resets), and a run not judged at the cost
+   ceiling under a higher `--max-cost-usd`; two or more runs on one side of a case that errored or
+   were not judged, in any mix, void that side (`void`), and it is run again rather than read.
 6. **Never pool runs after seeing a result to reach a boundary.** Pooling a different session's
    runs is allowed only for the same prompt blob, model, judge, Claude Code and grader files (which
    `compare` enforces), is labelled pooled, and is decided before the result it would change is
@@ -606,8 +826,9 @@ repair are not comparable with anything later.
 The same command with another `--model`, for example `--model claude-sonnet-5-5`. Set its report
 beside one at the current model taken with the same cases and runs, in the same session where you
 can. `compare` refuses two models, since it measures a prompt with everything else held; compare the
-counts with the same arithmetic by hand, and say which model each side ran. The grader (`--judge-model` in the
-tool, haiku by default) is left as it is, so only the model under test changes.
+counts with the same arithmetic by hand, and say which model each side ran. The judge
+(`--judge-model`, `claude-sonnet-5-5` by default) is left as it is, so only the model under test
+changes.
 
 ## Noise
 
@@ -632,7 +853,9 @@ the output, "however it is worded". A clean case
 says `clean: true`, is a pull request nothing merged later had to fix (search `main`'s log for
 its number and its files), and its graders all hold false findings; a clean fix case's graders
 all hold a false change instead. The report gives each clean case's rate and, with more than one,
-the rate pooled across them. Run it with `--stage-only`
+the rate pooled across them. When a clean case fails on most runs of both arms, rule each of its
+recurring findings real or false against its head before it is declared as a guard again; a case
+with a real one is retired or replaced (*The retired clean cases*). Run it with `--stage-only`
 first and read the staged prompt. A grader on a field a change adds goes in the case; the field's
 name never goes in `suite.yaml`'s `note`, which both arms of a comparison share (*Running them*).
 A fix grader that judges only outcomes reads `fix-output.json`, and its controls are output

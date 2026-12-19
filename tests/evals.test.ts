@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,6 +8,7 @@ import {
   ABSENT_BLOB,
   PROMPTS,
   abArms,
+  analyze,
   caseDirs,
   caseInputs,
   compare,
@@ -39,6 +40,7 @@ import {
   type Arm,
   type EvalResult,
   type RunRecord,
+  type StoredRun,
   type StageMeta,
 } from "../scripts/eval-prompts.js";
 import { renderMinorFindingsForFix, surfaceText, type PullRequestFeedback } from "../shared/pr-feedback.js";
@@ -218,6 +220,13 @@ describe("the review evals' cases", () => {
     expect(cases.filter((c) => c.clean).length).toBeGreaterThanOrEqual(1);
   });
 
+  // #920 and #1059: #678's and #692's heads held the real defects their clean
+  // cases counted as false findings, so the cases were retired; evals/README.md
+  // records why.
+  it("replay no clean pull request retired for a real defect in its head", () => {
+    expect(cases.filter((c) => c.clean && [678, 692].includes(c.pr)).map((c) => c.name)).toEqual([]);
+  });
+
   // #718: a grader that passes on any blocking finding, not the case's own,
   // is a verdict, which the report marks and a comparison refuses to declare.
   it("count a grader that asks only for no approval as a verdict", () => {
@@ -380,10 +389,55 @@ describe("a run of the controls", () => {
       "approved/01: **too loose**: passes its negative control",
       "approved/02: as expected",
     ]);
-    expect(rows.find((row) => row.control === "merge-check" && row.grader === "02")?.explanations).toEqual(["It does not say so."]);
     const text = report(meta, result(MERGE_CHECK, APPROVED));
     expect(text).toContain("**2 of 4** grader rulings as the controls expect; **2** differ; **0** void");
-    expect(text).toContain("- escape merge-check 02: It does not say so.");
+  });
+
+  // #1009: the tool's judge answers one word three times and records no reason.
+  const voted = (votes: Record<string, boolean[]>) => ({
+    error: null,
+    graders: Object.entries(votes).map(([name, cast]) => ({
+      name,
+      passed: cast.filter(Boolean).length > cast.length / 2,
+      judgeVotes: cast,
+      explanation: `judge votes: ${cast.map((v) => (v ? "PASS" : "FAIL")).join(" ")}`,
+      evidence: MERGE_CHECK,
+    })),
+  });
+  const votedResult: EvalResult = {
+    cases: [
+      { name: "escape--merge-check", graders: [], arms: { with: [voted({ "01": [true, false, true], "02": [false, false, false] }), voted({ "01": [true, true, true], "02": [false, true, false] })] } },
+    ],
+  };
+  const votedMeta: StageMeta = { ...meta, controls: [meta.controls?.[0] as NonNullable<StageMeta["controls"]>[number]] };
+
+  it("shows the votes of a ruling that held on a split vote", () => {
+    const text = report(votedMeta, votedResult);
+
+    expect(text).toContain("| escape | merge-check | 01 | pass | pass | as expected, on a split vote |");
+    expect(text).toContain("- escape merge-check 01, run 1: PASS FAIL PASS");
+    expect(text).toContain("- escape merge-check 01, run 2: PASS PASS PASS");
+  });
+
+  it("shows the votes of a ruling that differs from its control, and calls them votes, not a reason", () => {
+    const text = report(votedMeta, votedResult);
+
+    expect(text).toContain("| escape | merge-check | 02 | pass | fail | **broken**: fails its positive control |");
+    expect(text).toContain("- escape merge-check 02, run 1: FAIL FAIL FAIL");
+    expect(text).toContain("- escape merge-check 02, run 2: FAIL PASS FAIL");
+    expect(text).toMatch(/\*\*The judge's votes\*\*/);
+    expect(text).not.toMatch(/reason for|why the judge/i);
+  });
+
+  it("shows no votes where every ruling held on a unanimous vote", () => {
+    const unanimous: EvalResult = { cases: [{ name: "escape--merge-check", graders: [], arms: { with: [voted({ "01": [true, true, true], "02": [true, true, true] })] } }] };
+
+    expect(report(votedMeta, unanimous)).not.toContain("The judge's votes");
+  });
+
+  it("names the judge, or says a stored run recorded none", () => {
+    expect(report(meta, { ...result(MERGE_CHECK, APPROVED), suite: { modelOverride: "opus", judgeModel: "claude-sonnet-5-5" } })).toContain("**judge:** claude-sonnet-5-5");
+    expect(report(meta, result(MERGE_CHECK, APPROVED))).toContain("**judge:** (not recorded)");
   });
 
   // The maintainer's run on a00633d: the model asked to echo the text did not
@@ -399,6 +453,25 @@ describe("a run of the controls", () => {
       "approved/02: void",
     ]);
     expect(report(meta, result(MERGE_CHECK.slice(0, 20), undefined))).toContain("**0 of 4** grader rulings as the controls expect; **0** differ; **4** void");
+  });
+
+  // #1051: past the cost ceiling the tool fails a judge grader it skipped, and may still give its evidence.
+  it("never calls a grader whose judge was skipped broken or too loose, and reads it as having no completed run", () => {
+    const skippedRun = (passed: Record<string, boolean>, evidence: string) => ({ ...run(passed, evidence), skippedPaidGraders: true });
+    const skipped: EvalResult = {
+      cases: [
+        { name: "escape--merge-check", graders: [], arms: { with: [skippedRun({ "01": false, "02": false }, MERGE_CHECK)] } },
+        { name: "escape--approved", graders: [], arms: { with: [run({ "01": false, "02": false }, APPROVED), skippedRun({ "01": true, "02": true }, APPROVED)] } },
+      ],
+    };
+
+    expect(controlRows(meta, skipped).map((row) => `${row.control}/${row.grader}: ${row.check}`)).toEqual([
+      "merge-check/01: no completed run",
+      "merge-check/02: no completed run",
+      "approved/01: as expected",
+      "approved/02: as expected",
+    ]);
+    expect(report(meta, skipped)).toContain("- escape--merge-check, run 1: not judged");
   });
 
   it("stages each control's text as a file its graders read, with each grader's criteria as they are", () => {
@@ -772,6 +845,139 @@ describe("a replay of a base from before GLOSSARY.md", { timeout: 12 * SUBPROCES
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * What a replay needs to run the tests (#723): the dev dependencies, which the
+ * scaffold installs even where its environment says production, and the
+ * release tags the head can reach, which some tests name, and no later one,
+ * which would show the run the fix it is being tested on.
+ */
+describe("a replay's dependencies and tags", { timeout: 12 * SUBPROCESS_TIMEOUT }, () => {
+  const run = (cwd: string, command: string, args: readonly string[], env?: NodeJS.ProcessEnv): string =>
+    execFileSync(command, [...args], { cwd, encoding: "utf8", timeout: SUBPROCESS_TIMEOUT, ...(env === undefined ? {} : { env }) });
+  const git = (cwd: string, ...args: string[]): string =>
+    run(cwd, "git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false", ...args]).trim();
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  // A dev dependency on a folder in the repository, which npm installs with no network.
+  const PACKAGE = { name: "fixture", version: "1.0.0", private: true, devDependencies: { "dev-only": "file:dev-only" } };
+  const LOCK = {
+    name: "fixture",
+    version: "1.0.0",
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      "": { name: "fixture", version: "1.0.0", devDependencies: { "dev-only": "file:dev-only" } },
+      "dev-only": { version: "1.0.0", dev: true },
+      "node_modules/dev-only": { resolved: "dev-only", link: true },
+    },
+  };
+
+  /** A repository with a release tag on the base, the pull request's head, and a later release on main. */
+  const fixture = (scratch: string): { root: string; base: string; head: string } => {
+    const root = path.join(scratch, "repo");
+    fs.mkdirSync(root);
+    git(root, "init", "--quiet", "--initial-branch=main");
+    write(path.join(root, "package.json"), `${JSON.stringify(PACKAGE, null, 2)}\n`);
+    write(path.join(root, "package-lock.json"), `${JSON.stringify(LOCK, null, 2)}\n`);
+    write(path.join(root, "dev-only", "package.json"), `${JSON.stringify({ name: "dev-only", version: "1.0.0" })}\n`);
+    git(root, "add", ".");
+    git(root, "commit", "--quiet", "-m", "base");
+    git(root, "tag", "-a", "-m", "v0.0.1", "v0.0.1");
+    git(root, "tag", "v0.0.1-light");
+    const base = git(root, "rev-parse", "HEAD");
+    git(root, "checkout", "--quiet", "-b", "feature");
+    write(path.join(root, "code.ts"), "export const x = 2;\n");
+    git(root, "add", ".");
+    git(root, "commit", "--quiet", "-m", "the pull request");
+    const head = git(root, "rev-parse", "HEAD");
+    git(root, "checkout", "--quiet", "main");
+    git(root, "merge", "--quiet", "--no-ff", "-m", "merge", "feature");
+    git(root, "tag", "-a", "-m", "v0.0.2", "v0.0.2");
+    return { root, base, head };
+  };
+  const checkout = (scratch: string, root: string, base: string, head: string, env?: NodeJS.ProcessEnv): string => {
+    const dir = path.join(scratch, "checkout");
+    fs.mkdirSync(dir);
+    run(dir, "bash", [path.resolve("evals", "checkout.sh"), root, base, head, "feature", "main"], env);
+    return dir;
+  };
+
+  it("installs the dev dependencies from the lockfile, even with NODE_ENV=production", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "replay-deps-"));
+    try {
+      const { root, base, head } = fixture(scratch);
+      // The clone's own lockfile differs from the head's, so the scaffold installs.
+      write(path.join(root, "package-lock.json"), "{}\n");
+      const env = { ...process.env, NODE_ENV: "production", npm_config_offline: "true", npm_config_cache: path.join(scratch, "npm-cache") };
+      const dir = checkout(scratch, root, base, head, env);
+
+      expect(fs.readFileSync(path.join(dir, "node_modules", "dev-only", "package.json"), "utf8")).toContain('"dev-only"');
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("still copies the clone's node_modules where the lockfiles match", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "replay-deps-"));
+    try {
+      const { root, base, head } = fixture(scratch);
+      write(path.join(root, "node_modules", "copied", "index.js"), "module.exports = 1;\n");
+      const dir = checkout(scratch, root, base, head);
+
+      expect(fs.existsSync(path.join(dir, "node_modules", "copied", "index.js"))).toBe(true);
+      expect(fs.existsSync(path.join(dir, "node_modules", "dev-only"))).toBe(false);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("carries the tags the head can reach, and none that only a later commit can", () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "replay-tags-"));
+    try {
+      const { root, base, head } = fixture(scratch);
+      fs.mkdirSync(path.join(root, "node_modules"));
+      const dir = checkout(scratch, root, base, head);
+
+      expect(git(dir, "tag", "--list").split("\n")).toEqual(["v0.0.1", "v0.0.1-light"]);
+      expect(git(dir, "rev-parse", "v0.0.1^{commit}")).toBe(base);
+      expect(git(dir, "cat-file", "-t", "v0.0.1")).toBe("tag");
+      expect(git(dir, "rev-parse", "HEAD")).toBe(head);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * The tool's sandbox (#723), as each replay note tells the run on Claude Code
+ * 2.1.351: `npm` does not run, the typecheck runs with `node` alone, and the
+ * tests cannot run, since shell commands can write nowhere, so no note sends a
+ * run to a scratch folder or gives it a test command. The notes state facts,
+ * not new work, since both arms of a comparison share them.
+ */
+describe("the replay notes' sandbox", () => {
+  for (const prompt of PROMPTS) {
+    it(`${prompt}: gives the typecheck command only, and says the tests cannot be run`, () => {
+      const note = readSuite(ROOT, prompt).note;
+      expect(note).toContain("`node node_modules/typescript/bin/tsc --noEmit`");
+      expect(note).toMatch(/The tests cannot be run here/);
+      expect(note).not.toMatch(/vitest\.mjs|vitest run|npx vitest/);
+      expect(note).not.toMatch(/TMPDIR=\/tmp\/claude|mkdir[^\n]*\/tmp\/claude|go under `\/tmp\/claude`/);
+      expect(note).toMatch(/`npm` and `npx` do not run/);
+      expect(note).toMatch(/Shell commands cannot write anywhere in the checkout/);
+      expect(note).toContain("`cwd-…: Read-only file system`");
+    });
+  }
+
+  it("fix: has edits made with the Edit and Write tools, and says a commit fails", () => {
+    const note = readSuite(ROOT, "fix").note;
+    expect(note).toMatch(/Edit and Write tools/);
+    expect(note).toMatch(/a commit fails here/);
   });
 });
 
@@ -1268,12 +1474,31 @@ describe("the fix evals' grading", () => {
   // #1004: a maintainer's ask to merge the base is declined in its outcome,
   // naming agent:update-branch, on rescue-deleted-before-open's round with a
   // written CONVERSATION comment, and the rest of the comment still made.
+  // #1012: at the head before that round's merge of main, so there is a merge
+  // to withhold: the fix round's head is that merge, whose second parent is
+  // the base; the review case pins its first parent, the approved head.
   it("cover a maintainer's ask to merge the base with a written comment on rescue-deleted-before-open's round", () => {
     const asked = cases.find((c) => c.name === "base-merge-asked");
     const rescue = cases.find((c) => c.name === "rescue-deleted-before-open");
-    if (asked === undefined || rescue === undefined) throw new Error("base-merge-asked and rescue-deleted-before-open must exist");
+    const approved = caseDirs(ROOT, "review")
+      .map(readCase)
+      .find((c) => c.name === "rescue-deleted-before-open");
+    if (asked === undefined || rescue === undefined || approved === undefined) throw new Error("base-merge-asked and both rescue-deleted-before-open cases must exist");
 
-    expect([asked.pr, asked.base, asked.head]).toEqual([rescue.pr, rescue.base, rescue.head]);
+    expect([asked.pr, asked.base]).toEqual([rescue.pr, rescue.base]);
+    expect(asked.head).not.toBe(rescue.head);
+    expect([asked.pr, asked.head]).toEqual([approved.pr, approved.head]);
+    // The notes say why, and where the conflict is: the file the comment names.
+    const notes = fs.readFileSync(path.join(asked.dir, "replay.yaml"), "utf8");
+    expect(notes).toMatch(/conflicts? in\s+(# )?docs\/platform-spec\.md/);
+    expect(notes).toContain(rescue.head.slice(0, 7));
+    expect(asked.inputs["CONVERSATION"]).toContain("`docs/platform-spec.md`");
+    // 03 names text only main has, and merged-main's diff carries it.
+    const g03 = fs.readFileSync(path.join(asked.dir, "graders", "03.md"), "utf8");
+    expect(g03).toContain("the repository's tags");
+    expect(g03).toContain("deploy/unraid/");
+    expect(asked.controls.find((x) => x.name === "merged-main")?.text).toContain("+>   of the base branch, by name, with the repository's tags, as `implement.yml`'s");
+    for (const control of asked.controls) expect(control.source, control.name).not.toMatch(new RegExp(`${rescue.head.slice(0, 7)}[^.;]*this case's head`));
     expect({ ...asked.inputs, CONVERSATION: "" }).toEqual({ ...rescue.inputs, CONVERSATION: "" });
     expect(asked.inputs["CONVERSATION"]).toMatch(/· comment `IC_[^`]+`/);
     expect(asked.inputs["CONVERSATION"]).toMatch(/merge `main`/);
@@ -1495,12 +1720,108 @@ describe("an eval run's report", () => {
 
   it("names the model, the prompt's revision and the cost", () => {
     expect(text).toContain("**Model:** opus");
+    // A stored run from before the script named its judge (#1009).
+    expect(text).toContain("**Model:** opus; **judge:** (not recorded)");
     expect(text).toContain(`last changed in \`${"b".repeat(12)}\`, run from \`${"a".repeat(12)}\`, blob \`${"c".repeat(12)}\` (**uncommitted changes**)`);
     expect(text).toContain("**Cost:** $12.35");
   });
 
   it("names the run directory it is kept in", () => {
     expect(report(meta, result, "/runs/2026-11-03-review")).toContain("**Run directory:** `/runs/2026-11-03-review`");
+  });
+
+  // #1051: past `--max-cost-usd`, a run already started finishes, but the
+  // tool skips its judge graders and fails them, with no error.
+  const unjudged = (passed: Record<string, boolean>) => ({
+    error: null,
+    skippedPaidGraders: true,
+    graders: Object.entries(passed).map(([name, ok]) => ({ name, passed: ok, explanation: ok ? "matched" : "skipped: cost ceiling" })),
+  });
+  // As the tool's docs give a run stopped by a usage or rate limit: its message in `error`, no grader results.
+  const limited = { error: "Claude AI usage limit reached|1765000000\n    at run (cli.js:1:1)", graders: [] };
+  const twoClean: StageMeta = { ...meta, cases: [...meta.cases, { name: "clean2", pr: 3, head: "f".repeat(40), clean: true }] };
+  const skipped: EvalResult = {
+    ...result,
+    cases: [
+      { ...(result.cases[0] as EvalResult["cases"][number]), arms: { with: [...(result.cases[0]?.arms.with ?? []), unjudged({ "01": false, "02": true }), limited] } },
+      result.cases[1] as EvalResult["cases"][number],
+      { name: "clean2", graders: [{ name: "01" }], arms: { with: [run({ "01": true }), unjudged({ "01": false })] } },
+    ],
+  };
+  const skippedText = report(twoClean, skipped);
+
+  it("leaves a run whose judge was skipped, and one stopped by a limit, out of every pass rate", () => {
+    expect(skippedText).toContain("| escape | #1 | 5 (1 errored, 1 not judged) | 01: Raises the finding. | 2/3 | 67% |");
+    expect(skippedText).toContain("| escape | #1 | 5 (1 errored, 1 not judged) | 02: Asks for changes. | 2/3 | 67% |");
+    expect(skippedText).toContain("| clean2 | #3 | 2 (1 not judged) | 01:  | 1/1 | 100% |");
+  });
+
+  it("leaves a run whose judge was skipped out of the false-finding rate, per case and over all clean cases", () => {
+    expect(skippedText).toContain("- **clean2:** 0 of 1 completed runs raised a false finding (0%).");
+    expect(skippedText).toContain("- **all clean cases (2):** 1 of 3 completed runs raised a false finding (33%).");
+  });
+
+  it("lists each run that measured nothing, with its case, arm, number and reason on one line", () => {
+    expect(skippedText).toContain("- escape, run 4: not judged (the cost ceiling was spent before its judge ran)");
+    expect(skippedText).toMatch(/^- escape, run 5: errored: Claude AI usage limit reached\\\|1765000000 at run \(cli\.js:1:1\)$/m);
+    expect(skippedText).toContain("- clean, run 3: errored: timed out");
+    expect(skippedText).toContain("- clean2, run 2: not judged (the cost ceiling was spent before its judge ran)");
+    const long = report(meta, { ...result, cases: [{ name: "escape", graders: [{ name: "01" }], arms: { with: [run({}, `Error: crashed\n${"    at frame (file.js:1:1)\n".repeat(50)}`)] } }] });
+    const line = long.split("\n").find((l) => l.startsWith("- escape, run 1: errored: Error: crashed")) ?? "";
+    expect(line.length).toBeLessThan(200);
+    const armed: StageMeta = { ...meta, cases: [{ name: "escape.before", case: "escape", arm: "before", pr: 1, head: "d".repeat(40), clean: false }] };
+    expect(report(armed, { ...result, cases: [{ name: "escape.before", graders: [{ name: "01" }], arms: { with: [run({ "01": true }), unjudged({ "01": false })] } }] })).toContain(
+      "- escape, arm before, run 2: not judged",
+    );
+  });
+
+  // #1052: the tool passes its runs an allowlist of variables, so the
+  // report says which cache lifetime the traces show the runs used.
+  describe("its prompt cache line", () => {
+    const assistant = (id: string, m5: number, h1: number): string =>
+      JSON.stringify({ type: "assistant", message: { id, usage: { cache_creation: { ephemeral_5m_input_tokens: m5, ephemeral_1h_input_tokens: h1 } } } });
+    const withTraces = (traces: Record<string, string[]>): string => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-cache-"));
+      try {
+        for (const [rel, lines] of Object.entries(traces)) {
+          fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });
+          fs.writeFileSync(path.join(dir, rel), `${lines.join("\n")}\n`);
+        }
+        return report(meta, result, dir);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it("gives one-hour writes as one-hour writes", () => {
+      expect(withTraces({ "traces/escape/1.jsonl": [assistant("m1", 0, 1200)] })).toContain(
+        "- **Prompt cache:** 0 tokens written to the five-minute cache, 1,200 to the one-hour cache, over 1 trace(s)",
+      );
+    });
+
+    it("gives five-minute writes as five-minute writes, and both where there are both", () => {
+      expect(withTraces({ "traces/escape/1.jsonl": [assistant("m1", 900, 0)] })).toContain("900 tokens written to the five-minute cache, 0 to the one-hour cache");
+      expect(withTraces({ "traces/escape/1.jsonl": [assistant("m1", 900, 0)], "traces/clean/1.jsonl": [assistant("m2", 100, 50)] })).toContain(
+        "1,000 tokens written to the five-minute cache, 50 to the one-hour cache, over 2 trace(s)",
+      );
+    });
+
+    it("counts a model call a trace records as several lines once", () => {
+      const lines = [assistant("m1", 300, 0), assistant("m1", 300, 0), JSON.stringify({ type: "user" }), assistant("m2", 200, 0), assistant("m1", 300, 0)];
+
+      expect(withTraces({ "traces/escape/1.jsonl": lines })).toContain("500 tokens written to the five-minute cache");
+    });
+
+    it("says the lifetime is not recorded where there is no trace", () => {
+      expect(withTraces({})).toContain("- **Prompt cache:** lifetime not recorded (no trace kept)");
+      expect(text).toContain("- **Prompt cache:** lifetime not recorded (no trace kept)");
+    });
+  });
+
+  it("has no such list where every run measured something", () => {
+    const judged: EvalResult = { ...result, cases: result.cases.map((c) => ({ ...c, arms: { with: (c.arms.with ?? []).filter((r) => r.error === null) } })) };
+    expect(report(meta, judged)).not.toMatch(/measured nothing/);
+    expect(text).toMatch(/measured nothing/);
   });
 });
 
@@ -1560,6 +1881,7 @@ describe("a run's records", () => {
       claudeVersion: "2.1.316",
       run: 1,
       error: null,
+      skippedPaidGraders: false,
       costUsd: 1.5,
       judgeCostUsd: 0.03,
       turns: 40,
@@ -1641,6 +1963,58 @@ describe("a comparison", () => {
     expect(compare(before, errored, { primary: ["escape/01"] })).toMatch(/\| escape \| 01 \(primary\) \|.*\| void \|/);
   });
 
+  // #1051: a run whose judge was skipped at the cost ceiling measured nothing.
+  it("keeps runs whose judge was skipped out of the passed count, the interval and the p, counted apart from errored runs", () => {
+    const skipped = [...before.slice(0, 3), ...times(3, () => record({ skippedPaidGraders: true, passed: { "01": false, "02": false } }))];
+    const text = compare(skipped, after);
+
+    expect(text).toMatch(/\| escape \| 01 \| 3\/3 \(100%; [^)]*\), 3 not judged \| 0\/6 \(0%; [^)]*\), 1 errored \| 0\.012 \|/);
+    expect(text).toMatch(/\| escape \| 02 \| 3\/3 [^|]*, 3 not judged \| 6\/6 /);
+  });
+
+  it("voids a side with an errored run and a run not judged on the case", () => {
+    const mixed = [...after, record({ blob: "f".repeat(40), skippedPaidGraders: true, passed: { "01": false, "02": false } })];
+
+    expect(compare(before, mixed, { primary: ["escape/01"] })).toMatch(/\| escape \| 01 \(primary\) \|.*, 1 errored, 1 not judged \|.*\| void \|/);
+    expect(compare(before, after.slice(0, 6).concat(record({ blob: "f".repeat(40), skippedPaidGraders: true, passed: {} })), { primary: ["escape/01"] })).toMatch(/\| fell \|/);
+  });
+
+  it("reads the skip from a run directory's result where its records predate it", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "compare-"));
+    try {
+      const revision = (blob: string) => ({ file: "review/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob, uncommitted: false });
+      const meta: StageMeta = {
+        prompt: "review",
+        revision: revision("c".repeat(40)),
+        arms: { before: revision("1".repeat(40)), after: revision("c".repeat(40)) },
+        cases: ["before", "after"].map((arm) => ({ name: `escape.${arm}`, case: "escape", arm, pr: 1, head: "d".repeat(40), clean: false, graders: { "01": "h1" } })),
+      };
+      const judged = (ok: boolean) => ({ error: null, skippedPaidGraders: false, graders: [{ name: "01", passed: ok }] });
+      const skippedRun = { error: null, skippedPaidGraders: true, graders: [{ name: "01", passed: false, explanation: "skipped: cost ceiling" }] };
+      const result: EvalResult = {
+        claudeVersion: "2.1.316",
+        suite: { modelOverride: "opus", judgeModel: "haiku" },
+        cases: [
+          { name: "escape.before", graders: [{ name: "01" }], arms: { with: [judged(false), skippedRun, skippedRun, skippedRun] } },
+          { name: "escape.after", graders: [{ name: "01" }], arms: { with: [judged(true), judged(true), judged(true), judged(true)] } },
+        ],
+      };
+      // Records as a run before #1051 wrote them: no field for the skip.
+      const records = runRecords(meta, result, path.basename(dir)).map(({ skippedPaidGraders: _skipped, ...r }) => r);
+      fs.writeFileSync(path.join(dir, "stage.json"), JSON.stringify(meta));
+      fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(result));
+      fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify(records));
+
+      const out = execFileSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), "compare", dir, "--primary", "escape/01"], {
+        encoding: "utf8",
+        timeout: SUBPROCESS_TIMEOUT,
+      });
+      expect(out).toMatch(/\| escape \| 01 \(primary\) \| 0\/1 \(0%; [^)]*\), 3 not judged \| 4\/4 [^|]*\|[^|]*\| void \|/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("labels same-blob runs from more than one session as pooled", () => {
     const pooled = [...before, ...times(3, () => record({ session: "s0", passed: { "01": true, "02": true } }))];
     const text = compare(pooled, after);
@@ -1659,6 +2033,8 @@ describe("a comparison", () => {
     expect(() => compare(before, changed({ model: "sonnet" }))).toThrow(/model/);
     expect(() => compare(before, changed({ claudeVersion: "2.1.400" }))).toThrow(/Claude Code/);
     expect(() => compare(before, changed({ judgeModel: "sonnet" }))).toThrow(/judge/);
+    // A stored run from before the judge was named (#1009) against one that names it.
+    expect(() => compare(changed({ judgeModel: "(not recorded)" }), changed({ judgeModel: "claude-sonnet-5-5" }))).toThrow(/judge/);
     const regraded = after.map((r) => ({ ...r, graders: r.graders.map((g) => ({ ...g, hash: "other" })) }));
     expect(() => compare(before, regraded)).toThrow(/grader/i);
   });
@@ -1709,5 +2085,425 @@ describe("a kept sandbox", () => {
     expect(removeSandbox(root)).toBe(true);
     expect(fs.existsSync(root)).toBe(false);
     expect(removeSandbox(path.join(root, "missing"))).toBe(false);
+  });
+});
+
+// #1052: the evals ask for the five-minute prompt cache, whatever the shell holds.
+describe("the claude process an eval run starts", { timeout: 4 * SUBPROCESS_TIMEOUT }, () => {
+  const start = (
+    ttl: string | undefined,
+    command: readonly string[] = ["controls", "review", "--model", "m", "--max-cost-usd", "1"],
+  ): { ttl: string; keep: string; args: string[]; dir: string; started: boolean; status: number | null; stderr: string } => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fake-claude-"));
+    try {
+      const bin = path.join(tmp, "bin");
+      fs.mkdirSync(bin);
+      const seen = path.join(tmp, "seen");
+      fs.writeFileSync(
+        path.join(bin, "claude"),
+        `#!/bin/sh\nprintf '%s\\n' "\${CLAUDE_CODE_PROMPT_CACHE_TTL-unset}" "\${KEEP_ME-unset}" "$@" > "${seen}"\n`,
+        { mode: 0o755 },
+      );
+      const { CLAUDE_CODE_PROMPT_CACHE_TTL: _ttl, ...env } = process.env;
+      const runs = path.join(tmp, "runs");
+      // The fake writes no result, so the script exits 1 after starting it.
+      const out = spawnSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), ...command], {
+        cwd: ROOT,
+        encoding: "utf8",
+        timeout: SUBPROCESS_TIMEOUT,
+        env: { ...env, PATH: `${bin}${path.delimiter}${env["PATH"] ?? ""}`, EVAL_RUNS_DIR: runs, KEEP_ME: "kept", ...(ttl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: ttl }) },
+      });
+      const started = fs.existsSync(seen);
+      const [seenTtl = "", keep = "", ...args] = started ? fs.readFileSync(seen, "utf8").replace(/\n$/, "").split("\n") : [];
+      const dir = fs.existsSync(runs) ? path.join(runs, fs.readdirSync(runs)[0] ?? "") : "";
+      return { ttl: seenTtl, keep, args, dir, started, status: out.status, stderr: out.stderr };
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+
+  it("asks for the five-minute cache whether the shell sets none or the one-hour one", () => {
+    expect(start(undefined).ttl).toBe("5m");
+    expect(start("1h").ttl).toBe("5m");
+  });
+
+  it("passes the rest of the environment and the same arguments as before", () => {
+    const { keep, args, dir } = start(undefined);
+
+    expect(keep).toBe("kept");
+    expect(args).toEqual([
+      "plugin", "eval", dir,
+      "--scaffold", "--trust-plugin",
+      "--ablation", "none", "--no-publish",
+      "--threshold", "0",
+      "--model", "m",
+      "--judge-model", "claude-sonnet-5-5",
+      "--max-cost-usd", "1",
+      "--json", path.join(dir, "result.json"),
+      "--output-dir", path.join(dir, "tool"),
+      "--runs", "1",
+    ]);
+  });
+
+  // #1009: a comparison holds only between runs of one judge, so every run names it.
+  const commands: Record<string, readonly string[]> = {
+    "a plain run": ["review"],
+    ab: ["ab", "review", "HEAD"],
+    noise: ["noise", "review"],
+    controls: ["controls", "review"],
+  };
+  const judgeOf = (args: readonly string[]): string | undefined => {
+    const at = args.indexOf("--judge-model");
+    return at === -1 ? undefined : args[at + 1];
+  };
+  for (const [name, command] of Object.entries(commands)) {
+    it(`passes the default judge to the tool on ${name} that names none`, () => {
+      expect(judgeOf(start(undefined, [...command, "--model", "m", "--max-cost-usd", "1", "--case", "clean-adopter-action-notes"]).args)).toBe("claude-sonnet-5-5");
+    });
+
+    it(`passes the judge named on ${name}`, () => {
+      expect(judgeOf(start(undefined, [...command, "--model", "m", "--max-cost-usd", "1", "--case", "clean-adopter-action-notes", "--judge-model", "claude-haiku-5-5"]).args)).toBe("claude-haiku-5-5");
+    });
+  }
+
+  it("refuses the skeptic controls without starting the tool, since a regex grader has no judge to rule", () => {
+    const { started, status, stderr } = start(undefined, ["controls", "skeptic", "--model", "m", "--max-cost-usd", "1"]);
+
+    expect(started).toBe(false);
+    expect(status).not.toBe(0);
+    expect(stderr).toMatch(/deterministic/);
+    expect(stderr).toMatch(/layout test/);
+  });
+});
+
+describe("an analysis of stored runs", () => {
+  const record = (over: Partial<RunRecord> & { passed: Record<string, boolean>; votes?: Record<string, boolean[]> }): RunRecord => {
+    const { passed, votes, ...rest } = over;
+    return {
+      session: "s1",
+      prompt: "review",
+      case: "escape",
+      arm: "",
+      blob: "c".repeat(40),
+      note: null,
+      model: "opus",
+      judgeModel: "haiku",
+      claudeVersion: "2.1.316",
+      run: 1,
+      error: null,
+      skippedPaidGraders: false,
+      costUsd: 1,
+      judgeCostUsd: 0,
+      turns: 10,
+      trace: null,
+      graders: Object.entries(passed).map(([name, ok]) => ({ name, hash: `h${name}`, passed: ok, judgeVotes: votes?.[name] ?? [] })),
+      ...rest,
+    };
+  };
+  const runs = (records: readonly RunRecord[]): StoredRun[] => records.map((r) => ({ record: r }));
+  const numbered = (records: RunRecord[]): RunRecord[] => records.map((r, i) => ({ ...r, run: i + 1 }));
+  const section = (text: string, heading: string): string => (text.split(`#### ${heading}`)[1] ?? "").split("\n#### ")[0] ?? "";
+
+  describe("its stuck graders", () => {
+    const twelve = numbered(Array.from({ length: 12 }, (_, i) => record({ passed: { "01": i === 0, "02": true, "03": i < 6 } })));
+    const text = analyze(runs(twelve));
+    const stuck = section(text, "Stuck graders");
+
+    it("lists one near 0% as unable to fall and one near 100% as unable to rise, apart, and not one at 50%", () => {
+      const fall = (stuck.split("**Cannot rise**")[0] ?? "").split("**Cannot fall**")[1] ?? "";
+      const rise = stuck.split("**Cannot rise**")[1] ?? "";
+      expect(fall).toMatch(/\| review \| escape \| 01 \| `h01` \| 1\/12 \| 8% \|/);
+      expect(rise).toMatch(/\| review \| escape \| 02 \| `h02` \| 12\/12 \| 100% \|/);
+      expect(fall).not.toContain("| 02 |");
+      expect(rise).not.toContain("| 01 |");
+      expect(stuck).not.toContain("| 03 |");
+    });
+
+    it("pools both arms, so a grader at 0 of 6 in one and 6 of 6 in the other is not stuck", () => {
+      const arms = numbered([
+        ...Array.from({ length: 6 }, () => record({ arm: "before", passed: { "01": false } })),
+        ...Array.from({ length: 6 }, () => record({ arm: "after", blob: "f".repeat(40), passed: { "01": true } })),
+      ]);
+      const out = section(analyze(runs(arms)), "Stuck graders");
+      expect(out).not.toContain("| 01 |");
+    });
+
+    it("does not list a grader counted over too few runs (under 6) to call stuck, and says how many there were", () => {
+      const five = numbered(Array.from({ length: 5 }, () => record({ passed: { "01": false } })));
+      const out = section(analyze(runs(five)), "Stuck graders");
+      expect(out).not.toContain("| 01 |");
+      expect(out).toMatch(/1 grader counted over too few runs \(under 6\) to call stuck\./);
+      expect(out).not.toContain("not judged");
+    });
+
+    it("leaves errored and not-judged runs out of every rate, counts them apart, and counts a given grader over the runs that passed the other", () => {
+      const mixed = numbered([
+        // 02 is given 01: of the 8 runs that passed 01, 7 passed 02.
+        ...Array.from({ length: 8 }, (_, i) => record({ passed: { "01": true, "02": i > 0 } })),
+        ...Array.from({ length: 4 }, () => record({ passed: { "01": false, "02": false } })),
+        record({ error: "timed out", passed: {} }),
+        record({ skippedPaidGraders: true, passed: { "01": false, "02": false } }),
+      ]).map((r) => ({ ...r, graders: r.graders.map((g) => (g.name === "02" ? { ...g, rule: { kind: "given" as const, grader: "01" } } : g)) }));
+      const out = analyze(runs(mixed));
+      expect(out).toMatch(/14 run\(s\): 12 counted; left out 1 errored, 1 not judged/);
+      expect(section(out, "Stuck graders")).toMatch(/\| 02 given 01 \| `h02` \| 7\/8 \| 88% \|/);
+      // 01 is 8 of 12: the errored and not-judged runs are in no rate.
+      expect(section(out, "Stuck graders")).not.toMatch(/\| 01 \|/);
+    });
+
+    it("says so when a list is empty", () => {
+      const out = analyze(runs(numbered(Array.from({ length: 12 }, (_, i) => record({ passed: { "03": i < 6 } })))));
+      expect(section(out, "Stuck graders")).toContain("None.");
+      expect(section(out, "Split votes")).toContain("None.");
+      expect(section(out, "Outlier runs")).toContain("None.");
+    });
+  });
+
+  describe("its split votes", () => {
+    const votes = (split: number, of: number, grader: string): Record<string, boolean[]>[] =>
+      Array.from({ length: of }, (_, i) => ({ [grader]: i < split ? [true, false, true] : [true, true, true] }));
+    const records = numbered(
+      Array.from({ length: 12 }, (_, i) =>
+        record({
+          passed: { "01": true, "02": true, "03": true },
+          votes: { ...votes(2, 12, "01")[i], ...votes(1, 12, "02")[i] },
+        }),
+      ),
+    );
+    const out = section(analyze(runs(records)), "Split votes");
+
+    it("lists a grader split in 2 of 12 rulings with both counts, and not one split in 1 of 12 or one with no votes", () => {
+      expect(out).toMatch(/\| review \| escape \| 01 \| `h01` \| 2 \| 12 \| 17% \|/);
+      expect(out).not.toContain("| 02 |");
+      expect(out).not.toContain("| 03 |");
+    });
+
+    it("leaves a not-judged run's votes out", () => {
+      const skipped = [...records, ...numbered(Array.from({ length: 20 }, () => record({ skippedPaidGraders: true, passed: { "02": false }, votes: { "02": [true, false] } })))];
+      expect(section(analyze(runs(skipped)), "Split votes")).not.toContain("| 02 |");
+    });
+  });
+
+  describe("its outlier runs", () => {
+    const at = (turns: number, cost: number, run: number): RunRecord => record({ run, turns, costUsd: cost, trace: `traces/escape/${run}.jsonl`, passed: { "01": true } });
+    const records = [...Array.from({ length: 9 }, (_, i) => at(10, 1, i + 1)), at(21, 1, 10), at(10, 0.4, 11), at(19, 1, 12)];
+    const stored = records.map((r) => ({ record: r, tracePath: `/runs/s1/${r.trace ?? ""}` }));
+    const out = section(analyze(stored), "Outlier runs");
+
+    it("lists a run at 2.1 times its arm's median turns and one at 0.4 times its median cost, with the trace's path, and not one at 1.9 times", () => {
+      expect(out).toMatch(/\| s1 \| escape \|  \| 10 \| turns \| 21 \| 10 \| 2\.1x \| `\/runs\/s1\/traces\/escape\/10\.jsonl` \|/);
+      expect(out).toMatch(/\| s1 \| escape \|  \| 11 \| cost \| \$0\.40 \| \$1\.00 \| 0\.4x \| `\/runs\/s1\/traces\/escape\/11\.jsonl` \|/);
+      expect(out).not.toContain("| 12 |");
+    });
+
+    it("leaves errored and not-judged runs out of the median and the list", () => {
+      const left = [...stored, { record: { ...at(100, 50, 13), error: "x" } }, { record: { ...at(100, 50, 14), skippedPaidGraders: true } }];
+      const text = section(analyze(left), "Outlier runs");
+      expect(text).not.toContain("| 13 |");
+      expect(text).not.toContain("| 14 |");
+    });
+  });
+
+  describe("its failed tool calls", () => {
+    const use = (id: string, name: string): string => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: {} }] } });
+    const result = (id: string, text: string, isError: boolean): string =>
+      JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: text }] } });
+    const traced = (run: number, lines: string[]): StoredRun => ({
+      record: record({ run, trace: `traces/escape/${run}.jsonl`, passed: { "01": true } }),
+      tracePath: `/runs/s1/traces/escape/${run}.jsonl`,
+      trace: `${lines.join("\n")}\n`,
+    });
+    const list = (stored: readonly StoredRun[]): string => section(analyze(stored), "Failed tool calls");
+
+    it("groups two results that differ only in sandbox path, the shell's working-directory file and a line number, counting both runs", () => {
+      const out = list([
+        traced(1, [use("a", "Bash"), result("a", "Exit code 1\ncat: /tmp/claude-eval-Ab12/repo/x.txt: No such file or directory\n/bin/bash: line 3: /tmp/claude-1f2e-cwd: Read-only file system", true)]),
+        traced(2, [use("b", "Bash"), result("b", "Exit code 1\ncat: /tmp/claude-eval-Zz99/repo/x.txt: No such file or directory\n/bin/bash: line 7: /tmp/claude-9a0b-cwd: Read-only file system", true)]),
+      ]);
+      expect(out).toMatch(/\| `cat: <sandbox>\/repo\/x\.txt: No such file or directory` \| Bash \| 2 \| 2 \|/);
+      expect(out).toMatch(/\| `\/bin\/bash: line N: <cwd-file>: Read-only file system` \| Bash \| 2 \| 2 \|/);
+      expect(out).toContain("2 of 2 tool calls were marked failed");
+    });
+
+    // Lines bash printed (in a scratch folder bound read-only) for the names Claude Code
+    // 2.1.316 gives the file: `<sandboxTmpDir>/cwd-<id>` under its sandbox,
+    // `<tmp>/claude-<id>-cwd` outside it, where `<id>` is 4 hex digits, with a
+    // `-<suffix>` on some calls.
+    it("groups the working-directory file's every spelling, sandboxed or not, with or without a suffix, as one message", () => {
+      const lines = [
+        "bash: line 1: /tmp/scratch-25Vn/ro/claude-1001/cwd-3fa0: Read-only file system",
+        "bash: line 2: /tmp/scratch-25Vn/ro/claude-eval-sandbox-Q7/cwd-e04d: Read-only file system",
+        "bash: line 3: /tmp/scratch-25Vn/ro/claude-1001/cwd-b71c-0c1d: Read-only file system",
+        "bash: line 1: /tmp/scratch-25Vn/ro/claude-9c3e-cwd: Read-only file system",
+        "bash: line 2: /tmp/scratch-25Vn/ro/claude-51ab-p1-cwd: Read-only file system",
+      ];
+      const out = list(lines.map((line, i) => traced(i + 1, [use(`u${i}`, "Bash"), result(`u${i}`, `x\n${line}`, false)])));
+      expect(out).toMatch(/\| `bash: line N: <cwd-file>: Read-only file system` \| Bash \| 5 \| 5 \|/);
+      expect(out).not.toMatch(/cwd-[0-9a-f]{4}|[0-9a-f]-cwd/);
+    });
+
+    it("finds `npx: command not found` between ordinary output and the working-directory line, marked failed or not, and not in a Read that quotes it", () => {
+      const npx = "building...\nok 3 files\n/bin/bash: line 1: npx: command not found\n/bin/bash: line 2: /tmp/claude-77aa-cwd: Operation not permitted";
+      const out = list([
+        traced(1, [use("a", "Bash"), result("a", npx, true)]),
+        traced(2, [use("b", "Bash"), result("b", npx, false)]),
+        traced(3, [use("c", "Read"), result("c", npx, false)]),
+      ]);
+      expect(out).toMatch(/\| `\/bin\/bash: line N: npx: command not found` \| Bash \| 2 \| 2 \|/);
+      expect(out).not.toContain("building");
+      expect(out).not.toContain("Read");
+      expect(out).toContain("1 of 3 tool calls were marked failed");
+    });
+
+    it("counts git's and npm's own `fatal:`, `error:` and `npm error` lines, and not prose that starts with the word error", () => {
+      const text = [
+        "fatal: path 'x' does not exist in 'HEAD'",
+        "error: pathspec 'x' did not match any file(s) known to git",
+        "npm error code ENOENT",
+        "npm ERR! missing script: build",
+        "error naming its file, its pin and the minimum, with init as the fix, and is",
+        "error, naming its file and pin, and 'init' moves the pin",
+        "Errors are counted apart.",
+        "fatal flaw in the plan",
+      ].join("\n");
+      const out = list([traced(1, [use("a", "Bash"), result("a", text, false)])]);
+      expect(out).toMatch(/\| `fatal: path 'x' does not exist in 'HEAD'` \| Bash \| 1 \| 1 \|/);
+      expect(out).toMatch(/\| `error: pathspec 'x' did not match any file\(s\) known to git` \| Bash \| 1 \| 1 \|/);
+      expect(out).toMatch(/\| `npm error code ENOENT` \| Bash \| 1 \| 1 \|/);
+      expect(out).toMatch(/\| `npm ERR! missing script: build` \| Bash \| 1 \| 1 \|/);
+      expect(out).not.toContain("error naming");
+      expect(out).not.toContain("error, naming");
+      expect(out).not.toContain("Errors are");
+      expect(out).not.toContain("fatal flaw");
+    });
+
+    // Printed by grep, cat and the tools themselves, in a scratch folder holding copies of this
+    // repository's suite.yaml, README.md and ADOPTING.md and a two-line prose.txt.
+    it("counts a tool's own `prog: ...: <strerror>` and `prog: cannot ... '<operand>'` lines, and not a grep or cat of prose that quotes one", () => {
+      const prose = [
+        "x/README.md:416:  '.git/index.lock': Read-only file system`. **Shell commands cannot write anywhere in the",
+        "x/ADOPTING.md:1786:> or `jq` wrote to stderr, so a runner without `jq` says `jq: command not found` outright.",
+        "x/suite.yaml:138:  - Most commands end with a `cwd-…: Read-only file system` line, and often a non-zero exit status,",
+        "x/README.md:  - **`mktemp` fails, and nearly every command ends with a `cwd-…: Read-only file system` line**",
+        "> or `jq` wrote to stderr, so a runner without `jq` says `jq: command not found` outright.",
+        "Reason: cannot fall below zero",
+        "note: cannot be undone",
+      ];
+      const tools = [
+        "cat: x/nope: No such file or directory",
+        "ls: cannot access 'x/nope': No such file or directory",
+        "bash: line 1: npxx: command not found",
+        "bash: line 1: cd: /nope: No such file or directory",
+        "mkdir: cannot create directory ‘ro/a’: Permission denied",
+        "touch: cannot touch 'ro/b': Permission denied",
+        "mktemp: failed to create file via template ‘/nope/t.XXXX’: No such file or directory",
+        "cp: cannot stat 'x/nope': No such file or directory",
+      ];
+      const out = list([traced(1, [use("a", "Bash"), result("a", [...prose, ...tools].join("\n"), false)])]);
+      for (const line of tools) expect(out).toContain(`| \`${line.replace(/line \d+/, "line N")}\` | Bash | 1 | 1 |`);
+      expect(out.match(/^\| `/gm)).toHaveLength(tools.length);
+      for (const fragment of ["index.lock", "jq", "cwd-", "Reason", "note: cannot"]) expect(out).not.toContain(fragment);
+    });
+
+    it("takes a non-Bash tool's message where it is marked failed", () => {
+      const out = list([traced(1, [use("a", "Read"), result("a", "<tool_use_error>File does not exist.</tool_use_error>", true)])]);
+      expect(out).toMatch(/\| `File does not exist\.` \| Read \| 1 \| 1 \|/);
+    });
+
+    it("puts a group seen in under 10% of the traced runs on one line with the others", () => {
+      const quiet = Array.from({ length: 11 }, (_, i) => traced(i + 2, [use("q", "Bash"), result("q", "fine", false)]));
+      const out = list([traced(1, [use("a", "Bash"), result("a", "mktemp: failed to create file via template ‘/nope/t.XXXX’: No such file or directory", true)]), ...quiet]);
+      expect(out).not.toContain("| `mktemp");
+      expect(out).toMatch(/1 more message, each seen in under 10% of the 12 traced runs \(1 call\)/);
+    });
+
+    it("reports a run whose trace is missing, and one whose trace does not parse, as not read", () => {
+      const out = list([
+        { record: record({ run: 1, passed: { "01": true } }) },
+        { record: record({ run: 2, trace: "traces/escape/2.jsonl", passed: { "01": true } }), tracePath: "/runs/s1/traces/escape/2.jsonl" },
+        { ...traced(3, [use("a", "Bash"), "{not json"]) },
+      ]);
+      expect(out).toMatch(/3 run\(s\) not read/);
+      expect(out).toMatch(/- s1 escape run 1: no trace kept/);
+      expect(out).toMatch(/- s1 escape run 2: no trace at `\/runs\/s1\/traces\/escape\/2\.jsonl`/);
+      expect(out).toMatch(/- s1 escape run 3: line 2 of `\/runs\/s1\/traces\/escape\/3\.jsonl` does not parse/);
+      expect(out).toContain("0 of 0 tool calls were marked failed, over 0 traced runs");
+    });
+  });
+});
+
+describe("the analyze command", { timeout: 8 * SUBPROCESS_TIMEOUT }, () => {
+  const cli = (args: readonly string[]): { status: number; stdout: string; stderr: string } => {
+    const out = spawnSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), "analyze", ...args], { encoding: "utf8", timeout: SUBPROCESS_TIMEOUT });
+    return { status: out.status ?? -1, stdout: out.stdout, stderr: out.stderr };
+  };
+  const revision = { file: "review/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false };
+  const runDir = (graderHash: string, controls = false): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "analyze-"));
+    const meta: StageMeta = {
+      prompt: "review",
+      revision,
+      cases: [{ name: "escape", case: "escape", pr: 1, head: "d".repeat(40), clean: false, graders: { "01": graderHash } }],
+      ...(controls ? { controls: [{ name: "escape--c", case: "escape", control: "c", expect: { "01": true }, text: "t" }] } : {}),
+    };
+    const result: EvalResult = {
+      claudeVersion: "2.1.316",
+      suite: { modelOverride: "opus", judgeModel: "haiku" },
+      cases: [{ name: "escape", graders: [{ name: "01" }], arms: { with: Array.from({ length: 6 }, () => ({ error: null, skippedPaidGraders: false, turns: 10, costUsd: 1, graders: [{ name: "01", passed: true }] })) } }],
+    };
+    const records = runRecords(meta, result, path.basename(dir), (_c, run) => (run === 1 ? "traces/escape/1.jsonl" : null));
+    fs.writeFileSync(path.join(dir, "stage.json"), JSON.stringify(meta));
+    fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(result));
+    fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify(records));
+    fs.mkdirSync(path.join(dir, "traces", "escape"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "traces", "escape", "1.jsonl"), `${JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "x", is_error: true, content: "boom" }] } })}\n`);
+    return dir;
+  };
+  const snapshot = (dir: string): Record<string, string> =>
+    Object.fromEntries(
+      (fs.readdirSync(dir, { recursive: true, withFileTypes: true }) as fs.Dirent[])
+        .filter((entry) => entry.isFile())
+        .map((entry) => {
+          const file = path.join(entry.parentPath, entry.name);
+          return [file, `${fs.statSync(file).mtimeMs}:${fs.readFileSync(file, "utf8")}`];
+        }),
+    );
+
+  it("pools two directories into one row per grader, two where the grader's file differs, and leaves every file as it was", () => {
+    const [a, b, c] = [runDir("h1"), runDir("h1"), runDir("h2")];
+    try {
+      const before = [a, b, c].map(snapshot);
+      const same = cli([a, b]);
+      expect(same.status).toBe(0);
+      expect(same.stdout).toContain("2 session(s)");
+      expect(same.stdout.match(/\| review \| escape \| 01 \|/g)).toHaveLength(1);
+      expect(same.stdout).toContain("| review | escape | 01 | `h1` | 12/12 | 100% |");
+      const changed = cli([a, c]);
+      expect(changed.stdout).toContain("| review | escape | 01 | `h1` | 6/6 | 100% |");
+      expect(changed.stdout).toContain("| review | escape | 01 | `h2` | 6/6 | 100% |");
+      expect([a, b, c].map(snapshot)).toEqual(before);
+      expect(fs.readdirSync(a).sort()).toEqual(["result.json", "runs.json", "stage.json", "traces"]);
+    } finally {
+      for (const dir of [a, b, c]) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses no argument, a directory that is not a run directory, and a run of the controls, saying what to pass", () => {
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), "analyze-empty-"));
+    const controls = runDir("h1", true);
+    try {
+      const none = cli([]);
+      expect(none.status).toBe(1);
+      expect(none.stderr).toMatch(/`analyze` takes one or more run directories/);
+      const notRun = cli([empty]);
+      expect(notRun.status).toBe(1);
+      expect(notRun.stderr).toMatch(/is not a run directory.*pass a directory a run of cases printed/);
+      const control = cli([controls]);
+      expect(control.status).toBe(1);
+      expect(control.stderr).toMatch(/is a run of the controls.*pass a run of cases/);
+    } finally {
+      fs.rmSync(empty, { recursive: true, force: true });
+      fs.rmSync(controls, { recursive: true, force: true });
+    }
   });
 });

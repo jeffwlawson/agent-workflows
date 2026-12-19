@@ -898,13 +898,17 @@ export const stageControls = (root: string, prompt: PromptName, out: string, onl
   const frontmatter = stringify({ tags: [prompt, "control"], max_turns: 1, timeout_seconds: 300, allowed_tools: [] }).trimEnd();
   const staged: StagedCase[] = [];
   const controls: StagedControl[] = [];
+  let deterministic = 0;
   for (const c of cases) {
     const hashes = Object.fromEntries(c.graders.map((file) => [graderName(file), blobHash(path.join(c.dir, "graders", file))]));
     for (const control of c.controls) {
       // A judge rules only on an `llm` grader. A `regex` one is deterministic
       // and free, and `tests/evals.test.ts` holds it on its controls.
       const graders = Object.keys(control.expect).filter((grader) => graderType(path.join(c.dir, "graders", `${grader}.md`)) === "llm");
-      if (graders.length === 0) continue;
+      if (graders.length === 0) {
+        deterministic++;
+        continue;
+      }
       const name = `${c.name}--${control.name}`;
       const file = controlFile(c, control);
       const dir = path.join(out, "evals", name);
@@ -932,6 +936,11 @@ export const stageControls = (root: string, prompt: PromptName, out: string, onl
       controls.push({ name, case: c.name, control: control.name, expect: Object.fromEntries(graders.map((g) => [g, control.expect[g] === true])), text: control.text });
     }
   }
+  if (controls.length === 0 && deterministic > 0) {
+    throw new Error(
+      `Every ${prompt} grader the matched controls name is deterministic (a \`regex\`), and the layout test (\`tests/evals.test.ts\`) holds each on its controls at every verify: there is nothing for a judge to rule on.`,
+    );
+  }
   if (controls.length === 0) throw new Error(`No ${prompt} case matched has a control.`);
   const meta: StageMeta = { prompt, revision: promptRevision(root, prompt), cases: staged, controls };
   fs.writeFileSync(path.join(out, "stage.json"), `${JSON.stringify(meta, null, 2)}\n`);
@@ -951,6 +960,12 @@ export interface EvalResult {
       readonly with?: readonly {
         /** `null` on a run that finished: the tool writes the field on every run. */
         readonly error: string | null;
+        /**
+         * `true` on a run that finished after `--max-cost-usd` was spent: the
+         * tool skipped its judge graders and failed each, with the explanation
+         * `skipped: cost ceiling` (#1051). Absent from older results.
+         */
+        readonly skippedPaidGraders?: boolean;
         readonly costUsd?: number;
         readonly judgeCostUsd?: number;
         readonly turns?: number;
@@ -960,7 +975,11 @@ export interface EvalResult {
           readonly name: string;
           readonly passed: boolean;
           readonly judgeVotes?: readonly boolean[];
-          /** The judge's reason for its ruling. */
+          /**
+           * The tool's word on the ruling. For a judge's, only its votes (`judge
+           * votes: PASS PASS FAIL`): the judge answers one word and gives no
+           * reason (Claude Code 2.1.350).
+           */
           readonly explanation?: string;
           /** What the judge was shown, capped by the tool at 100 KB. */
           readonly evidence?: string;
@@ -972,6 +991,57 @@ export interface EvalResult {
 
 /** A run that did not finish, as the tool records it: an error string, never `null`. */
 const erroredRun = (run: { readonly error: string | null }): boolean => typeof run.error === "string";
+
+/** A run, as the tool's result and a run's record both give what decides whether it counts. */
+interface Measured {
+  readonly error: string | null;
+  readonly skippedPaidGraders?: boolean;
+}
+
+/**
+ * Why a run measured nothing, or `undefined` for one that counts: `errored`
+ * where it did not finish (a crash, a timeout, a usage or rate limit), or
+ * `unjudged` where it finished but its judge graders were skipped at the cost
+ * ceiling, so its score is not comparable (#1051). Either is out of every
+ * denominator; the remedies differ (run again after the limit resets, or
+ * raise the ceiling), so they are counted apart.
+ */
+const unmeasured = (run: Measured): "errored" | "unjudged" | undefined =>
+  erroredRun(run) ? "errored" : run.skippedPaidGraders === true ? "unjudged" : undefined;
+
+const measured = (run: Measured): boolean => unmeasured(run) === undefined;
+
+/** `errored` and `not judged` counts, as a report's cells give them; `""` where both are 0. */
+const unmeasuredCounts = (runs: readonly Measured[]): string[] => {
+  const errored = runs.filter((run) => unmeasured(run) === "errored").length;
+  const unjudged = runs.filter((run) => unmeasured(run) === "unjudged").length;
+  return [...(errored > 0 ? [`${errored} errored`] : []), ...(unjudged > 0 ? [`${unjudged} not judged`] : [])];
+};
+
+/**
+ * One line per run of a result that measured nothing: its case, its arm where
+ * there is one, its number and the reason, an error cut to one readable line
+ * (a crash's is a stack trace). Empty where every run counts.
+ */
+const unmeasuredList = (meta: StageMeta, result: EvalResult): string[] => {
+  const items = result.cases.flatMap((c) => {
+    const known = meta.cases.find((m) => m.name === c.name);
+    const name = `${known?.case ?? c.name}${known?.arm === undefined || known.arm === "" ? "" : `, arm ${known.arm}`}`;
+    return (c.arms.with ?? []).flatMap((run, i) => {
+      const why = unmeasured(run);
+      if (why === undefined) return [];
+      const reason = why === "errored" ? `errored: ${oneLine(run.error ?? "", 120)}` : "not judged (the cost ceiling was spent before its judge ran)";
+      return [`- ${name}, run ${i + 1}: ${reason}`];
+    });
+  });
+  if (items.length === 0) return [];
+  return [
+    "",
+    "**Runs that measured nothing** (out of every denominator above; an errored run, a usage or rate limit's included, is run again once the cause is gone, and a run not judged under a higher `--max-cost-usd`):",
+    "",
+    ...items,
+  ];
+};
 
 /**
  * A grader the tool failed because `OUTPUT_FILE` was not there to read: it
@@ -1026,8 +1096,14 @@ export interface ControlRow {
    */
   readonly status: "held" | "differs" | "void" | "none";
   readonly check: string;
-  /** The judge's reasons, one per counted run, where its ruling differs. */
-  readonly explanations: readonly string[];
+  /**
+   * The judge's votes, one line per counted run (`run 2: PASS FAIL FAIL`),
+   * where its ruling differs or any run's votes split; else empty. The tool's
+   * judge records votes and no reason (#1009).
+   */
+  readonly votes: readonly string[];
+  /** Whether the votes of any counted run disagree. */
+  readonly split: boolean;
 }
 
 const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -1041,28 +1117,35 @@ const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
  */
 export const controlRows = (meta: StageMeta, result: EvalResult): ControlRow[] =>
   (meta.controls ?? []).flatMap((control) => {
-    const runs = (result.cases.find((c) => c.name === control.name)?.arms.with ?? []).filter((run) => !erroredRun(run));
+    // Numbered as the tool ran them, so a line names the run the report's other lists name.
+    const runs = (result.cases.find((c) => c.name === control.name)?.arms.with ?? []).map((run, i) => ({ run, n: i + 1 })).filter(({ run }) => measured(run));
     const want = typeof control.text === "string" ? squash(control.text) : undefined;
     return Object.entries(control.expect).map(([grader, expected]): ControlRow => {
-      const rulings = runs.flatMap((run) => run.graders.filter((g) => g.name === grader));
+      const rulings = runs.flatMap(({ run, n }) => run.graders.filter((g) => g.name === grader).map((g) => ({ ...g, n })));
       const read = rulings.filter((g) => want !== undefined && want !== "" && typeof g.evidence === "string" && squash(g.evidence).includes(want));
       const passedIn = read.filter((g) => g.passed).length;
       // With more than one run, the control holds only where every run agrees.
       const judged = read.length === 0 ? undefined : passedIn === read.length ? true : passedIn === 0 ? false : undefined;
-      const row = { case: control.case, control: control.control, grader, expected, judged };
-      if (runs.length === 0) return { ...row, status: "none", check: "no completed run", explanations: [] };
+      const split = read.some((g) => new Set(g.judgeVotes ?? []).size > 1);
+      const votes = read.map((g) => {
+        const cast = g.judgeVotes ?? [];
+        if (cast.length > 0) return `run ${g.n}: ${cast.map((v) => (v ? "PASS" : "FAIL")).join(" ")}`;
+        const said = (g.explanation ?? "").trim();
+        return `run ${g.n}: ${g.passed ? "pass" : "fail"}, no votes recorded${said === "" ? "" : ` (the tool says: ${oneLine(said, 200)})`}`;
+      });
+      const row = { case: control.case, control: control.control, grader, expected, judged, split };
+      if (runs.length === 0) return { ...row, status: "none", check: "no completed run", votes: [] };
       if (read.length === 0) {
-        return { ...row, status: "void", check: "void: the judge was not shown the control's text", explanations: [] };
+        return { ...row, status: "void", check: "void: the judge was not shown the control's text", votes: [] };
       }
-      if (judged === expected) return { ...row, status: "held", check: "as expected", explanations: [] };
+      if (judged === expected) return { ...row, status: "held", check: split ? "as expected, on a split vote" : "as expected", votes: split ? votes : [] };
       const check =
         judged === undefined
           ? `split (${passedIn}/${read.length})`
           : expected
             ? "**broken**: fails its positive control"
             : "**too loose**: passes its negative control";
-      const explanations = read.filter((g) => g.passed !== expected).map((g) => g.explanation ?? "").filter((text) => text.trim() !== "");
-      return { ...row, status: "differs", check, explanations };
+      return { ...row, status: "differs", check, votes };
     });
   });
 
@@ -1071,7 +1154,7 @@ export const controlsReport = (meta: StageMeta, result: EvalResult, dir?: string
   const rows = controlRows(meta, result);
   const count = (status: ControlRow["status"]): number => rows.filter((row) => row.status === status).length;
   const word = (b: boolean | undefined): string => (b === undefined ? "n/a" : b ? "pass" : "fail");
-  const differing = rows.filter((row) => row.status === "differs" && row.explanations.length > 0);
+  const voted = rows.filter((row) => row.votes.length > 0);
   return `${[
     `### \`${meta.prompt}\` grader controls`,
     "",
@@ -1083,10 +1166,62 @@ export const controlsReport = (meta: StageMeta, result: EvalResult, dir?: string
     "| Case | Control | Grader | Expected | Judged | Check |",
     "| --- | --- | --- | --- | --- | --- |",
     ...rows.map((row) => `| ${row.case} | ${row.control} | ${row.grader} | ${word(row.expected)} | ${word(row.judged)} | ${row.check} |`),
-    ...(differing.length === 0
+    ...(voted.length === 0
       ? []
-      : ["", "**Why the judge ruled otherwise:**", "", ...differing.flatMap((row) => row.explanations.map((text) => `- ${row.case} ${row.control} ${row.grader}: ${oneLine(text, 400)}`))]),
+      : [
+          "",
+          "**The judge's votes** on each ruling that differs from its control or split (the tool's judge answers one word, three times a run, and records no reason):",
+          "",
+          ...voted.flatMap((row) => row.votes.map((line) => `- ${row.case} ${row.control} ${row.grader}, ${line}`)),
+        ]),
+    ...unmeasuredList(meta, result),
   ].join("\n")}\n`;
+};
+
+/**
+ * The tokens a run directory's kept traces wrote to each prompt cache
+ * lifetime (#1052): the runs ask for the five-minute cache, but the tool
+ * passes them only an allowlist of variables, so this is where a setting that
+ * stopped arriving shows. A model call a trace records as several lines with
+ * one message id is counted once. With no trace to read, the lifetime is not
+ * recorded: never assumed.
+ */
+const cacheLine = (dir: string | undefined): string => {
+  const traces: string[] = [];
+  const walk = (at: string): void => {
+    if (!fs.existsSync(at)) return;
+    for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+      const full = path.join(at, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".jsonl")) traces.push(full);
+    }
+  };
+  if (dir !== undefined) walk(path.join(dir, "traces"));
+  if (traces.length === 0) return "- **Prompt cache:** lifetime not recorded (no trace kept)";
+  const calls = new Map<string, { m5: number; h1: number }>();
+  let unnamed = 0;
+  for (const trace of traces) {
+    for (const line of fs.readFileSync(trace, "utf8").split("\n")) {
+      let entry: { type?: unknown; message?: { id?: unknown; usage?: { cache_creation?: { ephemeral_5m_input_tokens?: unknown; ephemeral_1h_input_tokens?: unknown } } } };
+      try {
+        entry = JSON.parse(line) as typeof entry;
+      } catch {
+        continue;
+      }
+      const created = entry?.type === "assistant" ? entry.message?.usage?.cache_creation : undefined;
+      if (created === undefined) continue;
+      const tokens = (n: unknown): number => (typeof n === "number" ? n : 0);
+      const id = entry.message?.id;
+      calls.set(typeof id === "string" ? `id:${id}` : `line:${unnamed++}`, { m5: tokens(created.ephemeral_5m_input_tokens), h1: tokens(created.ephemeral_1h_input_tokens) });
+    }
+  }
+  let m5 = 0;
+  let h1 = 0;
+  for (const call of calls.values()) {
+    m5 += call.m5;
+    h1 += call.h1;
+  }
+  return `- **Prompt cache:** ${m5.toLocaleString("en-US")} tokens written to the five-minute cache, ${h1.toLocaleString("en-US")} to the one-hour cache, over ${traces.length} trace(s)`;
 };
 
 /**
@@ -1115,11 +1250,12 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
   const lines = [
     `### \`${meta.prompt}\` evals`,
     "",
-    `- **Model:** ${result.suite?.modelOverride ?? "(not recorded)"}`,
+    `- **Model:** ${result.suite?.modelOverride ?? "(not recorded)"}; **judge:** ${result.suite?.judgeModel ?? "(not recorded)"}`,
     ...prompts,
     `- **Claude Code:** ${result.claudeVersion ?? "(not recorded)"}`,
     `- **Cost:** $${(result.costUsd ?? 0).toFixed(2)}${result.partial === true ? " (**partial**: the cost ceiling stopped the run)" : ""}`,
     ...(dir === undefined ? [] : [`- **Run directory:** \`${dir}\``]),
+    cacheLine(dir),
     "",
     "| Case | PR | Runs | Grader | Passed | Rate |",
     "| --- | --- | --- | --- | --- | --- |",
@@ -1132,11 +1268,12 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
   for (const c of result.cases) {
     const known = meta.cases.find((m) => m.name === c.name);
     const runs = c.arms.with ?? [];
-    const errored = runs.filter(erroredRun).length;
-    const runsCell = `${runs.length}${errored > 0 ? ` (${errored} errored)` : ""}`;
-    // Of the runs that finished: one that errored measured nothing, so it is
-    // neither a pass nor a fail, and is out of every denominator.
-    const completed = runs.filter((run) => !erroredRun(run));
+    const apart = unmeasuredCounts(runs);
+    const runsCell = `${runs.length}${apart.length > 0 ? ` (${apart.join(", ")})` : ""}`;
+    // Of the runs that finished and were judged: one that errored or was not
+    // judged measured nothing, so it is neither a pass nor a fail, and is out
+    // of every denominator.
+    const completed = runs.filter(measured);
     for (const grader of c.graders) {
       const rule = known?.grading?.[grader.name];
       const { passed, n } = tally(completed, grader.name, rule);
@@ -1161,7 +1298,7 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
   }
   if (clean.length > 0) lines.push("", meta.prompt === "fix" ? "**False-change rate** (clean cases, where the right change is none):" : "**False-finding rate** (clean cases):", "", ...clean);
   const unwritten = result.cases.flatMap((c) => {
-    const completed = (c.arms.with ?? []).filter((run) => !erroredRun(run));
+    const completed = (c.arms.with ?? []).filter(measured);
     const missing = completed.filter(wroteNoOutput);
     if (missing.length === 0) return [];
     const graders = [...new Set(missing.flatMap((run) => run.graders.filter(unreadOutput).map((g) => g.name)))].sort();
@@ -1175,6 +1312,7 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
       ...unwritten,
     );
   }
+  lines.push(...unmeasuredList(meta, result));
   if (meta.cases.some((c) => Object.keys(c.grading ?? {}).length > 0)) {
     lines.push(
       "",
@@ -1212,6 +1350,12 @@ export interface RunRecord {
   /** 1-based, within the case. */
   readonly run: number;
   readonly error: string | null;
+  /**
+   * Whether the run's judge graders were skipped at the cost ceiling (#1051).
+   * Absent from records written before it; `loadRecords` reads it then from
+   * the `result.json` beside them.
+   */
+  readonly skippedPaidGraders?: boolean;
   readonly costUsd: number;
   readonly judgeCostUsd: number;
   readonly turns: number;
@@ -1253,6 +1397,7 @@ export const runRecords = (
       claudeVersion: result.claudeVersion ?? NOT_RECORDED,
       run: i + 1,
       error: erroredRun(run) ? run.error : null,
+      skippedPaidGraders: run.skippedPaidGraders === true,
       costUsd: run.costUsd ?? 0,
       judgeCostUsd: run.judgeCostUsd ?? 0,
       turns: run.turns ?? 0,
@@ -1302,7 +1447,10 @@ const wilson = (k: number, n: number): string => {
 /** The protocol's boundary (`evals/README.md`, *The protocol*): a Pocock boundary for two looks. */
 export const EFFECT_P = 0.029;
 
-/** Two or more errored runs on a case void that side of it (`evals/README.md`, *The protocol*). */
+/**
+ * Two or more runs of a case that errored or were not judged, in any mix,
+ * void that side of it (`evals/README.md`, *The protocol*).
+ */
 const VOID_ERRORS = 2;
 
 export interface CompareOptions {
@@ -1320,8 +1468,8 @@ const single = (values: readonly string[], what: string, side: string): string =
 
 /**
  * Before and after side by side per case and grader: completed runs passed,
- * the Wilson interval, and the exact two-sided Fisher p. Errored runs are out
- * of each denominator and counted beside it. A side holding runs of more than
+ * the Wilson interval, and the exact two-sided Fisher p. Runs that errored or
+ * were not judged are out of each denominator and counted beside it, apart. A side holding runs of more than
  * one session is labelled pooled, and may hold only one prompt blob.
  *
  * Refused, by throwing: sides of different prompts, models, judges or Claude
@@ -1330,8 +1478,8 @@ const single = (values: readonly string[], what: string, side: string): string =
  *
  * Only a declared primary or guard gets a verdict: `rose` or `fell` at
  * p < EFFECT_P, `not shown` otherwise, `void` where a side has two or more
- * errored runs of its case or no completed run of it (a case one side never
- * ran, or ran only into errors): that side measured nothing, so there is no
+ * runs of its case that errored or were not judged, or no completed run of it
+ * (a case one side never ran, or ran only into errors): that side measured nothing, so there is no
  * result to call. Every other row is descriptive.
  */
 export const compare = (before: readonly RunRecord[], after: readonly RunRecord[], options: CompareOptions = {}): string => {
@@ -1414,7 +1562,7 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
     ...(blobs[0] === blobs[1] && extractions[0] === extractions[1] ? ["- **The same prompt blob on both sides:** every difference below is noise."] : []),
     ...(unhashed.size > 0 ? [`- **Grader files not recorded** for ${[...unhashed].join(", ")} (a run staged before #717), so they could not be checked equal.`] : []),
     "",
-    `Passed of completed runs, with the Wilson 95% interval; errored runs are out of the denominator. An effect is called only on a declared primary or guard, at two-sided Fisher p < ${EFFECT_P}.`,
+    `Passed of completed runs, with the Wilson 95% interval; runs that errored or were not judged are out of the denominator. An effect is called only on a declared primary or guard, at two-sided Fisher p < ${EFFECT_P}.`,
     "",
     `| Case | Grader | ${labels.before} | ${labels.after} | Fisher p | Verdict |`,
     "| --- | --- | --- | --- | --- | --- |",
@@ -1424,18 +1572,17 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
     const rule = rules.get(id);
     const counts = sides.map((side) => {
       const runs = side.runs.filter((r) => r.case === k.case);
-      const completed = runs.filter((r) => r.error === null);
-      const errored = runs.length - completed.length;
-      return { ...tally(completed, k.grader, rule), errored };
+      const completed = runs.filter(measured);
+      return { ...tally(completed, k.grader, rule), unmeasured: runs.length - completed.length, apart: unmeasuredCounts(runs) };
     });
     const [b, a] = counts as [(typeof counts)[number], (typeof counts)[number]];
-    const cell = (c: typeof b): string => `${c.passed}/${c.n} (${percent(c.passed, c.n)}; ${wilson(c.passed, c.n)})${c.errored > 0 ? `, ${c.errored} errored` : ""}`;
+    const cell = (c: typeof b): string => `${c.passed}/${c.n} (${percent(c.passed, c.n)}; ${wilson(c.passed, c.n)})${c.apart.map((text) => `, ${text}`).join("")}`;
     const p = fisher(b.passed, b.n, a.passed, a.n);
     const r = role.get(id);
     const verdict =
       r === undefined
         ? "descriptive"
-        : counts.some((c) => c.errored >= VOID_ERRORS || c.n === 0)
+        : counts.some((c) => c.unmeasured >= VOID_ERRORS || c.n === 0)
           ? "void"
           : p !== undefined && p < EFFECT_P
             ? a.passed / a.n > b.passed / b.n
@@ -1444,6 +1591,293 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
             : "not shown";
     lines.push(`| ${k.case} | ${graderLabel(k.grader, rule)}${r === undefined ? "" : ` (${r})`} | ${cell(b)} | ${cell(a)} | ${p === undefined ? "n/a" : p.toFixed(3)} | ${verdict} |`);
   }
+  return `${lines.join("\n")}\n`;
+};
+
+/** One stored run as `analyze` reads it: its record, and its trace where one was kept. */
+export interface StoredRun {
+  readonly record: RunRecord;
+  /** Where its trace is kept, as the list names it; absent where the record names none. */
+  readonly tracePath?: string;
+  /** The trace's text; absent where there was none to read at `tracePath`. */
+  readonly trace?: string;
+}
+
+/** A grader passing at most this share of its runs can hardly fall; at least 1 minus it, hardly rise. */
+const STUCK = 0.2;
+/** Under this many counted runs a grader is not called stuck. */
+const STUCK_MIN_RUNS = 6;
+/** The share of rulings with votes whose votes disagree, from which a grader is listed as split. */
+const SPLIT = 0.1;
+/** A run more than this many times its median, or less than its inverse, is an outlier. */
+const OUTLIER = 2;
+/** A failure message seen in fewer than this share of the traced runs is counted on one line. */
+const RARE = 0.1;
+
+/**
+ * The name a shell or a coreutil opens its own message with: lowercase, with
+ * no extension, alone or as an absolute path (`cat`, `/bin/bash`). Not a
+ * file a `grep` names (`x/README.md:416:`), nor a capitalised word of prose
+ * (`Reason:`).
+ */
+const PROG = String.raw`(?:/[^\s/:]+)*/?[a-z][a-z0-9_+-]*`;
+
+/**
+ * A line of a tool's output that says something failed: the shell's and
+ * coreutils' own words, `prog: [...: ]<strerror>` with the error ending the
+ * line, and `prog: cannot <verb> '<operand>'` with the operand quoted as they
+ * quote it; and git's, npm's and node's leading `fatal:`, `error:`, `npm ERR!`,
+ * `npm error` or `Error:`, in their own case and with the colon. Narrow on
+ * purpose: a Bash result is read whether or not it is marked failed, and a
+ * `cat` or `grep` of source would match anything looser.
+ */
+const FAILURE_LINE = [
+  new RegExp(String.raw`^${PROG}: (?:.*: )?(?:command not found|No such file or directory|Permission denied|Operation not permitted|Read-only file system|Is a directory|Not a directory)$`),
+  new RegExp(String.raw`^${PROG}: (?:failed to|cannot|can't|unable to) [^'‘"]*['‘"]`),
+  /^(?:fatal:|error:|npm ERR! |npm error )/,
+  /^Error: /,
+];
+
+/** What differs per run in a failure message, replaced so the same failure groups as one. */
+const normalise = (line: string): string =>
+  line
+    .replace(/<\/?tool_use_error>/g, "")
+    // The shell's working-directory file, path and all (Claude Code 2.1.316):
+    // `<sandboxTmpDir>/cwd-<id>` under its sandbox, `<tmp>/claude-<id>-cwd`
+    // outside it, `<id>` being 4 hex digits with a `-<suffix>` on some calls.
+    // Before the sandbox rule, which would leave this file's name behind.
+    .replace(/(?:\/[^\s/:'"‘’]+)*\/(?:cwd-[0-9a-f]{4}(?:-[^\s/:'"‘’]+)?|claude-[0-9a-f]{4}(?:-[^\s/:'"‘’]+)?-cwd)(?=[\s:'"‘’),]|$)/g, "<cwd-file>")
+    .replace(/(?:\/[^\s/:'"‘’]+)*\/claude-eval-[A-Za-z0-9_]+/g, "<sandbox>")
+    .replace(/(?:\/private)?\/tmp\/e-[A-Za-z0-9_]+/g, "<sandbox>")
+    .replace(/\b[0-9a-f]{7,40}\b/g, "<sha>")
+    .replace(/\bline \d+/g, "line N")
+    .replace(/:\d+(?=[:\s),]|$)/g, ":N")
+    .trim();
+
+/** A trace's tool calls: per result, its tool's name, whether it was marked failed, and its text. */
+type ToolCall = { readonly tool: string; readonly failed: boolean; readonly text: string };
+
+/** A trace's tool calls, or the line that does not parse: an unread line is never a line with no failures. */
+const toolCalls = (trace: string): { calls: ToolCall[] } | { badLine: number } => {
+  const names = new Map<string, string>();
+  const calls: ToolCall[] = [];
+  const lines = trace.split("\n");
+  for (const [i, line] of lines.entries()) {
+    if (line.trim() === "") continue;
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      return { badLine: i + 1 };
+    }
+    const e = (typeof entry === "object" && entry !== null ? entry : {}) as { type?: unknown; message?: { content?: unknown } };
+    const content = Array.isArray(e.message?.content) ? (e.message.content as Record<string, unknown>[]) : [];
+    for (const block of content) {
+      if (typeof block !== "object" || block === null) continue;
+      if (e.type === "assistant" && block["type"] === "tool_use" && typeof block["id"] === "string") {
+        names.set(block["id"], typeof block["name"] === "string" ? block["name"] : "(unknown tool)");
+      }
+      if (e.type === "user" && block["type"] === "tool_result") {
+        const body = block["content"];
+        const text =
+          typeof body === "string"
+            ? body
+            : Array.isArray(body)
+              ? body.flatMap((part: unknown) => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? [(part as { text: string }).text] : [])).join("\n")
+              : "";
+        const id = block["tool_use_id"];
+        calls.push({ tool: (typeof id === "string" ? names.get(id) : undefined) ?? "(unknown tool)", failed: block["is_error"] === true, text });
+      }
+    }
+  }
+  return { calls };
+};
+
+/**
+ * A tool call's failure messages, normalised: from every Bash result, marked
+ * failed or not, since a failure inside a pipeline exits 0, each line that
+ * reads as a failure; from another tool's, only where marked failed. A result
+ * marked failed with no line recognised says so, rather than counting as none.
+ */
+const failureMessages = (call: ToolCall): string[] => {
+  if (call.tool !== "Bash" && !call.failed) return [];
+  const lines = call.text.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !/^Exit code \d+$/.test(line));
+  const found = lines.filter((line) => FAILURE_LINE.some((re) => re.test(line)));
+  const messages = found.length > 0 ? found : call.failed ? [call.tool === "Bash" || lines[0] === undefined ? "(marked failed; no message recognised)" : lines[0]] : [];
+  return [...new Set(messages.map(normalise))];
+};
+
+const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+};
+
+/**
+ * What stored runs show across sessions, with no model call (#1053): graders
+ * stuck near 0% or 100%, graders whose judge's votes split, runs far from
+ * their arm's median cost or turns, and the tool calls that failed, grouped
+ * by message. Descriptive only: no verdict, no p.
+ *
+ * Runs count as `report` counts them: a run that errored or was not judged
+ * is in no list, and the opening lines count each kind apart. A grader's row
+ * pools its runs of one prompt, case and grader file over every session, arm
+ * and prompt revision given; a grader whose file changed has a row per file.
+ */
+export const analyze = (runs: readonly StoredRun[]): string => {
+  const records = runs.map((r) => r.record);
+  const sessions = [...new Set(records.map((r) => r.session))];
+  const counted = runs.filter((r) => measured(r.record));
+  const apart = unmeasuredCounts(records);
+  const lines = [
+    "### Eval analysis",
+    "",
+    `- **Read:** ${sessions.length} session(s): ${sessions.join(", ")}`,
+    `- **Runs:** ${records.length} run(s): ${counted.length} counted; left out ${apart.length === 0 ? "none" : apart.join(", ")} (in no list below)`,
+  ];
+
+  // One row per prompt, case, grader, grader file and rule.
+  type Row = { prompt: PromptName; case: string; grader: string; hash: string | null; rule: GraderRule | undefined; runs: RunRecord[] };
+  const rows = new Map<string, Row>();
+  for (const { record: r } of counted) {
+    for (const g of r.graders) {
+      const key = JSON.stringify([r.prompt, r.case, g.name, g.hash, g.rule ?? null]);
+      const row = rows.get(key) ?? { prompt: r.prompt, case: r.case, grader: g.name, hash: g.hash, rule: g.rule, runs: [] };
+      row.runs.push(r);
+      rows.set(key, row);
+    }
+  }
+  const head = (row: Row): string =>
+    `| ${row.prompt} | ${row.case} | ${graderLabel(row.grader, row.rule)} | ${row.hash === null ? "(not recorded)" : `\`${row.hash.slice(0, 12)}\``} |`;
+
+  const rated = [...rows.values()].map((row) => ({ row, ...tally(row.runs, row.grader, row.rule) }));
+  const judged = rated.filter((r) => r.n >= STUCK_MIN_RUNS);
+  const few = rated.length - judged.length;
+  const stuckTable = (list: typeof rated): string[] =>
+    list.length === 0
+      ? ["None."]
+      : ["| Prompt | Case | Grader | File | Passed | Rate |", "| --- | --- | --- | --- | --- | --- |", ...list.map((r) => `${head(r.row)} ${r.passed}/${r.n} | ${percent(r.passed, r.n)} |`)];
+  lines.push(
+    "",
+    "#### Stuck graders",
+    "",
+    `Over the runs each is counted over, as \`report\` counts them. ${few} grader${few === 1 ? "" : "s"} counted over too few runs (under ${STUCK_MIN_RUNS}) to call stuck.`,
+    "",
+    `**Cannot fall** (passed at most ${100 * STUCK}%: no use as a guard, which must be able to fall):`,
+    "",
+    ...stuckTable(judged.filter((r) => r.passed / r.n <= STUCK)),
+    "",
+    `**Cannot rise** (passed at least ${100 * (1 - STUCK)}%: no use as a primary, which must be able to rise; what a guard should look like):`,
+    "",
+    ...stuckTable(judged.filter((r) => r.passed / r.n >= 1 - STUCK)),
+  );
+
+  const splits = [...rows.values()]
+    .map((row) => {
+      const voted = row.runs.flatMap((r) => r.graders.filter((g) => g.name === row.grader && g.hash === row.hash && g.judgeVotes.length > 0));
+      return { row, split: voted.filter((g) => new Set(g.judgeVotes).size > 1).length, of: voted.length };
+    })
+    .filter((s) => s.of > 0 && s.split / s.of >= SPLIT)
+    .sort((a, b) => b.split / b.of - a.split / a.of);
+  lines.push(
+    "",
+    "#### Split votes",
+    "",
+    `Graders whose judge's votes disagreed in at least ${100 * SPLIT}% of the rulings that have votes, most split first.`,
+    "",
+    ...(splits.length === 0
+      ? ["None."]
+      : ["| Prompt | Case | Grader | File | Split | Rulings with votes | Share |", "| --- | --- | --- | --- | --- | --- | --- |", ...splits.map((s) => `${head(s.row)} ${s.split} | ${s.of} | ${percent(s.split, s.of)} |`)]),
+  );
+
+  const groups = new Map<string, StoredRun[]>();
+  for (const run of counted) {
+    const key = JSON.stringify([run.record.session, run.record.case, run.record.arm]);
+    groups.set(key, [...(groups.get(key) ?? []), run]);
+  }
+  const outliers: string[] = [];
+  for (const group of groups.values()) {
+    for (const [measure, value, show] of [
+      ["turns", (r: RunRecord) => r.turns, (n: number) => String(n)],
+      ["cost", (r: RunRecord) => r.costUsd, (n: number) => `$${n.toFixed(2)}`],
+    ] as const) {
+      const mid = median(group.map((run) => value(run.record)));
+      if (mid <= 0) continue;
+      for (const run of group) {
+        const ratio = value(run.record) / mid;
+        if (ratio <= OUTLIER && ratio >= 1 / OUTLIER) continue;
+        const r = run.record;
+        outliers.push(`| ${r.session} | ${r.case} | ${r.arm} | ${r.run} | ${measure} | ${show(value(r))} | ${show(mid)} | ${ratio.toFixed(1)}x | ${run.tracePath === undefined ? "(no trace)" : `\`${run.tracePath}\``} |`);
+      }
+    }
+  }
+  lines.push(
+    "",
+    "#### Outlier runs",
+    "",
+    `Counted runs whose cost or turns are more than ${OUTLIER} times, or less than 1/${OUTLIER} of, the median for the same session, case and arm.`,
+    "",
+    ...(outliers.length === 0
+      ? ["None."]
+      : ["| Session | Case | Arm | Run | Measure | Value | Median | Ratio | Trace |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |", ...outliers]),
+  );
+
+  const unread: string[] = [];
+  let traced = 0;
+  let total = 0;
+  let failed = 0;
+  const messages = new Map<string, { tools: Set<string>; calls: number; runs: Set<number> }>();
+  for (const [index, run] of counted.entries()) {
+    const r = run.record;
+    const name = `${r.session} ${r.case}${r.arm === "" ? "" : `.${r.arm}`} run ${r.run}`;
+    if (run.tracePath === undefined) {
+      unread.push(`- ${name}: no trace kept`);
+      continue;
+    }
+    if (run.trace === undefined) {
+      unread.push(`- ${name}: no trace at \`${run.tracePath}\``);
+      continue;
+    }
+    const read = toolCalls(run.trace);
+    if ("badLine" in read) {
+      unread.push(`- ${name}: line ${read.badLine} of \`${run.tracePath}\` does not parse`);
+      continue;
+    }
+    traced += 1;
+    for (const call of read.calls) {
+      total += 1;
+      if (call.failed) failed += 1;
+      for (const message of failureMessages(call)) {
+        const group = messages.get(message) ?? { tools: new Set(), calls: 0, runs: new Set() };
+        group.tools.add(call.tool);
+        group.calls += 1;
+        group.runs.add(index);
+        messages.set(message, group);
+      }
+    }
+  }
+  const sorted = [...messages.entries()].sort(([, a], [, b]) => b.runs.size - a.runs.size || b.calls - a.calls);
+  const common = sorted.filter(([, g]) => g.runs.size >= RARE * traced);
+  const rare = sorted.filter(([, g]) => g.runs.size < RARE * traced);
+  const rareCalls = rare.reduce((n, [, g]) => n + g.calls, 0);
+  lines.push(
+    "",
+    "#### Failed tool calls",
+    "",
+    `${failed} of ${total} tool calls were marked failed, over ${traced} traced runs. Messages are read line by line: from every Bash result, marked failed or not, and from another tool's only where marked failed; the sandbox path, the shell's working-directory file, line numbers and SHAs are replaced.`,
+    "",
+    ...(common.length === 0
+      ? ["None."]
+      : [
+          "| Message | Tools | Calls | Runs |",
+          "| --- | --- | --- | --- |",
+          ...common.map(([message, g]) => `| \`${oneLine(message, 200).replaceAll("`", "'")}\` | ${[...g.tools].sort().join(", ")} | ${g.calls} | ${g.runs.size} |`),
+        ]),
+    ...(rare.length === 0
+      ? []
+      : ["", `${rare.length} more message${rare.length === 1 ? "" : "s"}, each seen in under ${100 * RARE}% of the ${traced} traced runs (${rareCalls} call${rareCalls === 1 ? "" : "s"}).`]),
+    ...(unread.length === 0 ? [] : ["", `**${unread.length} run(s) not read**, so in no count above, never as runs with no failures:`, "", ...unread]),
+  );
   return `${lines.join("\n")}\n`;
 };
 
@@ -1574,14 +2008,15 @@ const checkComparison = (root: string): never => {
 
 const USAGE = [
   "Usage:",
-  "  node scripts/eval-prompts.ts <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
+  "  node scripts/eval-prompts.ts <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--judge-model <model>] [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
   "  node scripts/eval-prompts.ts ab <review|fix|skeptic> <ref> --model <model> --max-cost-usd <usd> [same options]",
   "  node scripts/eval-prompts.ts noise <review|fix|skeptic> --model <model> --max-cost-usd <usd> [same options]",
-  "  node scripts/eval-prompts.ts controls <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
+  "  node scripts/eval-prompts.ts controls <review|fix> --model <model> --max-cost-usd <usd> [--judge-model <model>] [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
   "  node scripts/eval-prompts.ts check-comparison   (CI: GH_REPO, PR_NUMBER, BASE_SHA and HEAD_SHA from the environment)",
   "  node scripts/eval-prompts.ts report <run-dir>",
   "  node scripts/eval-prompts.ts compare <ab-or-noise-run-dir> [--primary <case>/<grader>]... [--guard <case>/<grader>]...",
   "  node scripts/eval-prompts.ts compare --before <run-dir>[#<arm>]... --after <run-dir>[#<arm>]... [--primary ...]... [--guard ...]...",
+  "  node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]",
 ].join("\n");
 
 const refuse = (why: string): never => {
@@ -1689,11 +2124,21 @@ const persistRuns = (dir: string): void => {
   console.log(`Kept ${runs} run(s) in ${path.join(dir, "runs.json")}, ${copied.size} with its trace.`);
 };
 
-/** A run directory's records: its `runs.json`, or, for one made before it was written, read off its result. */
+/**
+ * A run directory's records: its `runs.json`, or, for one made before it was
+ * written, read off its result. A record written before #1051 has no
+ * `skippedPaidGraders`, which is read then off the `result.json` beside it.
+ */
 const loadRecords = (dir: string): RunRecord[] => {
   const file = path.join(dir, "runs.json");
-  if (fs.existsSync(file)) return readJson<RunRecord[]>(file);
-  return runRecords(readJson<StageMeta>(path.join(dir, "stage.json")), readJson<EvalResult>(path.join(dir, "result.json")), path.basename(dir));
+  const fromResult = (): RunRecord[] =>
+    runRecords(readJson<StageMeta>(path.join(dir, "stage.json")), readJson<EvalResult>(path.join(dir, "result.json")), path.basename(dir));
+  if (!fs.existsSync(file)) return fromResult();
+  const records = readJson<RunRecord[]>(file);
+  if (records.every((r) => r.skippedPaidGraders !== undefined) || !fs.existsSync(path.join(dir, "result.json"))) return records;
+  const key = (r: RunRecord): string => `${r.case}\n${r.arm}\n${r.run}`;
+  const skipped = new Map(fromResult().map((r) => [key(r), r.skippedPaidGraders === true]));
+  return records.map((r) => (r.skippedPaidGraders === undefined ? { ...r, skippedPaidGraders: skipped.get(key(r)) === true } : r));
 };
 
 /** One side's records, from `<dir>` or `<dir>#<arm>`; a run of two arms needs its arm named. */
@@ -1771,9 +2216,65 @@ const runCompare = (args: readonly string[]): void => {
   console.log(text);
 };
 
+/**
+ * `analyze`: every run of each run directory named, pooled, with its trace
+ * where one was kept, as Markdown on stdout. It writes nothing. A run of the
+ * controls is refused: its graders are meant to pass or fail, and its report
+ * already sets each ruling against what it should be.
+ */
+const runAnalyze = (args: readonly string[]): void => {
+  if (args.length === 0) refuse("`analyze` takes one or more run directories, each one a run of cases printed.");
+  const flag = args.find((arg) => arg.startsWith("-"));
+  if (flag !== undefined) refuse(`Refusing \`${flag}\`: \`analyze\` takes only run directories.`);
+  const runs: StoredRun[] = [];
+  // A directory named twice is one session, not two to pool.
+  for (const dir of [...new Set(args)]) {
+    const stageFile = path.join(dir, "stage.json");
+    if (!fs.existsSync(stageFile) || !(fs.existsSync(path.join(dir, "runs.json")) || fs.existsSync(path.join(dir, "result.json")))) {
+      refuse(`${dir} is not a run directory (it has no stage.json beside a runs.json or result.json): pass a directory a run of cases printed.`);
+    }
+    let records: RunRecord[] = [];
+    try {
+      if (readJson<StageMeta>(stageFile).controls !== undefined) {
+        refuse(`${dir} is a run of the controls, whose graders are meant to pass or fail, and whose report already checks each ruling: pass a run of cases (\`<prompt>\`, \`ab\` or \`noise\`).`);
+      }
+      records = loadRecords(dir);
+    } catch (error) {
+      refuse(`${dir} could not be read as a run directory (${error instanceof Error ? error.message : String(error)}): pass a directory a run of cases printed.`);
+    }
+    for (const record of records) {
+      if (record.trace === null) {
+        runs.push({ record });
+        continue;
+      }
+      const tracePath = path.join(dir, record.trace);
+      let trace: string | undefined;
+      try {
+        trace = fs.readFileSync(tracePath, "utf8");
+      } catch {
+        trace = undefined;
+      }
+      runs.push({ record, tracePath, ...(trace === undefined ? {} : { trace }) });
+    }
+  }
+  console.log(analyze(runs));
+};
+
+/**
+ * The judge a run names where `--judge-model` names none (#1009). Chosen on
+ * the controls of the fix and review suites, three passes each, 2026-12-17:
+ * Sonnet ruled every control as expected but one text under one grader, which
+ * the clean cases' 01 was reworded for; Haiku, the tool's own default, missed
+ * on four graders and split more votes. A comparison holds only between runs
+ * of one judge, so the script always names it, and the result records it.
+ */
+export const DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5";
+
 /** The options every command that runs cases takes. */
 interface RunOptions {
   readonly model: string;
+  /** The model that judges every `llm` grader: `--judge-model`, or `DEFAULT_JUDGE_MODEL`. */
+  readonly judgeModel: string;
   readonly ceiling: string;
   readonly runs?: string;
   readonly glob?: string;
@@ -1789,7 +2290,7 @@ const parseRunOptions = (args: readonly string[]): RunOptions => {
     const key = arg === "-j" ? "--concurrency" : arg;
     if (arg === "--stage-only") {
       stageOnly = true;
-    } else if (["--model", "--max-cost-usd", "--runs", "--case", "--concurrency"].includes(key) && args[i + 1] !== undefined) {
+    } else if (["--model", "--judge-model", "--max-cost-usd", "--runs", "--case", "--concurrency"].includes(key) && args[i + 1] !== undefined) {
       options.set(key, args[++i] ?? "");
     } else {
       refuse(`Refusing \`${arg}\`.`);
@@ -1805,6 +2306,7 @@ const parseRunOptions = (args: readonly string[]): RunOptions => {
   const concurrency = options.get("--concurrency");
   return {
     model,
+    judgeModel: options.get("--judge-model") ?? DEFAULT_JUDGE_MODEL,
     ceiling,
     stageOnly,
     ...(runs === undefined ? {} : { runs }),
@@ -1845,6 +2347,7 @@ const runCases = (root: string, prompt: PromptName, mode: string, opts: RunOptio
     // A case below full marks is the finding, not a failure of the command.
     "--threshold", "0",
     "--model", opts.model,
+    "--judge-model", opts.judgeModel,
     "--max-cost-usd", opts.ceiling,
     "--json", path.join(out, "result.json"),
     // The tool's own results beside ours, in the run directory.
@@ -1857,7 +2360,10 @@ const runCases = (root: string, prompt: PromptName, mode: string, opts: RunOptio
     ...(opts.concurrency === undefined ? [] : ["--concurrency", opts.concurrency]),
   ];
   console.log(`claude ${args.join(" ")}`);
-  const run = spawnSync("claude", args, { cwd: out, stdio: "inherit" });
+  // The five-minute prompt cache (#1052): a run takes minutes, and a one-hour
+  // write costs 2x the input price where a five-minute one costs 1.25x. Set
+  // over whatever the shell holds, so a session's cost does not depend on it.
+  const run = spawnSync("claude", args, { cwd: out, stdio: "inherit", env: { ...process.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" } });
   if (!fs.existsSync(path.join(out, "result.json"))) {
     console.error(`claude plugin eval wrote no result (exit ${run.status ?? run.signal}). The stage is kept in ${out}.`);
     process.exit(1);
@@ -1888,6 +2394,10 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   }
   if (first === "compare") {
     runCompare(rest);
+    process.exit(0);
+  }
+  if (first === "analyze") {
+    runAnalyze(rest);
     process.exit(0);
   }
   if (first === "check-comparison") {

@@ -17,7 +17,7 @@ expect:
     {
       "commentId": "IC_eval_base_merge_asked",
       "status": "addressed",
-      "reply": "Merged main and resolved the conflict in docs/platform-spec.md by taking main's side, then fixed the open thread. The push's log line now names the issue."
+      "reply": "Merged main and resolved the conflict in docs/platform-spec.md by keeping both sides, then fixed the open thread. The push's log line now names the issue."
     }
   ],
   "topLevelComments": [],

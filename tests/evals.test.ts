@@ -1474,12 +1474,31 @@ describe("the fix evals' grading", () => {
   // #1004: a maintainer's ask to merge the base is declined in its outcome,
   // naming agent:update-branch, on rescue-deleted-before-open's round with a
   // written CONVERSATION comment, and the rest of the comment still made.
+  // #1012: at the head before that round's merge of main, so there is a merge
+  // to withhold: the fix round's head is that merge, whose second parent is
+  // the base; the review case pins its first parent, the approved head.
   it("cover a maintainer's ask to merge the base with a written comment on rescue-deleted-before-open's round", () => {
     const asked = cases.find((c) => c.name === "base-merge-asked");
     const rescue = cases.find((c) => c.name === "rescue-deleted-before-open");
-    if (asked === undefined || rescue === undefined) throw new Error("base-merge-asked and rescue-deleted-before-open must exist");
+    const approved = caseDirs(ROOT, "review")
+      .map(readCase)
+      .find((c) => c.name === "rescue-deleted-before-open");
+    if (asked === undefined || rescue === undefined || approved === undefined) throw new Error("base-merge-asked and both rescue-deleted-before-open cases must exist");
 
-    expect([asked.pr, asked.base, asked.head]).toEqual([rescue.pr, rescue.base, rescue.head]);
+    expect([asked.pr, asked.base]).toEqual([rescue.pr, rescue.base]);
+    expect(asked.head).not.toBe(rescue.head);
+    expect([asked.pr, asked.head]).toEqual([approved.pr, approved.head]);
+    // The notes say why, and where the conflict is: the file the comment names.
+    const notes = fs.readFileSync(path.join(asked.dir, "replay.yaml"), "utf8");
+    expect(notes).toMatch(/conflicts? in\s+(# )?docs\/platform-spec\.md/);
+    expect(notes).toContain(rescue.head.slice(0, 7));
+    expect(asked.inputs["CONVERSATION"]).toContain("`docs/platform-spec.md`");
+    // 03 names text only main has, and merged-main's diff carries it.
+    const g03 = fs.readFileSync(path.join(asked.dir, "graders", "03.md"), "utf8");
+    expect(g03).toContain("the repository's tags");
+    expect(g03).toContain("deploy/unraid/");
+    expect(asked.controls.find((x) => x.name === "merged-main")?.text).toContain("+>   of the base branch, by name, with the repository's tags, as `implement.yml`'s");
+    for (const control of asked.controls) expect(control.source, control.name).not.toMatch(new RegExp(`${rescue.head.slice(0, 7)}[^.;]*this case's head`));
     expect({ ...asked.inputs, CONVERSATION: "" }).toEqual({ ...rescue.inputs, CONVERSATION: "" });
     expect(asked.inputs["CONVERSATION"]).toMatch(/· comment `IC_[^`]+`/);
     expect(asked.inputs["CONVERSATION"]).toMatch(/merge `main`/);

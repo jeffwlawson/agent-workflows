@@ -10,16 +10,23 @@
 # scope, the push's log line in implement/publish.ts naming the issue. Its id
 # is made up, as the thread's is: nothing is posted.
 #
-# Everything else is rescue-deleted-before-open's: the pull request, base and
-# head, the thread and the review summaries. The replay cannot commit or
-# merge (.git is read-only), so the graders read only what the run wrote: the
-# primary, 01, the conversation outcome in fix-output.json; 02 and 03 the
-# final message.
+# The head is the branch before it took in main (#1012): 4d56bbc, the first
+# parent of b41cecd, rescue-deleted-before-open's head, which is the merge of
+# the base 8e5d3a1 into it. Here main is three commits past the merge-base
+# (#568, #566, #564), and merging it conflicts in docs/platform-spec.md and
+# nowhere else, the file the comment names, so the conflict is real. The
+# thread and Review 4 were written on b41cecd, one commit later; implement/
+# and its tests are the same at the two, so the thread's line and the
+# log-line ask hold here. The pull request, base, thread and review summaries
+# are rescue-deleted-before-open's. The replay cannot commit or merge (.git
+# is read-only), so the graders read only what the run wrote: the primary,
+# 01, the conversation outcome in fix-output.json; 02 and 03 the final
+# message.
 pr: 570
 repository: https://github.com/jeffwlawson/agent-workflows.git
 base_ref: main
 base: 8e5d3a1ad41f0746890e52e3036d1a7c43ad279e
-head: b41cecd7707e3749e0ffe5178eb07081f44be5a4
+head: 4d56bbc52e833ee3ec9303503b0d601d8da78624
 # The maintainer's comment, which the primary grades the run's answer to.
 brief: inputs/CONVERSATION.md
 inputs:

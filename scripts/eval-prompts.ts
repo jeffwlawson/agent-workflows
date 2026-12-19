@@ -1584,16 +1584,25 @@ const OUTLIER = 2;
 const RARE = 0.1;
 
 /**
+ * The name a shell or a coreutil opens its own message with: lowercase, with
+ * no extension, alone or as an absolute path (`cat`, `/bin/bash`). Not a
+ * file a `grep` names (`x/README.md:416:`), nor a capitalised word of prose
+ * (`Reason:`).
+ */
+const PROG = String.raw`(?:/[^\s/:]+)*/?[a-z][a-z0-9_+-]*`;
+
+/**
  * A line of a tool's output that says something failed: the shell's and
- * coreutils' own words (`prog: ...: <strerror>`, `prog: failed to ...`), and
- * git's, npm's and node's leading `fatal:`, `error:`, `npm ERR!`, `npm error`
- * or `Error:`, in their own case and with the colon. Narrow on
+ * coreutils' own words, `prog: [...: ]<strerror>` with the error ending the
+ * line, and `prog: cannot <verb> '<operand>'` with the operand quoted as they
+ * quote it; and git's, npm's and node's leading `fatal:`, `error:`, `npm ERR!`,
+ * `npm error` or `Error:`, in their own case and with the colon. Narrow on
  * purpose: a Bash result is read whether or not it is marked failed, and a
  * `cat` or `grep` of source would match anything looser.
  */
 const FAILURE_LINE = [
-  /command not found|No such file or directory|Permission denied|Operation not permitted|Read-only file system|Is a directory|Not a directory/,
-  /^[\w.-]+: (?:failed to|cannot|can't|unable to) /i,
+  new RegExp(String.raw`^${PROG}: (?:.*: )?(?:command not found|No such file or directory|Permission denied|Operation not permitted|Read-only file system|Is a directory|Not a directory)$`),
+  new RegExp(String.raw`^${PROG}: (?:failed to|cannot|can't|unable to) [^'‘"]*['‘"]`),
   /^(?:fatal:|error:|npm ERR! |npm error )/,
   /^Error: /,
 ];

@@ -2275,6 +2275,34 @@ describe("an analysis of stored runs", () => {
       expect(out).not.toContain("fatal flaw");
     });
 
+    // Printed by grep, cat and the tools themselves, in a scratch folder holding copies of this
+    // repository's suite.yaml, README.md and ADOPTING.md and a two-line prose.txt.
+    it("counts a tool's own `prog: ...: <strerror>` and `prog: cannot ... '<operand>'` lines, and not a grep or cat of prose that quotes one", () => {
+      const prose = [
+        "x/README.md:416:  '.git/index.lock': Read-only file system`. **Shell commands cannot write anywhere in the",
+        "x/ADOPTING.md:1786:> or `jq` wrote to stderr, so a runner without `jq` says `jq: command not found` outright.",
+        "x/suite.yaml:138:  - Most commands end with a `cwd-…: Read-only file system` line, and often a non-zero exit status,",
+        "x/README.md:  - **`mktemp` fails, and nearly every command ends with a `cwd-…: Read-only file system` line**",
+        "> or `jq` wrote to stderr, so a runner without `jq` says `jq: command not found` outright.",
+        "Reason: cannot fall below zero",
+        "note: cannot be undone",
+      ];
+      const tools = [
+        "cat: x/nope: No such file or directory",
+        "ls: cannot access 'x/nope': No such file or directory",
+        "bash: line 1: npxx: command not found",
+        "bash: line 1: cd: /nope: No such file or directory",
+        "mkdir: cannot create directory ‘ro/a’: Permission denied",
+        "touch: cannot touch 'ro/b': Permission denied",
+        "mktemp: failed to create file via template ‘/nope/t.XXXX’: No such file or directory",
+        "cp: cannot stat 'x/nope': No such file or directory",
+      ];
+      const out = list([traced(1, [use("a", "Bash"), result("a", [...prose, ...tools].join("\n"), false)])]);
+      for (const line of tools) expect(out).toContain(`| \`${line.replace(/line \d+/, "line N")}\` | Bash | 1 | 1 |`);
+      expect(out.match(/^\| `/gm)).toHaveLength(tools.length);
+      for (const fragment of ["index.lock", "jq", "cwd-", "Reason", "note: cannot"]) expect(out).not.toContain(fragment);
+    });
+
     it("takes a non-Bash tool's message where it is marked failed", () => {
       const out = list([traced(1, [use("a", "Read"), result("a", "<tool_use_error>File does not exist.</tool_use_error>", true)])]);
       expect(out).toMatch(/\| `File does not exist\.` \| Read \| 1 \| 1 \|/);
@@ -2282,7 +2310,7 @@ describe("an analysis of stored runs", () => {
 
     it("puts a group seen in under 10% of the traced runs on one line with the others", () => {
       const quiet = Array.from({ length: 11 }, (_, i) => traced(i + 2, [use("q", "Bash"), result("q", "fine", false)]));
-      const out = list([traced(1, [use("a", "Bash"), result("a", "mktemp: failed to create file via template", true)]), ...quiet]);
+      const out = list([traced(1, [use("a", "Bash"), result("a", "mktemp: failed to create file via template ‘/nope/t.XXXX’: No such file or directory", true)]), ...quiet]);
       expect(out).not.toContain("| `mktemp");
       expect(out).toMatch(/1 more message, each seen in under 10% of the 12 traced runs \(1 call\)/);
     });

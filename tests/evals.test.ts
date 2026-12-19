@@ -2126,11 +2126,12 @@ describe("an analysis of stored runs", () => {
       expect(out).not.toContain("| 01 |");
     });
 
-    it("does not judge a grader counted over fewer than 6 runs, and says how many there were", () => {
+    it("does not list a grader counted over too few runs (under 6) to call stuck, and says how many there were", () => {
       const five = numbered(Array.from({ length: 5 }, () => record({ passed: { "01": false } })));
       const out = section(analyze(runs(five)), "Stuck graders");
       expect(out).not.toContain("| 01 |");
-      expect(out).toMatch(/1 grader counted over fewer than 6 runs/);
+      expect(out).toMatch(/1 grader counted over too few runs \(under 6\) to call stuck\./);
+      expect(out).not.toContain("not judged");
     });
 
     it("leaves errored and not-judged runs out of every rate, counts them apart, and counts a given grader over the runs that passed the other", () => {
@@ -2250,6 +2251,28 @@ describe("an analysis of stored runs", () => {
       expect(out).not.toContain("building");
       expect(out).not.toContain("Read");
       expect(out).toContain("1 of 3 tool calls were marked failed");
+    });
+
+    it("counts git's and npm's own `fatal:`, `error:` and `npm error` lines, and not prose that starts with the word error", () => {
+      const text = [
+        "fatal: path 'x' does not exist in 'HEAD'",
+        "error: pathspec 'x' did not match any file(s) known to git",
+        "npm error code ENOENT",
+        "npm ERR! missing script: build",
+        "error naming its file, its pin and the minimum, with init as the fix, and is",
+        "error, naming its file and pin, and 'init' moves the pin",
+        "Errors are counted apart.",
+        "fatal flaw in the plan",
+      ].join("\n");
+      const out = list([traced(1, [use("a", "Bash"), result("a", text, false)])]);
+      expect(out).toMatch(/\| `fatal: path 'x' does not exist in 'HEAD'` \| Bash \| 1 \| 1 \|/);
+      expect(out).toMatch(/\| `error: pathspec 'x' did not match any file\(s\) known to git` \| Bash \| 1 \| 1 \|/);
+      expect(out).toMatch(/\| `npm error code ENOENT` \| Bash \| 1 \| 1 \|/);
+      expect(out).toMatch(/\| `npm ERR! missing script: build` \| Bash \| 1 \| 1 \|/);
+      expect(out).not.toContain("error naming");
+      expect(out).not.toContain("error, naming");
+      expect(out).not.toContain("Errors are");
+      expect(out).not.toContain("fatal flaw");
     });
 
     it("takes a non-Bash tool's message where it is marked failed", () => {

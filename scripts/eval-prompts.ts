@@ -1586,14 +1586,15 @@ const RARE = 0.1;
 /**
  * A line of a tool's output that says something failed: the shell's and
  * coreutils' own words (`prog: ...: <strerror>`, `prog: failed to ...`), and
- * git's, npm's and node's leading `fatal:`, `error:` or `Error:`. Narrow on
+ * git's, npm's and node's leading `fatal:`, `error:`, `npm ERR!`, `npm error`
+ * or `Error:`, in their own case and with the colon. Narrow on
  * purpose: a Bash result is read whether or not it is marked failed, and a
  * `cat` or `grep` of source would match anything looser.
  */
 const FAILURE_LINE = [
   /command not found|No such file or directory|Permission denied|Operation not permitted|Read-only file system|Is a directory|Not a directory/,
   /^[\w.-]+: (?:failed to|cannot|can't|unable to) /i,
-  /^(?:fatal|error|npm ERR!|npm error)\b/i,
+  /^(?:fatal:|error:|npm ERR! |npm error )/,
   /^Error: /,
 ];
 
@@ -1720,7 +1721,7 @@ export const analyze = (runs: readonly StoredRun[]): string => {
     "",
     "#### Stuck graders",
     "",
-    `Over the runs each is counted over, as \`report\` counts them. ${few} grader${few === 1 ? "" : "s"} counted over fewer than ${STUCK_MIN_RUNS} runs, not judged.`,
+    `Over the runs each is counted over, as \`report\` counts them. ${few} grader${few === 1 ? "" : "s"} counted over too few runs (under ${STUCK_MIN_RUNS}) to call stuck.`,
     "",
     `**Cannot fall** (passed at most ${100 * STUCK}%: no use as a guard, which must be able to fall):`,
     "",

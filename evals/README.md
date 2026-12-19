@@ -626,7 +626,8 @@ says *None.* when it is empty.
    The two ends are listed apart because they mean different things. One near 0% **cannot fall**,
    so it is no use as a guard, which is there to show a fall. One near 100% **cannot rise**, so it
    is no use as a primary, which is there to show a rise; it is what a guard should look like. A
-   grader counted over fewer than 6 runs is not judged, and the list says how many there were.
+   grader counted over too few runs (under 6) to call stuck is not listed, and the list says how
+   many there were.
 2. **Split votes**: a grader whose judge's votes disagreed in at least 10% of the rulings that have
    votes, with both counts, most split first. A grader with no judge is not in it.
 3. **Outlier runs**: a run whose cost or turns are more than twice, or less than half, the median

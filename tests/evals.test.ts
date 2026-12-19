@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,6 +8,7 @@ import {
   ABSENT_BLOB,
   PROMPTS,
   abArms,
+  analyze,
   caseDirs,
   caseInputs,
   compare,
@@ -39,6 +40,7 @@ import {
   type Arm,
   type EvalResult,
   type RunRecord,
+  type StoredRun,
   type StageMeta,
 } from "../scripts/eval-prompts.js";
 import { renderMinorFindingsForFix, surfaceText, type PullRequestFeedback } from "../shared/pr-feedback.js";
@@ -2069,5 +2071,269 @@ describe("the claude process an eval run starts", { timeout: 4 * SUBPROCESS_TIME
       "--output-dir", path.join(dir, "tool"),
       "--runs", "1",
     ]);
+  });
+});
+
+describe("an analysis of stored runs", () => {
+  const record = (over: Partial<RunRecord> & { passed: Record<string, boolean>; votes?: Record<string, boolean[]> }): RunRecord => {
+    const { passed, votes, ...rest } = over;
+    return {
+      session: "s1",
+      prompt: "review",
+      case: "escape",
+      arm: "",
+      blob: "c".repeat(40),
+      note: null,
+      model: "opus",
+      judgeModel: "haiku",
+      claudeVersion: "2.1.316",
+      run: 1,
+      error: null,
+      skippedPaidGraders: false,
+      costUsd: 1,
+      judgeCostUsd: 0,
+      turns: 10,
+      trace: null,
+      graders: Object.entries(passed).map(([name, ok]) => ({ name, hash: `h${name}`, passed: ok, judgeVotes: votes?.[name] ?? [] })),
+      ...rest,
+    };
+  };
+  const runs = (records: readonly RunRecord[]): StoredRun[] => records.map((r) => ({ record: r }));
+  const numbered = (records: RunRecord[]): RunRecord[] => records.map((r, i) => ({ ...r, run: i + 1 }));
+  const section = (text: string, heading: string): string => (text.split(`#### ${heading}`)[1] ?? "").split("\n#### ")[0] ?? "";
+
+  describe("its stuck graders", () => {
+    const twelve = numbered(Array.from({ length: 12 }, (_, i) => record({ passed: { "01": i === 0, "02": true, "03": i < 6 } })));
+    const text = analyze(runs(twelve));
+    const stuck = section(text, "Stuck graders");
+
+    it("lists one near 0% as unable to fall and one near 100% as unable to rise, apart, and not one at 50%", () => {
+      const fall = (stuck.split("**Cannot rise**")[0] ?? "").split("**Cannot fall**")[1] ?? "";
+      const rise = stuck.split("**Cannot rise**")[1] ?? "";
+      expect(fall).toMatch(/\| review \| escape \| 01 \| `h01` \| 1\/12 \| 8% \|/);
+      expect(rise).toMatch(/\| review \| escape \| 02 \| `h02` \| 12\/12 \| 100% \|/);
+      expect(fall).not.toContain("| 02 |");
+      expect(rise).not.toContain("| 01 |");
+      expect(stuck).not.toContain("| 03 |");
+    });
+
+    it("pools both arms, so a grader at 0 of 6 in one and 6 of 6 in the other is not stuck", () => {
+      const arms = numbered([
+        ...Array.from({ length: 6 }, () => record({ arm: "before", passed: { "01": false } })),
+        ...Array.from({ length: 6 }, () => record({ arm: "after", blob: "f".repeat(40), passed: { "01": true } })),
+      ]);
+      const out = section(analyze(runs(arms)), "Stuck graders");
+      expect(out).not.toContain("| 01 |");
+    });
+
+    it("does not judge a grader counted over fewer than 6 runs, and says how many there were", () => {
+      const five = numbered(Array.from({ length: 5 }, () => record({ passed: { "01": false } })));
+      const out = section(analyze(runs(five)), "Stuck graders");
+      expect(out).not.toContain("| 01 |");
+      expect(out).toMatch(/1 grader counted over fewer than 6 runs/);
+    });
+
+    it("leaves errored and not-judged runs out of every rate, counts them apart, and counts a given grader over the runs that passed the other", () => {
+      const mixed = numbered([
+        // 02 is given 01: of the 8 runs that passed 01, 7 passed 02.
+        ...Array.from({ length: 8 }, (_, i) => record({ passed: { "01": true, "02": i > 0 } })),
+        ...Array.from({ length: 4 }, () => record({ passed: { "01": false, "02": false } })),
+        record({ error: "timed out", passed: {} }),
+        record({ skippedPaidGraders: true, passed: { "01": false, "02": false } }),
+      ]).map((r) => ({ ...r, graders: r.graders.map((g) => (g.name === "02" ? { ...g, rule: { kind: "given" as const, grader: "01" } } : g)) }));
+      const out = analyze(runs(mixed));
+      expect(out).toMatch(/14 run\(s\): 12 counted; left out 1 errored, 1 not judged/);
+      expect(section(out, "Stuck graders")).toMatch(/\| 02 given 01 \| `h02` \| 7\/8 \| 88% \|/);
+      // 01 is 8 of 12: the errored and not-judged runs are in no rate.
+      expect(section(out, "Stuck graders")).not.toMatch(/\| 01 \|/);
+    });
+
+    it("says so when a list is empty", () => {
+      const out = analyze(runs(numbered(Array.from({ length: 12 }, (_, i) => record({ passed: { "03": i < 6 } })))));
+      expect(section(out, "Stuck graders")).toContain("None.");
+      expect(section(out, "Split votes")).toContain("None.");
+      expect(section(out, "Outlier runs")).toContain("None.");
+    });
+  });
+
+  describe("its split votes", () => {
+    const votes = (split: number, of: number, grader: string): Record<string, boolean[]>[] =>
+      Array.from({ length: of }, (_, i) => ({ [grader]: i < split ? [true, false, true] : [true, true, true] }));
+    const records = numbered(
+      Array.from({ length: 12 }, (_, i) =>
+        record({
+          passed: { "01": true, "02": true, "03": true },
+          votes: { ...votes(2, 12, "01")[i], ...votes(1, 12, "02")[i] },
+        }),
+      ),
+    );
+    const out = section(analyze(runs(records)), "Split votes");
+
+    it("lists a grader split in 2 of 12 rulings with both counts, and not one split in 1 of 12 or one with no votes", () => {
+      expect(out).toMatch(/\| review \| escape \| 01 \| `h01` \| 2 \| 12 \| 17% \|/);
+      expect(out).not.toContain("| 02 |");
+      expect(out).not.toContain("| 03 |");
+    });
+
+    it("leaves a not-judged run's votes out", () => {
+      const skipped = [...records, ...numbered(Array.from({ length: 20 }, () => record({ skippedPaidGraders: true, passed: { "02": false }, votes: { "02": [true, false] } })))];
+      expect(section(analyze(runs(skipped)), "Split votes")).not.toContain("| 02 |");
+    });
+  });
+
+  describe("its outlier runs", () => {
+    const at = (turns: number, cost: number, run: number): RunRecord => record({ run, turns, costUsd: cost, trace: `traces/escape/${run}.jsonl`, passed: { "01": true } });
+    const records = [...Array.from({ length: 9 }, (_, i) => at(10, 1, i + 1)), at(21, 1, 10), at(10, 0.4, 11), at(19, 1, 12)];
+    const stored = records.map((r) => ({ record: r, tracePath: `/runs/s1/${r.trace ?? ""}` }));
+    const out = section(analyze(stored), "Outlier runs");
+
+    it("lists a run at 2.1 times its arm's median turns and one at 0.4 times its median cost, with the trace's path, and not one at 1.9 times", () => {
+      expect(out).toMatch(/\| s1 \| escape \|  \| 10 \| turns \| 21 \| 10 \| 2\.1x \| `\/runs\/s1\/traces\/escape\/10\.jsonl` \|/);
+      expect(out).toMatch(/\| s1 \| escape \|  \| 11 \| cost \| \$0\.40 \| \$1\.00 \| 0\.4x \| `\/runs\/s1\/traces\/escape\/11\.jsonl` \|/);
+      expect(out).not.toContain("| 12 |");
+    });
+
+    it("leaves errored and not-judged runs out of the median and the list", () => {
+      const left = [...stored, { record: { ...at(100, 50, 13), error: "x" } }, { record: { ...at(100, 50, 14), skippedPaidGraders: true } }];
+      const text = section(analyze(left), "Outlier runs");
+      expect(text).not.toContain("| 13 |");
+      expect(text).not.toContain("| 14 |");
+    });
+  });
+
+  describe("its failed tool calls", () => {
+    const use = (id: string, name: string): string => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: {} }] } });
+    const result = (id: string, text: string, isError: boolean): string =>
+      JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: text }] } });
+    const traced = (run: number, lines: string[]): StoredRun => ({
+      record: record({ run, trace: `traces/escape/${run}.jsonl`, passed: { "01": true } }),
+      tracePath: `/runs/s1/traces/escape/${run}.jsonl`,
+      trace: `${lines.join("\n")}\n`,
+    });
+    const list = (stored: readonly StoredRun[]): string => section(analyze(stored), "Failed tool calls");
+
+    it("groups two results that differ only in sandbox path, the shell's working-directory file and a line number, counting both runs", () => {
+      const out = list([
+        traced(1, [use("a", "Bash"), result("a", "Exit code 1\ncat: /tmp/claude-eval-Ab12/repo/x.txt: No such file or directory\n/bin/bash: line 3: /tmp/claude-1f2e-cwd: Read-only file system", true)]),
+        traced(2, [use("b", "Bash"), result("b", "Exit code 1\ncat: /tmp/claude-eval-Zz99/repo/x.txt: No such file or directory\n/bin/bash: line 7: /tmp/claude-9a0b-cwd: Read-only file system", true)]),
+      ]);
+      expect(out).toMatch(/\| `cat: <sandbox>\/repo\/x\.txt: No such file or directory` \| Bash \| 2 \| 2 \|/);
+      expect(out).toMatch(/\| `\/bin\/bash: line N: \/tmp\/claude-<id>-cwd: Read-only file system` \| Bash \| 2 \| 2 \|/);
+      expect(out).toContain("2 of 2 tool calls were marked failed");
+    });
+
+    it("finds `npx: command not found` between ordinary output and the working-directory line, marked failed or not, and not in a Read that quotes it", () => {
+      const npx = "building...\nok 3 files\n/bin/bash: line 1: npx: command not found\n/bin/bash: line 2: /tmp/claude-77aa-cwd: Operation not permitted";
+      const out = list([
+        traced(1, [use("a", "Bash"), result("a", npx, true)]),
+        traced(2, [use("b", "Bash"), result("b", npx, false)]),
+        traced(3, [use("c", "Read"), result("c", npx, false)]),
+      ]);
+      expect(out).toMatch(/\| `\/bin\/bash: line N: npx: command not found` \| Bash \| 2 \| 2 \|/);
+      expect(out).not.toContain("building");
+      expect(out).not.toContain("Read");
+      expect(out).toContain("1 of 3 tool calls were marked failed");
+    });
+
+    it("takes a non-Bash tool's message where it is marked failed", () => {
+      const out = list([traced(1, [use("a", "Read"), result("a", "<tool_use_error>File does not exist.</tool_use_error>", true)])]);
+      expect(out).toMatch(/\| `File does not exist\.` \| Read \| 1 \| 1 \|/);
+    });
+
+    it("puts a group seen in under 10% of the traced runs on one line with the others", () => {
+      const quiet = Array.from({ length: 11 }, (_, i) => traced(i + 2, [use("q", "Bash"), result("q", "fine", false)]));
+      const out = list([traced(1, [use("a", "Bash"), result("a", "mktemp: failed to create file via template", true)]), ...quiet]);
+      expect(out).not.toContain("| `mktemp");
+      expect(out).toMatch(/1 more message, each seen in under 10% of the 12 traced runs \(1 call\)/);
+    });
+
+    it("reports a run whose trace is missing, and one whose trace does not parse, as not read", () => {
+      const out = list([
+        { record: record({ run: 1, passed: { "01": true } }) },
+        { record: record({ run: 2, trace: "traces/escape/2.jsonl", passed: { "01": true } }), tracePath: "/runs/s1/traces/escape/2.jsonl" },
+        { ...traced(3, [use("a", "Bash"), "{not json"]) },
+      ]);
+      expect(out).toMatch(/3 run\(s\) not read/);
+      expect(out).toMatch(/- s1 escape run 1: no trace kept/);
+      expect(out).toMatch(/- s1 escape run 2: no trace at `\/runs\/s1\/traces\/escape\/2\.jsonl`/);
+      expect(out).toMatch(/- s1 escape run 3: line 2 of `\/runs\/s1\/traces\/escape\/3\.jsonl` does not parse/);
+      expect(out).toContain("0 of 0 tool calls were marked failed, over 0 traced runs");
+    });
+  });
+});
+
+describe("the analyze command", { timeout: 8 * SUBPROCESS_TIMEOUT }, () => {
+  const cli = (args: readonly string[]): { status: number; stdout: string; stderr: string } => {
+    const out = spawnSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), "analyze", ...args], { encoding: "utf8", timeout: SUBPROCESS_TIMEOUT });
+    return { status: out.status ?? -1, stdout: out.stdout, stderr: out.stderr };
+  };
+  const revision = { file: "review/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false };
+  const runDir = (graderHash: string, controls = false): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "analyze-"));
+    const meta: StageMeta = {
+      prompt: "review",
+      revision,
+      cases: [{ name: "escape", case: "escape", pr: 1, head: "d".repeat(40), clean: false, graders: { "01": graderHash } }],
+      ...(controls ? { controls: [{ name: "escape--c", case: "escape", control: "c", expect: { "01": true }, text: "t" }] } : {}),
+    };
+    const result: EvalResult = {
+      claudeVersion: "2.1.316",
+      suite: { modelOverride: "opus", judgeModel: "haiku" },
+      cases: [{ name: "escape", graders: [{ name: "01" }], arms: { with: Array.from({ length: 6 }, () => ({ error: null, skippedPaidGraders: false, turns: 10, costUsd: 1, graders: [{ name: "01", passed: true }] })) } }],
+    };
+    const records = runRecords(meta, result, path.basename(dir), (_c, run) => (run === 1 ? "traces/escape/1.jsonl" : null));
+    fs.writeFileSync(path.join(dir, "stage.json"), JSON.stringify(meta));
+    fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(result));
+    fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify(records));
+    fs.mkdirSync(path.join(dir, "traces", "escape"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "traces", "escape", "1.jsonl"), `${JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "x", is_error: true, content: "boom" }] } })}\n`);
+    return dir;
+  };
+  const snapshot = (dir: string): Record<string, string> =>
+    Object.fromEntries(
+      (fs.readdirSync(dir, { recursive: true, withFileTypes: true }) as fs.Dirent[])
+        .filter((entry) => entry.isFile())
+        .map((entry) => {
+          const file = path.join(entry.parentPath, entry.name);
+          return [file, `${fs.statSync(file).mtimeMs}:${fs.readFileSync(file, "utf8")}`];
+        }),
+    );
+
+  it("pools two directories into one row per grader, two where the grader's file differs, and leaves every file as it was", () => {
+    const [a, b, c] = [runDir("h1"), runDir("h1"), runDir("h2")];
+    try {
+      const before = [a, b, c].map(snapshot);
+      const same = cli([a, b]);
+      expect(same.status).toBe(0);
+      expect(same.stdout).toContain("2 session(s)");
+      expect(same.stdout.match(/\| review \| escape \| 01 \|/g)).toHaveLength(1);
+      expect(same.stdout).toContain("| review | escape | 01 | `h1` | 12/12 | 100% |");
+      const changed = cli([a, c]);
+      expect(changed.stdout).toContain("| review | escape | 01 | `h1` | 6/6 | 100% |");
+      expect(changed.stdout).toContain("| review | escape | 01 | `h2` | 6/6 | 100% |");
+      expect([a, b, c].map(snapshot)).toEqual(before);
+      expect(fs.readdirSync(a).sort()).toEqual(["result.json", "runs.json", "stage.json", "traces"]);
+    } finally {
+      for (const dir of [a, b, c]) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses no argument, a directory that is not a run directory, and a run of the controls, saying what to pass", () => {
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), "analyze-empty-"));
+    const controls = runDir("h1", true);
+    try {
+      const none = cli([]);
+      expect(none.status).toBe(1);
+      expect(none.stderr).toMatch(/`analyze` takes one or more run directories/);
+      const notRun = cli([empty]);
+      expect(notRun.status).toBe(1);
+      expect(notRun.stderr).toMatch(/is not a run directory.*pass a directory a run of cases printed/);
+      const control = cli([controls]);
+      expect(control.status).toBe(1);
+      expect(control.stderr).toMatch(/is a run of the controls.*pass a run of cases/);
+    } finally {
+      fs.rmSync(empty, { recursive: true, force: true });
+      fs.rmSync(controls, { recursive: true, force: true });
+    }
   });
 });

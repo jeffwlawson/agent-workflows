@@ -478,6 +478,7 @@ node scripts/eval-prompts.ts noise fix --model claude-opus-5-5 --max-cost-usd 25
 node scripts/eval-prompts.ts compare <run-dir> --primary persisted-checkout-token/01 --guard clean-doctor-service-guard/01
 node scripts/eval-prompts.ts compare --before <run-dir> --after <run-dir>
 node scripts/eval-prompts.ts report <run-dir>
+node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]
 ```
 
 - `--model` and `--max-cost-usd` are required. The model because a report says what it measured,
@@ -604,6 +605,40 @@ every session before #1052 was; but such a session's cost is not comparable with
 before the run. Only they get a verdict: `rose` or `fell` at p < 0.029, `not shown` otherwise, and
 `void` where a side has two or more runs of the case that errored or were not judged, in any mix,
 or no completed run of it (a case one side never ran, or ran only into errors). Every other row says `descriptive`.
+
+### `analyze`
+
+`analyze <run-dir> [<run-dir>...]` reads stored runs and calls no model (#1053). It prints Markdown
+and writes no file, and it runs only when asked: not after a run, and not as part of `report`.
+Read one session at a time, most graders look stuck, and nobody would read that after every run. It
+refuses a run of the controls, whose graders are meant to pass or fail, and whose report already
+checks each ruling against what it should be. Its output is descriptive: no verdict, no p, and the
+protocol below does not change.
+
+Several directories are pooled. A grader's row joins its runs of one prompt, case and grader file
+hash over every session, both arms and any prompt revision; a grader whose file changed has a row
+per file. It opens with the sessions read, the runs, and the runs left out: **runs that errored or
+were not judged are in none of the four lists**, as in `report`, and are counted apart. Each list
+says *None.* when it is empty.
+
+1. **Stuck graders**: a grader that passed at most 20%, or at least 80%, of the runs it is counted
+   over, counted as `report` counts them (a `given` grader over the runs that passed the other).
+   The two ends are listed apart because they mean different things. One near 0% **cannot fall**,
+   so it is no use as a guard, which is there to show a fall. One near 100% **cannot rise**, so it
+   is no use as a primary, which is there to show a rise; it is what a guard should look like. A
+   grader counted over fewer than 6 runs is not judged, and the list says how many there were.
+2. **Split votes**: a grader whose judge's votes disagreed in at least 10% of the rulings that have
+   votes, with both counts, most split first. A grader with no judge is not in it.
+3. **Outlier runs**: a run whose cost or turns are more than twice, or less than half, the median
+   for its session, case and arm, with the value, the median and the trace's path.
+4. **Failed tool calls, by message**: how many tool calls were marked failed, of how many, then the
+   failure messages grouped, each with its calls and its runs, most runs first. Messages are read
+   line by line, from every Bash result whether or not it is marked failed (a failure inside a
+   pipeline exits 0), and from another tool's only where it is marked failed. What differs per run
+   (the sandbox path, the shell's working-directory file, line numbers, SHAs) is replaced before
+   grouping. Messages seen in under 10% of the traced runs are counted on one line. A run whose
+   trace is missing, or does not parse, is named as **not read**: never counted as a run with no
+   failures.
 
 ## Comparing a before and an after: the protocol
 

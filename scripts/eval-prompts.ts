@@ -1148,6 +1148,52 @@ export const controlsReport = (meta: StageMeta, result: EvalResult, dir?: string
 };
 
 /**
+ * The tokens a run directory's kept traces wrote to each prompt cache
+ * lifetime (#1052): the runs ask for the five-minute cache, but the tool
+ * passes them only an allowlist of variables, so this is where a setting that
+ * stopped arriving shows. A model call a trace records as several lines with
+ * one message id is counted once. With no trace to read, the lifetime is not
+ * recorded: never assumed.
+ */
+const cacheLine = (dir: string | undefined): string => {
+  const traces: string[] = [];
+  const walk = (at: string): void => {
+    if (!fs.existsSync(at)) return;
+    for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+      const full = path.join(at, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".jsonl")) traces.push(full);
+    }
+  };
+  if (dir !== undefined) walk(path.join(dir, "traces"));
+  if (traces.length === 0) return "- **Prompt cache:** lifetime not recorded (no trace kept)";
+  const calls = new Map<string, { m5: number; h1: number }>();
+  let unnamed = 0;
+  for (const trace of traces) {
+    for (const line of fs.readFileSync(trace, "utf8").split("\n")) {
+      let entry: { type?: unknown; message?: { id?: unknown; usage?: { cache_creation?: { ephemeral_5m_input_tokens?: unknown; ephemeral_1h_input_tokens?: unknown } } } };
+      try {
+        entry = JSON.parse(line) as typeof entry;
+      } catch {
+        continue;
+      }
+      const created = entry?.type === "assistant" ? entry.message?.usage?.cache_creation : undefined;
+      if (created === undefined) continue;
+      const tokens = (n: unknown): number => (typeof n === "number" ? n : 0);
+      const id = entry.message?.id;
+      calls.set(typeof id === "string" ? `id:${id}` : `line:${unnamed++}`, { m5: tokens(created.ephemeral_5m_input_tokens), h1: tokens(created.ephemeral_1h_input_tokens) });
+    }
+  }
+  let m5 = 0;
+  let h1 = 0;
+  for (const call of calls.values()) {
+    m5 += call.m5;
+    h1 += call.h1;
+  }
+  return `- **Prompt cache:** ${m5.toLocaleString("en-US")} tokens written to the five-minute cache, ${h1.toLocaleString("en-US")} to the one-hour cache, over ${traces.length} trace(s)`;
+};
+
+/**
  * The report a run is compared by, as Markdown to paste into a pull request:
  * per case its runs and each grader's pass rate (the catch rate), the
  * false-finding rate on a clean case (for fix, the false-change rate), pooled
@@ -1178,6 +1224,7 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
     `- **Claude Code:** ${result.claudeVersion ?? "(not recorded)"}`,
     `- **Cost:** $${(result.costUsd ?? 0).toFixed(2)}${result.partial === true ? " (**partial**: the cost ceiling stopped the run)" : ""}`,
     ...(dir === undefined ? [] : [`- **Run directory:** \`${dir}\``]),
+    cacheLine(dir),
     "",
     "| Case | PR | Runs | Grader | Passed | Rate |",
     "| --- | --- | --- | --- | --- | --- |",
@@ -1936,7 +1983,10 @@ const runCases = (root: string, prompt: PromptName, mode: string, opts: RunOptio
     ...(opts.concurrency === undefined ? [] : ["--concurrency", opts.concurrency]),
   ];
   console.log(`claude ${args.join(" ")}`);
-  const run = spawnSync("claude", args, { cwd: out, stdio: "inherit" });
+  // The five-minute prompt cache (#1052): a run takes minutes, and a one-hour
+  // write costs 2x the input price where a five-minute one costs 1.25x. Set
+  // over whatever the shell holds, so a session's cost does not depend on it.
+  const run = spawnSync("claude", args, { cwd: out, stdio: "inherit", env: { ...process.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" } });
   if (!fs.existsSync(path.join(out, "result.json"))) {
     console.error(`claude plugin eval wrote no result (exit ${run.status ?? run.signal}). The stage is kept in ${out}.`);
     process.exit(1);

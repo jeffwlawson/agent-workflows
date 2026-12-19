@@ -525,6 +525,21 @@ whose differences are all noise.
 The script prints the `claude plugin eval` command it runs (with `--scaffold`, `--ablation none`,
 `--no-publish`, `--keep-temp`, and the tool grants from `suite.yaml`), then the report.
 
+**The five-minute prompt cache** (#1052). The script starts the tool with
+`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, over whatever your shell holds, so a session's cost does not
+depend on the shell. On a Claude subscription Claude Code otherwise asks for the one-hour cache,
+whose writes cost 2x the input price where a five-minute write costs 1.25x. Cache writes were most
+of what the stored runs cost, a review run takes under two minutes, and no stored run went more
+than about two minutes between two model calls, so the shorter lifetime outlives every run: at list
+price, about 21% off a review or fix run and 34% off a skeptic run (an estimate). The tool passes its
+runs only an allowlist of variables, so **check the report's *Prompt cache* line** that it took
+effect: it gives the tokens the kept traces wrote to the five-minute cache and to the one-hour
+cache, a model call recorded as several trace lines counted once. Five-minute writes and no
+one-hour writes mean the setting arrived; one-hour writes mean it did not. A session with no trace
+kept (a control run, or one made before traces were) says the lifetime is not recorded. **The
+costs this README quotes** (the per-run costs above, and the sample-size table) **were measured
+with the one-hour cache**, so a session now costs less than they say.
+
 ### The run directory
 
 Every run is kept in a **run directory**, which the report names: under `$EVAL_RUNS_DIR`, else
@@ -558,7 +573,8 @@ line), and names none where every run was judged. The script names these runs an
 them again: an errored run (a usage or rate limit's included) is run again once its cause is gone,
 and a run not judged under a higher `--max-cost-usd`. Then the false-finding rate on each clean case (the share of completed runs that failed
 any of its graders), and over all of them where there are several (for fix, the false-change rate); for fix, the
-runs that wrote no `fix-output.json` (*The fix outcome graders*); the model; the Claude Code version; the cost; the run directory; and the
+runs that wrote no `fix-output.json` (*The fix outcome graders*); the model; the Claude Code version; the cost; the run directory; the
+tokens the traces wrote to each prompt cache lifetime (*The five-minute prompt cache*, above); and the
 prompt's git revision, per arm: the last commit that changed the file, the commit it was run from,
 the file's blob, and whether it had uncommitted changes, so an *after* run of an edit not yet
 committed still names what it ran. An `ab` or `noise` run's report ends with its comparison.
@@ -579,6 +595,10 @@ refuses sides of different models, judge models or Claude Code versions,
 and a grader whose file hash differs between them: those compare something other than the prompt.
 A run made before run directories existed has no grader hashes, which the comparison says; one
 made before #1008 has no note hash, and pools with any.
+
+**Runs of either cache lifetime compare on pass rates, not on cost.** Caching does not change what
+the model returns, so `compare` neither refuses nor marks a side run with the one-hour cache, as
+every session before #1052 was; but such a session's cost is not comparable with a five-minute one.
 
 `--primary <case>/<grader>` and `--guard <case>/<grader>` (each repeatable) mark the graders declared
 before the run. Only they get a verdict: `rose` or `fell` at p < 0.029, `not shown` otherwise, and

@@ -9,6 +9,13 @@ stored runs and the main sources.
 this document, with no model call. *Simulated* assumes independent runs at the stored pass rates.
 **No paid eval was run for this document.**
 
+**Since 2026-12-16.** Section 2 is the state on that date. Since then #723 (#1064), #920 (#1065),
+#1051 (#1062), #1052 (#1066), #1053 (#1070), #1009 (#1073), #1059 (#1076) and #1012 (#1077) have
+merged: steps 1 and 2 are done but for #1054, the baseline (#1055) and the pooled test (#1056).
+Two findings changed the plan. A replayed run can typecheck but cannot run a test, since Claude
+Code 2.1.351 gives shell commands no writable folder (`evals/README.md`, *The run cannot run the
+tests*). And the judge records its votes and no reason (*The judge*). #1057 tracks what is left.
+
 ## 1. The answer
 
 **Repair the replay, then the decision rule, then the cases. Only then automate the climb.** Keep
@@ -32,8 +39,9 @@ None of the 743 stored review traces shows a test result. Three separate causes:
 Reproduced with the first fix and a writable scratch folder: `tsc` is clean on
 `clean-doctor-service-guard`'s head and `tests/agent-cli.test.ts` passes 539 of 540. The one failure
 is a copy test confused by a scratch folder **inside** the checkout, so put it outside. Without
-`npm` on the path, four more fail. Traces show `mkdir -p /tmp/claude/<name>` working, but whether
-parallel runs share that folder is not known. One paid run settles what is left.
+`npm` on the path, four more fail. Traces show `mkdir -p /tmp/claude/<name>` working on Claude Code
+2.1.346; #723's paid run found `/tmp/claude` read-only on 2.1.351, so a run can typecheck but not
+run a test.
 
 The second and third causes are in Claude Code, not here, so each workaround's comment links the
 upstream report, as `CODING_STANDARDS.md` asks.
@@ -84,13 +92,13 @@ rest is not filed until the new baseline is in.
   replay note corrected to match (#723).
 - `clean-domain-model-guard` ruled on, then fixed or retired (#920). `base-merge-asked` re-pinned
   (#1012).
-- Judge noise settled on the two rulings #1009 names: try `--judge-model`, and store the judge's
-  explanation in `runs.json`. The docs say the tool records one.
+- Judge noise settled on the two rulings #1009 names: try `--judge-model`. The judge's reason
+  cannot be stored: the tool records its votes and no reason (#1073).
 - Then one `noise review --runs 3`: six runs of each of 12 cases, about $55 or more. It is both the
   new baseline and the A/A check (#1055).
 
-**Done when** a replayed review runs one test file, no trace fails `mktemp`, and the new baseline is
-recorded. **This changes what every case measures:** never compare across it.
+**Done when** a replayed review typechecks and the new baseline is recorded. Running a test, and
+`mktemp`, wait on Claude Code giving shell commands a writable folder. **This changes what every case measures:** never compare across it.
 
 ### Step 2. Make a decision cheap and sound
 

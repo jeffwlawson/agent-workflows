@@ -2218,8 +2218,25 @@ describe("an analysis of stored runs", () => {
         traced(2, [use("b", "Bash"), result("b", "Exit code 1\ncat: /tmp/claude-eval-Zz99/repo/x.txt: No such file or directory\n/bin/bash: line 7: /tmp/claude-9a0b-cwd: Read-only file system", true)]),
       ]);
       expect(out).toMatch(/\| `cat: <sandbox>\/repo\/x\.txt: No such file or directory` \| Bash \| 2 \| 2 \|/);
-      expect(out).toMatch(/\| `\/bin\/bash: line N: \/tmp\/claude-<id>-cwd: Read-only file system` \| Bash \| 2 \| 2 \|/);
+      expect(out).toMatch(/\| `\/bin\/bash: line N: <cwd-file>: Read-only file system` \| Bash \| 2 \| 2 \|/);
       expect(out).toContain("2 of 2 tool calls were marked failed");
+    });
+
+    // Lines bash printed (in a scratch folder bound read-only) for the names Claude Code
+    // 2.1.316 gives the file: `<sandboxTmpDir>/cwd-<id>` under its sandbox,
+    // `<tmp>/claude-<id>-cwd` outside it, where `<id>` is 4 hex digits, with a
+    // `-<suffix>` on some calls.
+    it("groups the working-directory file's every spelling, sandboxed or not, with or without a suffix, as one message", () => {
+      const lines = [
+        "bash: line 1: /tmp/scratch-25Vn/ro/claude-1001/cwd-3fa0: Read-only file system",
+        "bash: line 2: /tmp/scratch-25Vn/ro/claude-eval-sandbox-Q7/cwd-e04d: Read-only file system",
+        "bash: line 3: /tmp/scratch-25Vn/ro/claude-1001/cwd-b71c-0c1d: Read-only file system",
+        "bash: line 1: /tmp/scratch-25Vn/ro/claude-9c3e-cwd: Read-only file system",
+        "bash: line 2: /tmp/scratch-25Vn/ro/claude-51ab-p1-cwd: Read-only file system",
+      ];
+      const out = list(lines.map((line, i) => traced(i + 1, [use(`u${i}`, "Bash"), result(`u${i}`, `x\n${line}`, false)])));
+      expect(out).toMatch(/\| `bash: line N: <cwd-file>: Read-only file system` \| Bash \| 5 \| 5 \|/);
+      expect(out).not.toMatch(/cwd-[0-9a-f]{4}|[0-9a-f]-cwd/);
     });
 
     it("finds `npx: command not found` between ordinary output and the working-directory line, marked failed or not, and not in a Read that quotes it", () => {

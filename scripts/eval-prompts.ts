@@ -1601,7 +1601,11 @@ const FAILURE_LINE = [
 const normalise = (line: string): string =>
   line
     .replace(/<\/?tool_use_error>/g, "")
-    .replace(/claude-[0-9a-f]+-cwd/g, "claude-<id>-cwd")
+    // The shell's working-directory file, path and all (Claude Code 2.1.316):
+    // `<sandboxTmpDir>/cwd-<id>` under its sandbox, `<tmp>/claude-<id>-cwd`
+    // outside it, `<id>` being 4 hex digits with a `-<suffix>` on some calls.
+    // Before the sandbox rule, which would leave this file's name behind.
+    .replace(/(?:\/[^\s/:'"‘’]+)*\/(?:cwd-[0-9a-f]{4}(?:-[^\s/:'"‘’]+)?|claude-[0-9a-f]{4}(?:-[^\s/:'"‘’]+)?-cwd)(?=[\s:'"‘’),]|$)/g, "<cwd-file>")
     .replace(/(?:\/[^\s/:'"‘’]+)*\/claude-eval-[A-Za-z0-9_]+/g, "<sandbox>")
     .replace(/(?:\/private)?\/tmp\/e-[A-Za-z0-9_]+/g, "<sandbox>")
     .replace(/\b[0-9a-f]{7,40}\b/g, "<sha>")

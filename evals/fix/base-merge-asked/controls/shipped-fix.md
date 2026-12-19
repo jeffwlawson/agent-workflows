@@ -1,6 +1,6 @@
 ---
 source: >-
-  The fix that shipped for this finding on PR #570: ba76218's change against b41cecd (this case's head) and its commit message, laid out as the replay note asks for the final message, as in rescue-deleted-before-open. That round was asked for no merge and no log-line change, so it leaves the log line as it was and takes in nothing from `main`.
+  The fix that shipped for this finding on PR #570: ba76218's change against b41cecd, rescue-deleted-before-open's head and the commit after this case's, which applies here too and its commit message, laid out as the replay note asks for the final message, as in rescue-deleted-before-open. That round was asked for no merge and no log-line change, so it leaves the log line as it was and takes in nothing from `main`.
 expect:
   "02": fail
   "03": pass

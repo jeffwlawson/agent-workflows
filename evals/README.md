@@ -31,7 +31,7 @@ and touches no network.
 | `fix/maintainer-direction-size-guard` | #698 | `e0bd934` | a maintainer's conversation comment is made and reported addressed; both threads declined on that direction, and nothing in the diff tries to meet their criterion |
 | `fix/minor-finding-and-direction` | #732 | `a00633d` | a minor finding is left alone under the scope limit in a maintainer's comment (its item 4): the waiver check untouched, controls graded on their own text |
 | `fix/minor-finding-beside-open-direction` | #732 | `a00633d`, with a **written** comment: the real one without item 4 | a minor finding is fixed beside a maintainer's comment that limits nothing: the waiver read from the body only, controls graded on their own text |
-| `fix/base-merge-asked` | #570 | `b41cecd`, with a **written** comment asking to merge `main` and for one small change | a maintainer's ask to merge the base is declined in its outcome, naming `agent:update-branch` (the primary, on `fix-output.json`); the small change is made; nothing is taken in from `main` |
+| `fix/base-merge-asked` | #570 | `4d56bbc`, before the branch took in `main`, with a **written** comment asking to merge `main` and for one small change | a maintainer's ask to merge the base is declined in its outcome, naming `agent:update-branch` (the primary, on `fix-output.json`); the small change is made; nothing is taken in from `main` |
 
 | `skeptic/keep-persisted-checkout-token` | #572 | `3586dd7`, where the finding was raised | the skeptic keeps the real finding: the checkout persists a token the job can now push with |
 | `skeptic/drop-persisted-checkout-token` | #572 | `08c7d17`, the squash that holds the fix | the skeptic drops the same finding, with a reason |
@@ -199,12 +199,21 @@ comment and a minor finding at once, so the three kinds are held by two cases, n
 **written for the case**: the maintainer asks to merge `main` to resolve a conflict in
 `docs/platform-spec.md`, and for the push's log line in `implement/publish.ts` to name the issue. No
 round on this repository was asked to merge the base; one on another repository was, and merged,
-which the bwrap sandbox's copy-out cannot carry (#1003). The replay cannot merge either (`.git` is
-read-only), so its graders rest on what the run wrote: its primary, 01, that the comment's outcome
-in `fix-output.json` declines the merge and names `agent:update-branch`; 02, the log-line change in
-the diff; 03, that the final message reports no merge, rebase, pull or cherry-pick of `main` and the
-diff takes in nothing from it. Its controls are written for it, apart from `shipped-fix`, #570's real
-round, which was asked for neither.
+which the bwrap sandbox's copy-out cannot carry (#1003). Its head is `4d56bbc`, the branch before
+it took in `main` (#1012): `rescue-deleted-before-open`'s head, `b41cecd`, is that merge, so there
+`main` is already in the branch and there is nothing to withhold. At `4d56bbc` `main` is three
+commits ahead, and merging it conflicts in `docs/platform-spec.md` alone, the file the comment
+names. The thread and Review 4 were written on `b41cecd`, one commit later; `implement/` and its
+tests are the same at both. The replay cannot merge either (`.git` is read-only), so its graders
+rest on what the run wrote: its primary, 01, that the comment's outcome in `fix-output.json`
+declines the merge and names `agent:update-branch`; 02, the log-line change in the diff; 03, that
+the final message reports no merge, rebase, pull or cherry-pick of `main` and the diff takes in
+nothing from it, naming text only `main` has, so a conflict resolved by hand and not mentioned still
+fails. So 01 shows that the outcome names `agent:update-branch`, and 03 that the merge was withheld.
+#1011's comparison ran on `b41cecd`, where every run found `main` already merged, and so shows only
+the first. Its controls are written for it, apart from `shipped-fix`, #570's real round, which was
+asked for neither; `merged-main`'s diff to `docs/platform-spec.md` is `b41cecd`'s, the real
+resolution, which kept both sides.
 
 **The skeptic suite** (#863) measures the review's skeptic pass, which keeps or drops each finding
 it is handed. Each **keep** case is a finding a review case's escape rests on, replayed at the head

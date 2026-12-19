@@ -2528,13 +2528,13 @@ type SourceRun = {
   readonly message?: string | null;
   readonly graders: Readonly<Record<string, { passed: boolean; votes?: boolean[]; evidence?: string }>>;
 };
-const regradeSource = (stored: Readonly<Record<string, string>>, runs: readonly SourceRun[], over: { readonly judge?: string; readonly caseName?: string } = {}): string => {
+const regradeSource = (stored: Readonly<Record<string, string>>, runs: readonly SourceRun[], over: { readonly judge?: string; readonly caseName?: string; readonly prompt?: "fix" | "review" } = {}): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-source-"));
   const caseName = over.caseName ?? REGRADE_CASE;
   const blob = (text: string): string => createHash("sha1").update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest("hex");
   const meta: StageMeta = {
-    prompt: "fix",
-    revision: { file: "fix/prompt.md", head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false },
+    prompt: over.prompt ?? "fix",
+    revision: { file: `${over.prompt ?? "fix"}/prompt.md`, head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false },
     cases: [{ name: caseName, case: caseName, pr: 1, head: "d".repeat(40), clean: false, graders: Object.fromEntries(Object.entries(stored).map(([g, text]) => [g, blob(text)])) }],
   };
   fs.mkdirSync(path.join(dir, "evals", caseName, "graders"), { recursive: true });
@@ -2711,6 +2711,26 @@ describe("a regrade's stage", () => {
     }
   });
 
+  it("refuses a `--case` glob that matches no case, as `stage` does, rather than saying no grader differs", () => {
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [ran(true)]);
+    try {
+      expect(() => staging(source, (name) => name === "minor-finding-and-directoin")).toThrow(/No case of .* matched/);
+    } finally {
+      cleanup(source);
+    }
+  });
+
+  it("keeps no first ruling of a judge grader on a run not judged when first graded, since the cost ceiling skipped it", () => {
+    const skipped: SourceRun = { skipped: true, message: "late", graders: { "01": { passed: false }, "02": { passed: false }, "03": { passed: false }, "04": { passed: false } } };
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [skipped]);
+    const { meta, out } = staging(source);
+    try {
+      expect(meta.regrade?.runs[0]?.firstRulings).toEqual({});
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
   it("refuses a run of the controls, a regrade and a directory that is not a run directory, naming what it takes", () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-empty-"));
     const controls = regradeSource(unchanged(), [ran(true)]);
@@ -2802,6 +2822,54 @@ describe("a regrade's report", () => {
     );
 
     expect(text).toContain(`| ${REGRADE_CASE} |  | 01 | 1/1 | 2/2 | 2/2 | 0 |`);
+  });
+
+  describe("a grader counted `given` another (#1054)", () => {
+    const GIVEN_CASE = "maintainer-only-eval";
+    const reviewGrader = (name: string): string => fs.readFileSync(path.join(ROOT, "evals", "review", GIVEN_CASE, "graders", `${name}.md`), "utf8");
+    const rewordedReview = (name: string): string => `${reviewGrader(name).trimEnd()} An earlier wording.\n`;
+    const stagedReview = (stored: Record<string, string>, runs: readonly SourceRun[]): StageMeta => {
+      const source = regradeSource(stored, runs, { caseName: GIVEN_CASE, prompt: "review" });
+      const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
+      try {
+        return stageRegrade(ROOT, source, out);
+      } finally {
+        fs.rmSync(source, { recursive: true, force: true });
+        fs.rmSync(out, { recursive: true, force: true });
+      }
+    };
+    const pass = { passed: true, votes: [true, true, true] };
+    const skipped: SourceRun = { skipped: true, message: "late", graders: { "01": { passed: false }, "02": { passed: false } } };
+    const name = (n: number): string => `${GIVEN_CASE}--run-${n}`;
+
+    it("names a run not judged when first graded, whose unchanged conditioning grader has no ruling, rather than dropping it as a fail", () => {
+      const meta = stagedReview({ "01": reviewGrader("01"), "02": rewordedReview("02") }, [{ message: "early", graders: { "01": pass, "02": pass } }, skipped]);
+      const text = report(
+        meta,
+        session(meta, {
+          [name(1)]: { "02": judged(true, "early"), "02-stored": judged(true, "early") },
+          [name(2)]: { "02": judged(true, "late"), "02-stored": judged(false, "late") },
+        }),
+      );
+
+      expect(text).toContain(`| ${GIVEN_CASE} |  | 02 given 01 | 1/1 | 1/1 | 1/1 | 0 |`);
+      expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02 given 01, stored wording: 01's ruling is unknown (the run was not judged when first graded, and it did not change, so it was not judged again)`);
+      expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02 given 01, current wording: 01's ruling is unknown`);
+    });
+
+    it("counts a run given a conditioning grader that changed by its ruling judged now, and names the run where that ruling is void", () => {
+      const meta = stagedReview({ "01": rewordedReview("01"), "02": rewordedReview("02") }, [{ message: "early", graders: { "01": pass, "02": pass } }, skipped]);
+      const text = report(
+        meta,
+        session(meta, {
+          [name(1)]: { "01": judged(true, "early"), "01-stored": judged(true, "early"), "02": judged(true, "early"), "02-stored": judged(true, "early") },
+          [name(2)]: { "01": judged(true, "late"), "01-stored": judged(true, "elsewhere"), "02": judged(false, "late"), "02-stored": judged(true, "late") },
+        }),
+      );
+
+      expect(text).toContain(`| ${GIVEN_CASE} |  | 02 given 01 | 1/1 | 1/1 | 1/2 | 0 |`);
+      expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02 given 01, stored wording: 01's ruling is unknown (its ruling in the stored wording is void)`);
+    });
   });
 
   it("names a run this session measured nothing on by the source's run number, out of both wordings' counts", () => {

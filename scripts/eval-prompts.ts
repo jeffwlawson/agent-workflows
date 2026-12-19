@@ -693,7 +693,11 @@ export interface RegradeRun {
   readonly run: number;
   /** Whether the run was judged when first graded: one whose judge was skipped at the cost ceiling was not (#1051). */
   readonly firstJudged: boolean;
-  /** Every grader's ruling when first graded, for a `given` grader's count. */
+  /**
+   * Each grader's ruling when first graded, for a `given` grader's count; on a
+   * run not judged then, only the graders that need no judge, since the
+   * others' rulings are the cost ceiling's skips, not rulings.
+   */
   readonly firstRulings: Readonly<Record<string, boolean>>;
   readonly graders: readonly RegradedGrader[];
   /** Each text staged, by the file in the sandbox it is placed at. */
@@ -1085,9 +1089,11 @@ export const stageRegrade = (root: string, source: string, out: string, only?: (
   const changed = new Set<string>();
   const runs: RegradeRun[] = [];
   const staged: StagedCase[] = [];
+  let matched = false;
   for (const sc of sourceMeta.cases) {
     const caseName = sc.case ?? sc.name;
     if (only !== undefined && !only(caseName)) continue;
+    matched = true;
     const arm = sc.arm ?? "";
     const where = `${caseName}${arm === "" ? "" : `, arm ${arm}`}`;
     const caseDir = path.join(suiteDir(root, prompt), caseName);
@@ -1121,6 +1127,11 @@ export const stageRegrade = (root: string, source: string, out: string, only?: (
       regraded.push({ name, kind, focus: graderFocus(file), ...(kind === "changed" && kept ? { stored: fs.readFileSync(storedFile(name), "utf8") } : {}) });
     }
     if (regraded.length === 0) continue;
+    // Whether a grader needs a judge, by its wording when first graded, or else its current one; unknown counts as judged.
+    const isJudged = (name: string): boolean => {
+      const file = [storedFile(name), path.join(c.dir, "graders", `${name}.md`)].find((f) => fs.existsSync(f));
+      return file === undefined || graderType(file) === "llm";
+    };
     const results = sourceResult.cases.find((r) => r.name === sc.name)?.arms.with ?? [];
     results.forEach((run, i) => {
       const n = i + 1;
@@ -1185,6 +1196,7 @@ export const stageRegrade = (root: string, source: string, out: string, only?: (
         });
       }
       if (graders.length === 0) return;
+      const firstJudged = unmeasured(run) === undefined;
       const name = `${sc.name}--run-${n}`;
       const dir = path.join(out, "evals", name);
       fs.mkdirSync(path.join(dir, "graders"), { recursive: true });
@@ -1217,13 +1229,15 @@ export const stageRegrade = (root: string, source: string, out: string, only?: (
         case: caseName,
         arm,
         run: n,
-        firstJudged: unmeasured(run) === undefined,
-        firstRulings: Object.fromEntries(run.graders.map((r) => [r.name, r.passed])),
+        firstJudged,
+        firstRulings: Object.fromEntries(run.graders.filter((r) => firstJudged || !isJudged(r.name)).map((r) => [r.name, r.passed])),
         graders,
         texts,
       });
     });
   }
+  // As `stage` does: a glob matching nothing is a mistake, not a run whose graders are all unchanged.
+  if (!matched) throw new Error(`No case of ${source} matched.`);
   const meta: StageMeta = {
     prompt,
     revision: sourceMeta.revision,
@@ -1510,20 +1524,29 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
   const moved: string[] = [];
   const voids: string[] = [];
   const lost: string[] = [];
+  const unknownCondition: string[] = [];
   for (const r of regrade.runs) {
     const run = result.cases.find((c) => c.name === r.name)?.arms.with?.[0];
     const rulings = run === undefined || !measured(run) ? undefined : regradedRulings(r, run);
     const where = `${r.case}${r.arm === "" ? "" : `, arm ${r.arm}`}, run ${r.run}`;
     const why = run === undefined ? "not run (the session stopped first)" : unmeasured(run) === "errored" ? `errored: ${oneLine(run.error ?? "", 120)}` : unmeasured(run) === "unjudged" ? "not judged (the cost ceiling was spent before its judge ran)" : undefined;
     if (why !== undefined) lost.push(`- ${where}: ${why}`);
-    // A column's run, its graders as first graded but for the ones judged again in that column.
-    const graded = (column: "stored" | "current"): Graded => {
-      const now = new Map(Object.entries(r.firstRulings));
+    // A column's run: each grader's ruling where it is known in that column. A
+    // grader that differs is known only from its ruling judged now in that
+    // wording; any other, from its first ruling, where one was measured.
+    const differs = (name: string): boolean => regrade.graders.includes(`${r.case}/${name}`);
+    const known = (column: "stored" | "current"): Map<string, boolean> => {
+      const now = new Map(Object.entries(r.firstRulings).filter(([name]) => !differs(name)));
       for (const [name, ruling] of rulings ?? []) {
         const value = ruling[column];
         if (value !== undefined && value !== "void") now.set(name, value.passed);
       }
-      return { graders: [...now].map(([name, passed]) => ({ name, passed })) };
+      return now;
+    };
+    const unknownWhy = (column: "stored" | "current", name: string): string => {
+      if (!differs(name)) return "the run was not judged when first graded, and it did not change, so it was not judged again";
+      const value = rulings?.get(name)?.[column];
+      return value === "void" ? `its ruling in the ${column} wording is void` : `it differs, and was not judged in the ${column} wording on this run`;
     };
     for (const g of r.graders) {
       const key = JSON.stringify([r.case, r.arm, g.name]);
@@ -1549,7 +1572,14 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
           row.void += 1;
           voids.push(`- ${where}, grader ${g.name}, ${column} wording: the judge was not shown the staged text`);
         } else if (value !== undefined) {
-          row[column].push(graded(column));
+          const now = known(column);
+          // Under `given`, a run whose conditioning ruling is unknown is in no count, and is named: not read as a fail.
+          const condition = g.rule?.kind === "given" ? g.rule.grader : undefined;
+          if (condition !== undefined && !now.has(condition)) {
+            unknownCondition.push(`- ${where}, grader ${graderLabel(g.name, g.rule)}, ${column} wording: ${condition}'s ruling is unknown (${unknownWhy(column, condition)})`);
+          } else {
+            row[column].push({ graders: [...now].map(([name, passed]) => ({ name, passed })) });
+          }
         }
       }
       const { stored, current } = ruling;
@@ -1578,7 +1608,7 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
     "",
     `A grader of the final message reads it here as a file (\`${CONTROL_FILE}\`), which the first grading did not; and the first grading came from an earlier session, so read the two wordings judged now against each other, and the first column only beside them. Regraded rulings stand for no comparison: choosing a wording after seeing these outcomes, then testing it on them, is what the protocol's declare-first rule forbids.`,
     "",
-    "Passed of the runs measured in each column: as first graded (a run not judged then is out of it), and judged now in each wording (a void ruling, or a run that errored or was not judged now, is out of it).",
+    "Passed of the runs measured in each column: as first graded (a run not judged then is out of it), and judged now in each wording (a void ruling, or a run that errored or was not judged now, is out of it; under `given`, so is a run whose conditioning ruling is unknown in that wording, named below).",
     "",
     "| Case | Arm | Grader | As first graded | Stored wording, judged now | Current wording, judged now | Void |",
     "| --- | --- | --- | --- | --- | --- | --- |",
@@ -1588,6 +1618,9 @@ export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string)
     "",
     ...(moved.length === 0 ? ["None."] : moved),
     ...(voids.length === 0 ? [] : ["", "**Void rulings** (the judge's `evidence` does not hold the text staged, so the ruling is in neither wording's count):", "", ...voids]),
+    ...(unknownCondition.length === 0
+      ? []
+      : ["", "**Runs out of a `given` count** (the ruling of the grader it is counted given is unknown in that wording, so the run is in neither its passed nor its total):", "", ...unknownCondition]),
     ...(regrade.notJudged.length === 0 ? [] : ["", "**Not judged**:", "", ...regrade.notJudged]),
     ...(lost.length === 0
       ? []

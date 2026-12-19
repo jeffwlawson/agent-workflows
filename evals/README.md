@@ -785,7 +785,10 @@ beside them.
 wording judged now, and in the current wording judged now, each counted as `report` counts a grader
 and out of the runs measured in that column: a run not judged when first graded is out of the first
 count, and in the other two. A ruling counts only where its new `evidence` holds the staged text;
-any other is **void**, counted apart and in neither wording's count. Then each run whose ruling
+any other is **void**, counted apart and in neither wording's count. A grader counted `given`
+another counts a run in a wording only where the other's ruling is known there: judged again in
+that wording if it changed, or else as first graded, which a run not judged then has none of. A run
+whose conditioning ruling is unknown is in neither count of that wording, and the report names it. Then each run whose ruling
 differs between the two wordings, with both sets of votes; what was not judged, and why; and the
 cost. `report <dir>` prints it again.
 

@@ -662,6 +662,56 @@ export interface StageMeta {
   readonly cases: readonly StagedCase[];
   /** In a run of the controls, each control as staged: a case of the tool's, by its staged name. */
   readonly controls?: readonly StagedControl[];
+  /** In a regrade (#1054), what was judged again, and from which run directory. */
+  readonly regrade?: RegradeMeta;
+}
+
+/**
+ * A regrade's record (#1054): the run directory it judged again, the judge
+ * that run names, the graders that differ, each run staged, and what was not
+ * judged and why. For checking graders only: `compare` and `analyze` refuse it.
+ */
+export interface RegradeMeta {
+  /** The run directory regraded, as named. */
+  readonly source: string;
+  /** The judge the source run's result names; `null` where it names none (a run before #1009). */
+  readonly sourceJudge: string | null;
+  /** Each `llm` grader that differs from the one the run was graded with, or was added since, as `<case>/<grader>`. */
+  readonly graders: readonly string[];
+  readonly runs: readonly RegradeRun[];
+  /** One line per run, grader or case not judged, with the reason. */
+  readonly notJudged: readonly string[];
+}
+
+/** One run of the source, staged as a case of its own, `<staged case>--run-<n>`. */
+export interface RegradeRun {
+  readonly name: string;
+  readonly case: string;
+  /** `""` in a one-arm run. */
+  readonly arm: string;
+  /** 1-based, as the source numbers it. */
+  readonly run: number;
+  /** Whether the run was judged when first graded: one whose judge was skipped at the cost ceiling was not (#1051). */
+  readonly firstJudged: boolean;
+  /** Every grader's ruling when first graded, for a `given` grader's count. */
+  readonly firstRulings: Readonly<Record<string, boolean>>;
+  readonly graders: readonly RegradedGrader[];
+  /** Each text staged, by the file in the sandbox it is placed at. */
+  readonly texts: Readonly<Record<string, string>>;
+}
+
+/** One grader of a regraded run. */
+export interface RegradedGrader {
+  readonly name: string;
+  /** `changed`: judged in its current wording and its stored one; `added`: in its current wording alone. */
+  readonly kind: "changed" | "added";
+  /** The file in the sandbox its text is placed at. */
+  readonly file: string;
+  /** Its ruling when first graded, with the judge's votes; absent for a grader added since. */
+  readonly first?: { readonly passed: boolean; readonly votes: readonly boolean[] };
+  /** How it is counted now (`Case.grading`), and how the source run counted it. */
+  readonly rule?: GraderRule;
+  readonly firstRule?: GraderRule;
 }
 
 /** One control staged as a case of its own, `<case>--<control>`. */
@@ -947,6 +997,244 @@ export const stageControls = (root: string, prompt: PromptName, out: string, onl
   return meta;
 };
 
+/**
+ * How much of a text the tool shows its judge whole (Claude Code 2.1.316): a
+ * longer one keeps its first 80,000 and last 20,000 characters, the middle
+ * elided. So `evidence` this long may be cut short, and a text this long
+ * would be judged cut short.
+ */
+export const EVIDENCE_CAP = 100_000;
+
+/** The name a regrade gives a grader's stored wording, beside its current one under its own name. */
+export const STORED_SUFFIX = "-stored";
+
+/**
+ * A run's final message, from its trace, as the tool reads it for a grader of
+ * the final message (Claude Code 2.1.316): the text blocks of the last
+ * assistant entry that has any, joined by newlines. `undefined` where there is
+ * none, or a line of the trace does not parse: an unread trace is never an
+ * empty message.
+ */
+export const finalMessage = (trace: string): string | undefined => {
+  let last: string | undefined;
+  for (const line of trace.split("\n")) {
+    if (line.trim() === "") continue;
+    let entry: { type?: unknown; message?: { content?: unknown } };
+    try {
+      entry = JSON.parse(line) as typeof entry;
+    } catch {
+      return undefined;
+    }
+    const content = entry?.type === "assistant" ? entry.message?.content : undefined;
+    if (!Array.isArray(content)) continue;
+    const texts = content.flatMap((block: unknown) => {
+      const b = (typeof block === "object" && block !== null ? block : {}) as { type?: unknown; text?: unknown };
+      return b.type === "text" ? [String(b.text ?? "")] : [];
+    });
+    if (texts.length > 0) last = texts.join("\n");
+  }
+  return last;
+};
+
+/** A grader file's `focus`: `last_message` where it names none. */
+const graderFocus = (file: string): unknown => graderHead(file)["focus"] ?? "last_message";
+
+/**
+ * A grader as a regrade stages it: its criteria as they are, its `focus` the
+ * file the regrade places its text at, whatever it read when first graded, so
+ * both wordings read the same text.
+ */
+export const regradeGrader = (grader: string, file: string): string => {
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(grader);
+  if (match === null) throw new Error("A grader does not open with YAML frontmatter.");
+  const head = (parse(match[1] ?? "") ?? {}) as Record<string, unknown>;
+  return `---\n${stringify({ ...head, focus: { source: "file", path: file } }).trimEnd()}\n---\n${match[2] ?? ""}`;
+};
+
+/** Whether a directory holds a run's `stage.json` beside its `result.json`. */
+const isRunDir = (dir: string): boolean => fs.existsSync(path.join(dir, "stage.json")) && fs.existsSync(path.join(dir, "result.json"));
+
+/**
+ * Stages a stored run again for its judge (#1054): each completed run of a
+ * plain, `ab` or `noise` run directory as a case of its own, holding each
+ * `llm` grader whose file differs from the one the run was graded with, in its
+ * current wording and in the wording the run directory holds
+ * (`<grader>-stored`), and each added since in its current wording alone. Its
+ * scaffold places the text each read when first graded in the sandbox, byte
+ * for byte: the final message from the run's trace, or a file's `evidence`
+ * from a grader of that run that read the same file. Where the run directory
+ * does not hold that text whole, the run and grader are not staged, and the
+ * record says why. As for a control, the model is asked for one word, which
+ * nothing reads. The source directory is only read.
+ */
+export const stageRegrade = (root: string, source: string, out: string, only?: (name: string) => boolean): StageMeta => {
+  if (!isRunDir(source)) {
+    throw new Error(`${source} is not a run directory (it has no stage.json beside a result.json): pass the run directory a plain, \`ab\` or \`noise\` run printed.`);
+  }
+  const sourceMeta = JSON.parse(fs.readFileSync(path.join(source, "stage.json"), "utf8")) as StageMeta;
+  const sourceResult = JSON.parse(fs.readFileSync(path.join(source, "result.json"), "utf8")) as EvalResult;
+  if (sourceMeta.controls !== undefined) {
+    throw new Error(`${source} is a run of the controls, which \`controls\` judges again by itself: \`regrade\` takes the run directory of a plain, \`ab\` or \`noise\` run.`);
+  }
+  if (sourceMeta.regrade !== undefined) {
+    throw new Error(`${source} is a regrade already: \`regrade\` takes the run directory of a plain, \`ab\` or \`noise\` run, such as the one it came from, ${sourceMeta.regrade.source}.`);
+  }
+  const prompt = sourceMeta.prompt;
+  const frontmatter = stringify({ tags: [prompt, "regrade"], max_turns: 1, timeout_seconds: 300, allowed_tools: [] }).trimEnd();
+  const notJudged: string[] = [];
+  const changed = new Set<string>();
+  const runs: RegradeRun[] = [];
+  const staged: StagedCase[] = [];
+  for (const sc of sourceMeta.cases) {
+    const caseName = sc.case ?? sc.name;
+    if (only !== undefined && !only(caseName)) continue;
+    const arm = sc.arm ?? "";
+    const where = `${caseName}${arm === "" ? "" : `, arm ${arm}`}`;
+    const caseDir = path.join(suiteDir(root, prompt), caseName);
+    if (!fs.existsSync(path.join(caseDir, "replay.yaml"))) {
+      notJudged.push(`- ${where}: retired (the checkout no longer has the case), so it has no current wording to judge with`);
+      continue;
+    }
+    const c = readCase(caseDir);
+    const storedDir = path.join(source, "evals", sc.name, "graders");
+    const storedFile = (name: string): string => path.join(storedDir, `${name}.md`);
+    const current = c.graders.map(graderName);
+    for (const name of [...new Set([...Object.keys(sc.graders ?? {}), ...(fs.existsSync(storedDir) ? fs.readdirSync(storedDir).filter((f) => f.endsWith(".md")).map(graderName) : [])])].sort()) {
+      if (!current.includes(name)) notJudged.push(`- ${where}, grader ${name}: retired (the case no longer has it), so it has no current wording to judge with`);
+    }
+    // The graders to judge again: an `llm` grader whose file differs from the one the run was graded with, or that was added since.
+    const regraded: { name: string; kind: "changed" | "added"; focus: unknown; stored?: string }[] = [];
+    for (const name of current) {
+      const file = path.join(c.dir, "graders", `${name}.md`);
+      const kept = fs.existsSync(storedFile(name));
+      const storedHash = sc.graders?.[name] ?? (kept ? blobHash(storedFile(name)) : undefined);
+      if (storedHash === blobHash(file)) continue;
+      const kind = storedHash === undefined ? "added" : "changed";
+      if (graderType(file) !== "llm") {
+        notJudged.push(`- ${where}, grader ${name}: ${kind === "added" ? "added since" : "changed"}, but a \`${String(graderType(file))}\` grader needs no judge, so it is not judged`);
+        continue;
+      }
+      changed.add(`${caseName}/${name}`);
+      if (kind === "changed" && !kept) {
+        notJudged.push(`- ${where}, grader ${name}: its stored wording is not in the run directory, so it is judged in its current wording alone`);
+      }
+      regraded.push({ name, kind, focus: graderFocus(file), ...(kind === "changed" && kept ? { stored: fs.readFileSync(storedFile(name), "utf8") } : {}) });
+    }
+    if (regraded.length === 0) continue;
+    const results = sourceResult.cases.find((r) => r.name === sc.name)?.arms.with ?? [];
+    results.forEach((run, i) => {
+      const n = i + 1;
+      const at = `${where}, run ${n}`;
+      if (erroredRun(run)) {
+        notJudged.push(`- ${at}: errored when first graded, so it has no output to judge`);
+        return;
+      }
+      const texts: Record<string, string> = {};
+      const graders: RegradedGrader[] = [];
+      const tracePath = path.join(source, "traces", sc.name, `${n}.jsonl`);
+      const message = fs.existsSync(tracePath) ? finalMessage(fs.readFileSync(tracePath, "utf8")) : undefined;
+      for (const g of regraded) {
+        const skip = (why: string): void => {
+          notJudged.push(`- ${at}, grader ${g.name}: ${why}`);
+        };
+        let file: string;
+        let text: string;
+        if (g.focus === "last_message") {
+          if (!fs.existsSync(tracePath)) {
+            skip("no trace was kept, so its final message is not in the run directory");
+            continue;
+          }
+          if (message === undefined || message === "") {
+            skip(`its trace (\`traces/${sc.name}/${n}.jsonl\`) holds no final message that can be read`);
+            continue;
+          }
+          if (message.length >= EVIDENCE_CAP) {
+            skip(`its final message reaches the tool's cap (${EVIDENCE_CAP.toLocaleString("en-US")} characters), so the judge would be shown it cut short`);
+            continue;
+          }
+          file = CONTROL_FILE;
+          text = message;
+        } else if (typeof g.focus === "object" && g.focus !== null && typeof (g.focus as Record<string, unknown>)["path"] === "string") {
+          const wanted = (g.focus as Record<string, string>)["path"] as string;
+          const read = run.graders.find((r) => typeof r.evidence === "string" && fs.existsSync(storedFile(r.name)) && graderFile(storedFile(r.name)) === wanted);
+          if (read?.evidence === undefined) {
+            skip(`the run directory holds no \`${wanted}\` (the file is not kept, and no grader of this run read it)`);
+            continue;
+          }
+          if (read.evidence.length >= EVIDENCE_CAP) {
+            skip(`the \`evidence\` it holds from \`${wanted}\` reaches the tool's cap (${EVIDENCE_CAP.toLocaleString("en-US")} characters), so it may be cut short`);
+            continue;
+          }
+          file = wanted;
+          text = read.evidence;
+        } else {
+          skip(`it reads \`${JSON.stringify(g.focus)}\`, which a regrade cannot place in the sandbox`);
+          continue;
+        }
+        texts[file] = text;
+        const first = run.graders.find((r) => r.name === g.name);
+        const rule = c.grading[g.name];
+        const firstRule = sc.grading?.[g.name];
+        graders.push({
+          name: g.name,
+          kind: g.kind,
+          file,
+          ...(g.kind === "changed" && first !== undefined ? { first: { passed: first.passed, votes: first.judgeVotes ?? [] } } : {}),
+          ...(rule === undefined ? {} : { rule }),
+          ...(firstRule === undefined ? {} : { firstRule }),
+        });
+      }
+      if (graders.length === 0) return;
+      const name = `${sc.name}--run-${n}`;
+      const dir = path.join(out, "evals", name);
+      fs.mkdirSync(path.join(dir, "graders"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "prompt.md"), `---\n${frontmatter}\n---\n\nReply with the one word \`done\`. Use no tool.\n`);
+      const places: string[] = [];
+      for (const [file, text] of Object.entries(texts)) {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+        // Byte for byte: no newline added.
+        fs.writeFileSync(path.join(dir, file), text);
+        places.push(`mkdir -p ${quote(path.dirname(file))} && cp ${quote(path.join(dir, file))} ${quote(file)}`);
+      }
+      fs.writeFileSync(path.join(dir, "place-files.sh"), `#!/usr/bin/env bash\nset -euo pipefail\n${places.join("\n")}\n`, { mode: 0o755 });
+      fs.writeFileSync(
+        path.join(dir, "case.yaml"),
+        stringify({
+          schema_version: "1.1",
+          name,
+          context: { scaffold_script: "place-files.sh" },
+          expected_outcome: `The graders rule again on what run ${n} of ${sc.name} produced.\n`,
+        }),
+      );
+      for (const g of graders) {
+        fs.writeFileSync(path.join(dir, "graders", `${g.name}.md`), regradeGrader(fs.readFileSync(path.join(c.dir, "graders", `${g.name}.md`), "utf8"), g.file));
+        const stored = regraded.find((r) => r.name === g.name)?.stored;
+        if (stored !== undefined) fs.writeFileSync(path.join(dir, "graders", `${g.name}${STORED_SUFFIX}.md`), regradeGrader(stored, g.file));
+      }
+      staged.push({ name, pr: sc.pr, head: sc.head, clean: sc.clean, case: caseName, ...(arm === "" ? {} : { arm }) });
+      runs.push({
+        name,
+        case: caseName,
+        arm,
+        run: n,
+        firstJudged: unmeasured(run) === undefined,
+        firstRulings: Object.fromEntries(run.graders.map((r) => [r.name, r.passed])),
+        graders,
+        texts,
+      });
+    });
+  }
+  const meta: StageMeta = {
+    prompt,
+    revision: sourceMeta.revision,
+    cases: staged,
+    regrade: { source, sourceJudge: sourceResult.suite?.judgeModel ?? null, graders: [...changed].sort(), runs, notJudged },
+  };
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, "stage.json"), `${JSON.stringify(meta, null, 2)}\n`);
+  return meta;
+};
+
 /** The fields of `claude plugin eval --json`'s result this reads. */
 export interface EvalResult {
   readonly claudeVersion?: string;
@@ -1178,6 +1466,136 @@ export const controlsReport = (meta: StageMeta, result: EvalResult, dir?: string
   ].join("\n")}\n`;
 };
 
+/** One ruling of a regrade: the judge's ruling and votes, or `void` where its `evidence` does not hold the staged text. */
+type Regraded = { readonly passed: boolean; readonly votes: readonly boolean[] } | "void";
+
+/** Each grader's rulings in one run of a regrade, in its stored wording and its current one. */
+const regradedRulings = (
+  r: RegradeRun,
+  run: NonNullable<EvalResult["cases"][number]["arms"]["with"]>[number],
+): Map<string, { stored?: Regraded; current?: Regraded }> => {
+  const rulings = new Map<string, { stored?: Regraded; current?: Regraded }>();
+  for (const g of r.graders) {
+    const want = squash(r.texts[g.file] ?? "");
+    const ruling = (name: string): Regraded | undefined => {
+      const found = run.graders.find((x) => x.name === name);
+      if (found === undefined) return undefined;
+      // As for a control (#718): a ruling counts only where the judge was shown the staged text.
+      if (want === "" || typeof found.evidence !== "string" || !squash(found.evidence).includes(want)) return "void";
+      return { passed: found.passed, votes: found.judgeVotes ?? [] };
+    };
+    const stored = g.kind === "changed" ? ruling(`${g.name}${STORED_SUFFIX}`) : undefined;
+    const current = ruling(g.name);
+    rulings.set(g.name, { ...(stored === undefined ? {} : { stored }), ...(current === undefined ? {} : { current }) });
+  }
+  return rulings;
+};
+
+const votesText = (ruling: { readonly passed: boolean; readonly votes: readonly boolean[] }): string =>
+  `${ruling.passed ? "pass" : "fail"}${ruling.votes.length === 0 ? ", no votes recorded" : ` (${ruling.votes.map((v) => (v ? "PASS" : "FAIL")).join(" ")})`}`;
+
+/**
+ * The report of a regrade (#1054): per case, arm and grader, how many runs
+ * passed as first graded, in the stored wording judged now, and in the
+ * current wording judged now, each counted as `report` counts a grader and
+ * out of the runs measured in that column; then each run whose ruling differs
+ * between the two wordings, with both sets of votes; then what was not judged,
+ * and why. For checking graders only, so it carries no comparison's heading.
+ */
+export const regradeReport = (meta: StageMeta, result: EvalResult, dir?: string): string => {
+  const regrade = meta.regrade as RegradeMeta;
+  type Column = { passed: number; n: number };
+  type Row = { case: string; arm: string; grader: string; kind: RegradedGrader["kind"]; rule?: GraderRule; firstRule?: GraderRule; first: Graded[]; stored: Graded[]; current: Graded[]; void: number };
+  const rows = new Map<string, Row>();
+  const moved: string[] = [];
+  const voids: string[] = [];
+  const lost: string[] = [];
+  for (const r of regrade.runs) {
+    const run = result.cases.find((c) => c.name === r.name)?.arms.with?.[0];
+    const rulings = run === undefined || !measured(run) ? undefined : regradedRulings(r, run);
+    const where = `${r.case}${r.arm === "" ? "" : `, arm ${r.arm}`}, run ${r.run}`;
+    const why = run === undefined ? "not run (the session stopped first)" : unmeasured(run) === "errored" ? `errored: ${oneLine(run.error ?? "", 120)}` : unmeasured(run) === "unjudged" ? "not judged (the cost ceiling was spent before its judge ran)" : undefined;
+    if (why !== undefined) lost.push(`- ${where}: ${why}`);
+    // A column's run, its graders as first graded but for the ones judged again in that column.
+    const graded = (column: "stored" | "current"): Graded => {
+      const now = new Map(Object.entries(r.firstRulings));
+      for (const [name, ruling] of rulings ?? []) {
+        const value = ruling[column];
+        if (value !== undefined && value !== "void") now.set(name, value.passed);
+      }
+      return { graders: [...now].map(([name, passed]) => ({ name, passed })) };
+    };
+    for (const g of r.graders) {
+      const key = JSON.stringify([r.case, r.arm, g.name]);
+      const row: Row = rows.get(key) ?? {
+        case: r.case,
+        arm: r.arm,
+        grader: g.name,
+        kind: g.kind,
+        ...(g.rule === undefined ? {} : { rule: g.rule }),
+        ...(g.firstRule === undefined ? {} : { firstRule: g.firstRule }),
+        first: [],
+        stored: [],
+        current: [],
+        void: 0,
+      };
+      rows.set(key, row);
+      if (r.firstJudged && g.kind === "changed") row.first.push({ graders: Object.entries(r.firstRulings).map(([name, passed]) => ({ name, passed })) });
+      const ruling = rulings?.get(g.name);
+      if (ruling === undefined) continue;
+      for (const column of ["stored", "current"] as const) {
+        const value = ruling[column];
+        if (value === "void") {
+          row.void += 1;
+          voids.push(`- ${where}, grader ${g.name}, ${column} wording: the judge was not shown the staged text`);
+        } else if (value !== undefined) {
+          row[column].push(graded(column));
+        }
+      }
+      const { stored, current } = ruling;
+      if (stored !== undefined && stored !== "void" && current !== undefined && current !== "void" && stored.passed !== current.passed) {
+        moved.push(`- ${where}, grader ${g.name}: stored wording ${votesText(stored)}; current wording ${votesText(current)}`);
+      }
+    }
+  }
+  const cell = (runs: readonly Graded[], grader: string, rule: GraderRule | undefined): string => {
+    const { passed, n }: Column = tally(runs, grader, rule);
+    return `${passed}/${n}`;
+  };
+  const table = [...rows.values()].map((row) => {
+    const added = row.kind === "added";
+    return `| ${row.case} | ${row.arm} | ${graderLabel(row.grader, row.rule)} | ${added ? "no earlier ruling (added since)" : cell(row.first, row.grader, row.firstRule)} | ${added ? "n/a (no stored wording)" : cell(row.stored, row.grader, row.rule)} | ${cell(row.current, row.grader, row.rule)} | ${row.void} |`;
+  });
+  const lines = [
+    `### \`${meta.prompt}\` regrade, for checking graders only`,
+    "",
+    `- **Regraded from:** \`${regrade.source}\``,
+    `- **Model:** ${result.suite?.modelOverride ?? NOT_RECORDED}; **judge, this session:** ${result.suite?.judgeModel ?? NOT_RECORDED}; **judge, the source run:** ${regrade.sourceJudge ?? "it names none (the tool's default, haiku, before #1009)"}`,
+    `- **Claude Code:** ${result.claudeVersion ?? NOT_RECORDED}`,
+    `- **Cost:** $${(result.costUsd ?? 0).toFixed(2)}${result.partial === true ? " (**partial**: the cost ceiling stopped the run)" : ""}`,
+    ...(dir === undefined ? [] : [`- **Run directory:** \`${dir}\``]),
+    `- **Graders judged again:** ${regrade.graders.length === 0 ? "none" : regrade.graders.join(", ")}`,
+    "",
+    `A grader of the final message reads it here as a file (\`${CONTROL_FILE}\`), which the first grading did not; and the first grading came from an earlier session, so read the two wordings judged now against each other, and the first column only beside them. Regraded rulings stand for no comparison: choosing a wording after seeing these outcomes, then testing it on them, is what the protocol's declare-first rule forbids.`,
+    "",
+    "Passed of the runs measured in each column: as first graded (a run not judged then is out of it), and judged now in each wording (a void ruling, or a run that errored or was not judged now, is out of it).",
+    "",
+    "| Case | Arm | Grader | As first graded | Stored wording, judged now | Current wording, judged now | Void |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    ...table,
+    "",
+    "**Runs whose ruling differs between the two wordings** (the judge's votes; the tool's judge answers one word, three times a ruling, and records no reason):",
+    "",
+    ...(moved.length === 0 ? ["None."] : moved),
+    ...(voids.length === 0 ? [] : ["", "**Void rulings** (the judge's `evidence` does not hold the text staged, so the ruling is in neither wording's count):", "", ...voids]),
+    ...(regrade.notJudged.length === 0 ? [] : ["", "**Not judged**:", "", ...regrade.notJudged]),
+    ...(lost.length === 0
+      ? []
+      : ["", "**Runs this session measured nothing on** (out of both wordings' counts; run the regrade again once the cause is gone, or under a higher `--max-cost-usd`):", "", ...lost]),
+  ];
+  return `${lines.join("\n")}\n`;
+};
+
 /**
  * The tokens a run directory's kept traces wrote to each prompt cache
  * lifetime (#1052): the runs ask for the five-minute cache, but the tool
@@ -1238,6 +1656,7 @@ const cacheLine = (dir: string | undefined): string => {
  * none.
  */
 export const report = (meta: StageMeta, result: EvalResult, dir?: string): string => {
+  if (meta.regrade !== undefined) return regradeReport(meta, result, dir);
   if (meta.controls !== undefined) return controlsReport(meta, result, dir);
   const revisionLine = (r: PromptRevision): string =>
     r.blob === ABSENT_BLOB
@@ -2017,6 +2436,7 @@ const USAGE = [
   "  node scripts/eval-prompts.ts compare <ab-or-noise-run-dir> [--primary <case>/<grader>]... [--guard <case>/<grader>]...",
   "  node scripts/eval-prompts.ts compare --before <run-dir>[#<arm>]... --after <run-dir>[#<arm>]... [--primary ...]... [--guard ...]...",
   "  node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]",
+  "  node scripts/eval-prompts.ts regrade <run-dir> --model <model> --max-cost-usd <usd> [--judge-model <model>] [--case <glob>] [-j <n>] [--stage-only]",
 ].join("\n");
 
 const refuse = (why: string): never => {
@@ -2141,10 +2561,24 @@ const loadRecords = (dir: string): RunRecord[] => {
   return records.map((r) => (r.skippedPaidGraders === undefined ? { ...r, skippedPaidGraders: skipped.get(key(r)) === true } : r));
 };
 
+/**
+ * Refuses a regrade's directory (#1054): its rulings were judged again after
+ * a grader changed, on outcomes already seen, so they stand in no comparison.
+ */
+const refuseRegrade = (dir: string): void => {
+  const file = path.join(dir, "stage.json");
+  if (fs.existsSync(file) && readJson<StageMeta>(file).regrade !== undefined) {
+    throw new Error(
+      `${dir} is a regrade: regraded rulings are for checking graders only, and stand in no comparison, since a wording chosen after seeing the outcomes and tested on them is what the protocol's declare-first rule forbids. Compare the runs themselves, under the graders they ran.`,
+    );
+  }
+};
+
 /** One side's records, from `<dir>` or `<dir>#<arm>`; a run of two arms needs its arm named. */
 const sideRecords = (spec: string): RunRecord[] => {
   const hash = spec.lastIndexOf("#");
   const [dir, arm] = hash === -1 ? [spec, undefined] : [spec.slice(0, hash), spec.slice(hash + 1)];
+  refuseRegrade(dir);
   const records = loadRecords(dir);
   const arms = [...new Set(records.map((r) => r.arm))];
   if (arm === undefined) {
@@ -2157,6 +2591,7 @@ const sideRecords = (spec: string): RunRecord[] => {
 
 /** A two-arm run's own comparison: `before` against `after`, or `a` against `b`. */
 const armsComparison = (dir: string, options: CompareOptions): string => {
+  refuseRegrade(dir);
   const meta = readJson<StageMeta>(path.join(dir, "stage.json"));
   const arms = Object.keys(meta.arms ?? {});
   if (arms.length !== 2) throw new Error(`${dir} is a run of one arm: compare it with another, as --before ${dir} --after <run-dir>.`);
@@ -2173,7 +2608,8 @@ const printReport = (dir: string): void => {
   const meta = readJson<StageMeta>(path.join(dir, "stage.json"));
   const result = readJson<EvalResult>(path.join(dir, "result.json"));
   let text = report(meta, result, dir);
-  if (Object.keys(meta.arms ?? {}).length === 2) {
+  // A regrade's report carries no comparison (#1054): it is for checking graders only.
+  if (meta.regrade === undefined && Object.keys(meta.arms ?? {}).length === 2) {
     try {
       text += `\n${armsComparison(dir, {})}`;
     } catch (error) {
@@ -2237,6 +2673,9 @@ const runAnalyze = (args: readonly string[]): void => {
     try {
       if (readJson<StageMeta>(stageFile).controls !== undefined) {
         refuse(`${dir} is a run of the controls, whose graders are meant to pass or fail, and whose report already checks each ruling: pass a run of cases (\`<prompt>\`, \`ab\` or \`noise\`).`);
+      }
+      if (readJson<StageMeta>(stageFile).regrade !== undefined) {
+        refuse(`${dir} is a regrade, whose rulings are for checking graders only, and which judged runs of its source again: pooled with that source, it would count the same runs twice. Pass a run of cases (\`<prompt>\`, \`ab\` or \`noise\`).`);
       }
       records = loadRecords(dir);
     } catch (error) {
@@ -2315,6 +2754,48 @@ const parseRunOptions = (args: readonly string[]): RunOptions => {
   };
 };
 
+/**
+ * Starts one session of `claude plugin eval` on a staged suite in `out`, and
+ * exits 1 where it wrote no result. Its scaffold is this repository's, written
+ * by this script: `evals/checkout.sh`, or for a control or a regrade a copy of
+ * its text.
+ */
+const runTool = (
+  out: string,
+  opts: RunOptions,
+  how: { readonly keepTemp: boolean; readonly tools: readonly string[]; readonly runs?: string },
+): ReturnType<typeof spawnSync> => {
+  const args = [
+    "plugin", "eval", out,
+    "--scaffold", "--trust-plugin",
+    // No plugin is under test, so no without-plugin arm; and the report stays
+    // on this machine rather than being published.
+    "--ablation", "none", "--no-publish",
+    // A case below full marks is the finding, not a failure of the command.
+    "--threshold", "0",
+    "--model", opts.model,
+    "--judge-model", opts.judgeModel,
+    "--max-cost-usd", opts.ceiling,
+    "--json", path.join(out, "result.json"),
+    // The tool's own results beside ours, in the run directory.
+    "--output-dir", path.join(out, "tool"),
+    ...(how.keepTemp ? ["--keep-temp"] : []),
+    ...(how.tools.length === 0 ? [] : ["--allow-tools", ...how.tools]),
+    ...(how.runs === undefined ? [] : ["--runs", how.runs]),
+    ...(opts.concurrency === undefined ? [] : ["--concurrency", opts.concurrency]),
+  ];
+  console.log(`claude ${args.join(" ")}`);
+  // The five-minute prompt cache (#1052): a run takes minutes, and a one-hour
+  // write costs 2x the input price where a five-minute one costs 1.25x. Set
+  // over whatever the shell holds, so a session's cost does not depend on it.
+  const run = spawnSync("claude", args, { cwd: out, stdio: "inherit", env: { ...process.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" } });
+  if (!fs.existsSync(path.join(out, "result.json"))) {
+    console.error(`claude plugin eval wrote no result (exit ${run.status ?? run.signal}). The stage is kept in ${out}.`);
+    process.exit(1);
+  }
+  return run;
+};
+
 /** Stages the arms, runs them in one session of the tool, keeps every run, and prints the report. */
 const runCases = (root: string, prompt: PromptName, mode: string, opts: RunOptions, arms?: readonly Arm[]): never => {
   // A stage alone is not a run: it goes to the temp dir, and nothing is kept.
@@ -2336,38 +2817,9 @@ const runCases = (root: string, prompt: PromptName, mode: string, opts: RunOptio
   // tool to grant.
   const tools = controls ? [] : readSuite(root, prompt).execution.allowed_tools.filter((tool) => GATED_TOOLS.has(tool));
   const runs = opts.runs ?? (controls ? "1" : undefined);
-  const args = [
-    "plugin", "eval", out,
-    // The staged cases are this repository's, written by this script: their
-    // scaffold is `evals/checkout.sh`, or for a control a copy of its text.
-    "--scaffold", "--trust-plugin",
-    // No plugin is under test, so no without-plugin arm; and the report stays
-    // on this machine rather than being published.
-    "--ablation", "none", "--no-publish",
-    // A case below full marks is the finding, not a failure of the command.
-    "--threshold", "0",
-    "--model", opts.model,
-    "--judge-model", opts.judgeModel,
-    "--max-cost-usd", opts.ceiling,
-    "--json", path.join(out, "result.json"),
-    // The tool's own results beside ours, in the run directory.
-    "--output-dir", path.join(out, "tool"),
-    // Without it the tool deletes each run's sandbox, and its trace.jsonl with
-    // it; persistRuns copies the trace out and removes the sandbox.
-    ...(controls ? [] : ["--keep-temp"]),
-    ...(tools.length === 0 ? [] : ["--allow-tools", ...tools]),
-    ...(runs === undefined ? [] : ["--runs", runs]),
-    ...(opts.concurrency === undefined ? [] : ["--concurrency", opts.concurrency]),
-  ];
-  console.log(`claude ${args.join(" ")}`);
-  // The five-minute prompt cache (#1052): a run takes minutes, and a one-hour
-  // write costs 2x the input price where a five-minute one costs 1.25x. Set
-  // over whatever the shell holds, so a session's cost does not depend on it.
-  const run = spawnSync("claude", args, { cwd: out, stdio: "inherit", env: { ...process.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" } });
-  if (!fs.existsSync(path.join(out, "result.json"))) {
-    console.error(`claude plugin eval wrote no result (exit ${run.status ?? run.signal}). The stage is kept in ${out}.`);
-    process.exit(1);
-  }
+  // Without `--keep-temp` the tool deletes each run's sandbox, and its
+  // trace.jsonl with it; persistRuns copies the trace out and removes the sandbox.
+  const run = runTool(out, opts, { keepTemp: !controls, tools, ...(runs === undefined ? {} : { runs }) });
   persistRuns(out);
   printReport(out);
   // 2 is the cost ceiling, whose partial report is printed above.
@@ -2379,6 +2831,54 @@ const runCases = (root: string, prompt: PromptName, mode: string, opts: RunOptio
     process.exit(rows.some((row) => row.status === "differs") ? 1 : 0);
   }
   process.exit(0);
+};
+
+/**
+ * `regrade <run-dir>` (#1054): stages the source's completed runs for the
+ * graders that changed since (`stageRegrade`), into a run directory of its
+ * own, judges them in one session, and prints the report. Where nothing
+ * differs, or nothing can be staged, it says so and starts no tool. It takes
+ * no `--runs`: each staged run is read once.
+ */
+const runRegrade = (root: string, args: readonly string[]): never => {
+  const [source, ...rest] = args;
+  if (source === undefined || source.startsWith("-")) refuse("`regrade` takes the run directory of a plain, `ab` or `noise` run.");
+  const opts = parseRunOptions(rest);
+  if (opts.runs !== undefined) refuse("`regrade` takes no `--runs`: each staged run is judged once.");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const parent = opts.stageOnly ? os.tmpdir() : runsRoot();
+  fs.mkdirSync(parent, { recursive: true });
+  // Named for the source's prompt, where it can be read; a source that is not a run directory is refused below.
+  let prompt = "";
+  try {
+    prompt = readJson<StageMeta>(path.join(source as string, "stage.json")).prompt;
+  } catch {
+    prompt = "unknown";
+  }
+  const out = fs.mkdtempSync(path.join(parent, opts.stageOnly ? `prompt-evals-regrade-${prompt}-` : `${stamp}-regrade-${prompt}-`));
+  let meta: StageMeta | undefined;
+  try {
+    meta = stageRegrade(root, source as string, out, opts.glob === undefined ? undefined : globMatcher(opts.glob));
+  } catch (error) {
+    fs.rmSync(out, { recursive: true, force: true });
+    refuse(error instanceof Error ? error.message : String(error));
+  }
+  const regrade = (meta as StageMeta).regrade as RegradeMeta;
+  const notJudged = regrade.notJudged.length === 0 ? "" : `\n\nNot judged:\n${regrade.notJudged.join("\n")}`;
+  if (regrade.graders.length === 0 || regrade.runs.length === 0) {
+    fs.rmSync(out, { recursive: true, force: true });
+    console.log(
+      regrade.graders.length === 0
+        ? `No \`llm\` grader of ${source} differs from the one it was graded with, and none was added since: there is nothing to judge again.${notJudged}`
+        : `The graders that differ (${regrade.graders.join(", ")}) can be judged on none of the runs of ${source}: there is nothing to judge again.${notJudged}`,
+    );
+    process.exit(0);
+  }
+  console.log(`Staged ${regrade.runs.length} run(s) of ${source} for ${regrade.graders.join(", ")} in ${out}.${notJudged}`);
+  if (opts.stageOnly) process.exit(0);
+  const run = runTool(out, opts, { keepTemp: false, tools: [], runs: "1" });
+  printReport(out);
+  process.exit(run.status === 2 ? 2 : 0);
 };
 
 const promptArg = (value: string | undefined): PromptName =>
@@ -2399,6 +2899,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   if (first === "analyze") {
     runAnalyze(rest);
     process.exit(0);
+  }
+  if (first === "regrade") {
+    runRegrade(root, rest);
   }
   if (first === "check-comparison") {
     if (rest.length > 0) refuse("`check-comparison` takes no arguments: its input is the environment.");

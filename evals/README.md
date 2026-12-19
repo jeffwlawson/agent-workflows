@@ -568,6 +568,7 @@ node scripts/eval-prompts.ts compare <run-dir> --primary persisted-checkout-toke
 node scripts/eval-prompts.ts compare --before <run-dir> --after <run-dir>
 node scripts/eval-prompts.ts report <run-dir>
 node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]
+node scripts/eval-prompts.ts regrade <run-dir> --model claude-haiku-5-5 --max-cost-usd 3 [--case <glob>]
 ```
 
 - `--model` and `--max-cost-usd` are required. The model because a report says what it measured,
@@ -593,6 +594,9 @@ node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]
   read to see exactly what an agent is handed. A stage alone goes to the temp dir and is not kept.
 - `controls <prompt>` runs the grader controls instead of the cases (*Controls*, above), one run
   each unless `--runs` says otherwise.
+- `regrade <run-dir>` judges a stored run's output again with a grader that changed since
+  (*`regrade`*, below). It takes `--judge-model`, `--case`, `-j` and `--stage-only`, and no
+  `--runs`.
 
 `ab <prompt> <ref>` runs **both arms in one session**: every case is staged twice, as
 `<case>.before` with the prompt file as it is at `<ref>` (`git show`) and as `<case>.after` with the
@@ -636,7 +640,7 @@ with the one-hour cache**, so a session now costs less than they say.
 
 Every run is kept in a **run directory**, which the report names: under `$EVAL_RUNS_DIR`, else
 `~/.cache/agent-workflows/evals/` (`$XDG_CACHE_HOME` if set), one directory per session, named
-`<UTC time>-<run|ab|noise>-<prompt>-<suffix>`. Not the checkout, whose `evals/` the layout test reads,
+`<UTC time>-<run|ab|noise|controls|regrade>-<prompt>-<suffix>`. Not the checkout, whose `evals/` the layout test reads,
 and not `/tmp`, which is cleared. It holds:
 
 - `stage.json`: the prompt revision of each arm (blob included, and for fix its extraction
@@ -685,6 +689,8 @@ its blob. **No pooling across notes** (#1008): a note is rendered per case, so a
 one case were replayed under more than one note hash is refused, as one of two prompt blobs is. It
 refuses sides of different models, judge models or Claude Code versions,
 and a grader whose file hash differs between them: those compare something other than the prompt.
+It refuses a regrade's directory on either side (*`regrade`*, below): its rulings are for checking
+graders only.
 A run made before run directories existed has no grader hashes, which the comparison says; one
 made before #1008 has no note hash, and pools with any.
 
@@ -703,7 +709,8 @@ or no completed run of it (a case one side never ran, or ran only into errors). 
 and writes no file, and it runs only when asked: not after a run, and not as part of `report`.
 Read one session at a time, most graders look stuck, and nobody would read that after every run. It
 refuses a run of the controls, whose graders are meant to pass or fail, and whose report already
-checks each ruling against what it should be. Its output is descriptive: no verdict, no p, and the
+checks each ruling against what it should be; and a regrade's directory, which judged runs of its
+source again, so pooled with that source it would count the same runs twice. Its output is descriptive: no verdict, no p, and the
 protocol below does not change.
 
 Several directories are pooled. A grader's row joins its runs of one prompt, case and grader file
@@ -731,6 +738,63 @@ says *None.* when it is empty.
    grouping. Messages seen in under 10% of the traced runs are counted on one line. A run whose
    trace is missing, or does not parse, is named as **not read**: never counted as a run with no
    failures.
+
+### `regrade`
+
+`regrade <run-dir> --model <model> --max-cost-usd <usd> [--judge-model <model>] [--case <glob>] [-j
+<n>] [--stage-only]` (#1054) judges a stored run's output again after a grader changed, rather than
+paying for new agent runs: judging is a small share of what a run costs, and the output it judges is
+already in the run directory. It takes the directory of a plain, `ab` or `noise` run, and refuses a
+run of the controls, a regrade, and a path that is not a run directory. `--model` is the model that
+gives the one-word reply, as in `controls`. The source directory is only read.
+
+**What it judges.** The `llm` graders whose file now differs from the one the run was graded with
+(the hash in `stage.json`), and those added to the case since, on each run that completed, a run not
+judged at the cost ceiling included. A changed grader is judged twice in one session, on the same
+text: in its current wording and in the wording the run directory holds (`evals/<case>/graders/`),
+staged as `<grader>-stored`. The stored ruling alone is not a fair "before": it came from an earlier
+Claude Code, often an earlier judge, and the judge splits its votes on some rulings. A grader added
+since is judged in its current wording alone, and its row says it has no earlier ruling. Where no
+`llm` grader differs, or none can be staged, it says so and exits 0 without starting the tool.
+
+**What the judge reads**, staged as `controls` stages a control: placed in the sandbox as a file, byte
+for byte with no newline added, each grader's `focus` set to that file, and the model under test
+asked for one word that nothing reads. For a grader of the final message, the final message from
+the run's trace (`traces/<case>/<run>.jsonl`, the last assistant entry with text, as the tool reads
+it), placed as `control.md`. For a grader of a file such as `fix-output.json`, the `evidence` of a
+grader in that run that read the same file: the file itself is not kept.
+
+**What it cannot judge**, each named in the report with its reason, never a substitute:
+
+- a run that errored, which has no output;
+- a final message with no trace kept, or a trace that holds none;
+- a file no grader of that run read (a run made before `fix-output.json` existed, or whose case had
+  no grader reading it), and file `evidence` at the tool's cap (100,000 characters: past it the
+  judge is shown the first 80,000 and the last 20,000), which may be cut short;
+- a case or a grader the checkout no longer has (retired), which has no current wording;
+- a changed `regex` grader, which needs no judge.
+
+**Its framing differs from the first grading for a grader of the final message**: there the judge
+read the final message, and here it reads the same text as a file. **Its judge may differ from the
+source run's**: `--judge-model` names this session's (`claude-sonnet-5-5` where none is named, *The
+judge*, above), and a run before #1009 was judged by the tool's default and names none. The report
+names both. So read the two wordings judged now against each other, and the first grading only
+beside them.
+
+**The report** gives, per case, arm and grader, how many runs passed as first graded, in the stored
+wording judged now, and in the current wording judged now, each counted as `report` counts a grader
+and out of the runs measured in that column: a run not judged when first graded is out of the first
+count, and in the other two. A ruling counts only where its new `evidence` holds the staged text;
+any other is **void**, counted apart and in neither wording's count. Then each run whose ruling
+differs between the two wordings, with both sets of votes; what was not judged, and why; and the
+cost. `report <dir>` prints it again.
+
+**It stands for no comparison.** Its run directory (`<UTC time>-regrade-<prompt>-<suffix>`, holding
+`stage.json` naming the source, `evals/`, `result.json` and `report.md`) is refused by `compare` on
+either side and by `analyze`, and its report never carries the heading the pull request check
+looks for. Choosing a grader's wording after seeing these outcomes, then testing it on those same
+outcomes, is what the protocol's declare-first rule forbids: a regrade checks a grader, and the
+grader is then measured on new runs.
 
 ## Comparing a before and an after: the protocol
 

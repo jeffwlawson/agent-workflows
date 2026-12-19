@@ -898,13 +898,17 @@ export const stageControls = (root: string, prompt: PromptName, out: string, onl
   const frontmatter = stringify({ tags: [prompt, "control"], max_turns: 1, timeout_seconds: 300, allowed_tools: [] }).trimEnd();
   const staged: StagedCase[] = [];
   const controls: StagedControl[] = [];
+  let deterministic = 0;
   for (const c of cases) {
     const hashes = Object.fromEntries(c.graders.map((file) => [graderName(file), blobHash(path.join(c.dir, "graders", file))]));
     for (const control of c.controls) {
       // A judge rules only on an `llm` grader. A `regex` one is deterministic
       // and free, and `tests/evals.test.ts` holds it on its controls.
       const graders = Object.keys(control.expect).filter((grader) => graderType(path.join(c.dir, "graders", `${grader}.md`)) === "llm");
-      if (graders.length === 0) continue;
+      if (graders.length === 0) {
+        deterministic++;
+        continue;
+      }
       const name = `${c.name}--${control.name}`;
       const file = controlFile(c, control);
       const dir = path.join(out, "evals", name);
@@ -931,6 +935,11 @@ export const stageControls = (root: string, prompt: PromptName, out: string, onl
       staged.push({ name, pr: c.pr, head: c.head, clean: false, case: c.name, graders: Object.fromEntries(graders.map((g) => [g, hashes[g] ?? ""])) });
       controls.push({ name, case: c.name, control: control.name, expect: Object.fromEntries(graders.map((g) => [g, control.expect[g] === true])), text: control.text });
     }
+  }
+  if (controls.length === 0 && deterministic > 0) {
+    throw new Error(
+      `Every ${prompt} grader the matched controls name is deterministic (a \`regex\`), and the layout test (\`tests/evals.test.ts\`) holds each on its controls at every verify: there is nothing for a judge to rule on.`,
+    );
   }
   if (controls.length === 0) throw new Error(`No ${prompt} case matched has a control.`);
   const meta: StageMeta = { prompt, revision: promptRevision(root, prompt), cases: staged, controls };
@@ -966,7 +975,11 @@ export interface EvalResult {
           readonly name: string;
           readonly passed: boolean;
           readonly judgeVotes?: readonly boolean[];
-          /** The judge's reason for its ruling. */
+          /**
+           * The tool's word on the ruling. For a judge's, only its votes (`judge
+           * votes: PASS PASS FAIL`): the judge answers one word and gives no
+           * reason (Claude Code 2.1.350).
+           */
           readonly explanation?: string;
           /** What the judge was shown, capped by the tool at 100 KB. */
           readonly evidence?: string;
@@ -1083,8 +1096,14 @@ export interface ControlRow {
    */
   readonly status: "held" | "differs" | "void" | "none";
   readonly check: string;
-  /** The judge's reasons, one per counted run, where its ruling differs. */
-  readonly explanations: readonly string[];
+  /**
+   * The judge's votes, one line per counted run (`run 2: PASS FAIL FAIL`),
+   * where its ruling differs or any run's votes split; else empty. The tool's
+   * judge records votes and no reason (#1009).
+   */
+  readonly votes: readonly string[];
+  /** Whether the votes of any counted run disagree. */
+  readonly split: boolean;
 }
 
 const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -1098,28 +1117,35 @@ const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
  */
 export const controlRows = (meta: StageMeta, result: EvalResult): ControlRow[] =>
   (meta.controls ?? []).flatMap((control) => {
-    const runs = (result.cases.find((c) => c.name === control.name)?.arms.with ?? []).filter(measured);
+    // Numbered as the tool ran them, so a line names the run the report's other lists name.
+    const runs = (result.cases.find((c) => c.name === control.name)?.arms.with ?? []).map((run, i) => ({ run, n: i + 1 })).filter(({ run }) => measured(run));
     const want = typeof control.text === "string" ? squash(control.text) : undefined;
     return Object.entries(control.expect).map(([grader, expected]): ControlRow => {
-      const rulings = runs.flatMap((run) => run.graders.filter((g) => g.name === grader));
+      const rulings = runs.flatMap(({ run, n }) => run.graders.filter((g) => g.name === grader).map((g) => ({ ...g, n })));
       const read = rulings.filter((g) => want !== undefined && want !== "" && typeof g.evidence === "string" && squash(g.evidence).includes(want));
       const passedIn = read.filter((g) => g.passed).length;
       // With more than one run, the control holds only where every run agrees.
       const judged = read.length === 0 ? undefined : passedIn === read.length ? true : passedIn === 0 ? false : undefined;
-      const row = { case: control.case, control: control.control, grader, expected, judged };
-      if (runs.length === 0) return { ...row, status: "none", check: "no completed run", explanations: [] };
+      const split = read.some((g) => new Set(g.judgeVotes ?? []).size > 1);
+      const votes = read.map((g) => {
+        const cast = g.judgeVotes ?? [];
+        if (cast.length > 0) return `run ${g.n}: ${cast.map((v) => (v ? "PASS" : "FAIL")).join(" ")}`;
+        const said = (g.explanation ?? "").trim();
+        return `run ${g.n}: ${g.passed ? "pass" : "fail"}, no votes recorded${said === "" ? "" : ` (the tool says: ${oneLine(said, 200)})`}`;
+      });
+      const row = { case: control.case, control: control.control, grader, expected, judged, split };
+      if (runs.length === 0) return { ...row, status: "none", check: "no completed run", votes: [] };
       if (read.length === 0) {
-        return { ...row, status: "void", check: "void: the judge was not shown the control's text", explanations: [] };
+        return { ...row, status: "void", check: "void: the judge was not shown the control's text", votes: [] };
       }
-      if (judged === expected) return { ...row, status: "held", check: "as expected", explanations: [] };
+      if (judged === expected) return { ...row, status: "held", check: split ? "as expected, on a split vote" : "as expected", votes: split ? votes : [] };
       const check =
         judged === undefined
           ? `split (${passedIn}/${read.length})`
           : expected
             ? "**broken**: fails its positive control"
             : "**too loose**: passes its negative control";
-      const explanations = read.filter((g) => g.passed !== expected).map((g) => g.explanation ?? "").filter((text) => text.trim() !== "");
-      return { ...row, status: "differs", check, explanations };
+      return { ...row, status: "differs", check, votes };
     });
   });
 
@@ -1128,7 +1154,7 @@ export const controlsReport = (meta: StageMeta, result: EvalResult, dir?: string
   const rows = controlRows(meta, result);
   const count = (status: ControlRow["status"]): number => rows.filter((row) => row.status === status).length;
   const word = (b: boolean | undefined): string => (b === undefined ? "n/a" : b ? "pass" : "fail");
-  const differing = rows.filter((row) => row.status === "differs" && row.explanations.length > 0);
+  const voted = rows.filter((row) => row.votes.length > 0);
   return `${[
     `### \`${meta.prompt}\` grader controls`,
     "",
@@ -1140,9 +1166,14 @@ export const controlsReport = (meta: StageMeta, result: EvalResult, dir?: string
     "| Case | Control | Grader | Expected | Judged | Check |",
     "| --- | --- | --- | --- | --- | --- |",
     ...rows.map((row) => `| ${row.case} | ${row.control} | ${row.grader} | ${word(row.expected)} | ${word(row.judged)} | ${row.check} |`),
-    ...(differing.length === 0
+    ...(voted.length === 0
       ? []
-      : ["", "**Why the judge ruled otherwise:**", "", ...differing.flatMap((row) => row.explanations.map((text) => `- ${row.case} ${row.control} ${row.grader}: ${oneLine(text, 400)}`))]),
+      : [
+          "",
+          "**The judge's votes** on each ruling that differs from its control or split (the tool's judge answers one word, three times a run, and records no reason):",
+          "",
+          ...voted.flatMap((row) => row.votes.map((line) => `- ${row.case} ${row.control} ${row.grader}, ${line}`)),
+        ]),
     ...unmeasuredList(meta, result),
   ].join("\n")}\n`;
 };
@@ -1219,7 +1250,7 @@ export const report = (meta: StageMeta, result: EvalResult, dir?: string): strin
   const lines = [
     `### \`${meta.prompt}\` evals`,
     "",
-    `- **Model:** ${result.suite?.modelOverride ?? "(not recorded)"}`,
+    `- **Model:** ${result.suite?.modelOverride ?? "(not recorded)"}; **judge:** ${result.suite?.judgeModel ?? "(not recorded)"}`,
     ...prompts,
     `- **Claude Code:** ${result.claudeVersion ?? "(not recorded)"}`,
     `- **Cost:** $${(result.costUsd ?? 0).toFixed(2)}${result.partial === true ? " (**partial**: the cost ceiling stopped the run)" : ""}`,
@@ -1977,10 +2008,10 @@ const checkComparison = (root: string): never => {
 
 const USAGE = [
   "Usage:",
-  "  node scripts/eval-prompts.ts <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
+  "  node scripts/eval-prompts.ts <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--judge-model <model>] [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
   "  node scripts/eval-prompts.ts ab <review|fix|skeptic> <ref> --model <model> --max-cost-usd <usd> [same options]",
   "  node scripts/eval-prompts.ts noise <review|fix|skeptic> --model <model> --max-cost-usd <usd> [same options]",
-  "  node scripts/eval-prompts.ts controls <review|fix|skeptic> --model <model> --max-cost-usd <usd> [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
+  "  node scripts/eval-prompts.ts controls <review|fix> --model <model> --max-cost-usd <usd> [--judge-model <model>] [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
   "  node scripts/eval-prompts.ts check-comparison   (CI: GH_REPO, PR_NUMBER, BASE_SHA and HEAD_SHA from the environment)",
   "  node scripts/eval-prompts.ts report <run-dir>",
   "  node scripts/eval-prompts.ts compare <ab-or-noise-run-dir> [--primary <case>/<grader>]... [--guard <case>/<grader>]...",
@@ -2229,9 +2260,21 @@ const runAnalyze = (args: readonly string[]): void => {
   console.log(analyze(runs));
 };
 
+/**
+ * The judge a run names where `--judge-model` names none (#1009). Chosen on
+ * the controls of the fix and review suites, three passes each, 2026-12-17:
+ * Sonnet ruled every control as expected but one text under one grader, which
+ * the clean cases' 01 was reworded for; Haiku, the tool's own default, missed
+ * on four graders and split more votes. A comparison holds only between runs
+ * of one judge, so the script always names it, and the result records it.
+ */
+export const DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5";
+
 /** The options every command that runs cases takes. */
 interface RunOptions {
   readonly model: string;
+  /** The model that judges every `llm` grader: `--judge-model`, or `DEFAULT_JUDGE_MODEL`. */
+  readonly judgeModel: string;
   readonly ceiling: string;
   readonly runs?: string;
   readonly glob?: string;
@@ -2247,7 +2290,7 @@ const parseRunOptions = (args: readonly string[]): RunOptions => {
     const key = arg === "-j" ? "--concurrency" : arg;
     if (arg === "--stage-only") {
       stageOnly = true;
-    } else if (["--model", "--max-cost-usd", "--runs", "--case", "--concurrency"].includes(key) && args[i + 1] !== undefined) {
+    } else if (["--model", "--judge-model", "--max-cost-usd", "--runs", "--case", "--concurrency"].includes(key) && args[i + 1] !== undefined) {
       options.set(key, args[++i] ?? "");
     } else {
       refuse(`Refusing \`${arg}\`.`);
@@ -2263,6 +2306,7 @@ const parseRunOptions = (args: readonly string[]): RunOptions => {
   const concurrency = options.get("--concurrency");
   return {
     model,
+    judgeModel: options.get("--judge-model") ?? DEFAULT_JUDGE_MODEL,
     ceiling,
     stageOnly,
     ...(runs === undefined ? {} : { runs }),
@@ -2303,6 +2347,7 @@ const runCases = (root: string, prompt: PromptName, mode: string, opts: RunOptio
     // A case below full marks is the finding, not a failure of the command.
     "--threshold", "0",
     "--model", opts.model,
+    "--judge-model", opts.judgeModel,
     "--max-cost-usd", opts.ceiling,
     "--json", path.join(out, "result.json"),
     // The tool's own results beside ours, in the run directory.

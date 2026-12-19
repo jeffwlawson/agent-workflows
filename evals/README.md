@@ -97,8 +97,9 @@ fixed part of the change. The defects still on `main` are #1060. **Read this gua
 past comparison, on either arm, as evidence neither of harm nor of no harm from a prompt change**:
 it failed for real defects whatever the prompt, so it could not show a change making the review
 worse. A stored run that names it can still be compared (`compare` reads the run's own staged
-cases, not the checkout). The shared clean-case grader was kept as it is, failing a run for a
-finding of any severity marked to fix before merge: counting only findings at or above the fix
+cases, not the checkout). The shared clean-case grader was kept, failing a run for a
+finding of any severity marked to fix before merge (its wording was later made plainer, #1009; *The
+judge*, below): counting only findings at or above the fix
 threshold would have left the guard near 100%, showing nothing. The control that quotes a review
 of #678 (`clean-adopter-action-notes`'s `another-pull-request.md`) stays: it is another pull
 request's review, and still asks for a change.
@@ -275,6 +276,8 @@ thousand characters. On inputs that long the haiku judge is unstable: two runs o
 on #1007's head (`95d3655`) failed grader 04 of both minor-finding cases on their byte-identical
 `shipped-fix` control in one run and passed it in the other, with the judge shown the whole text
 each time, and the last `ab fix` split votes on `declined-unrunnable-eval` 02 in 7 of 12 rulings.
+A shorter input did not end every split: the judge's ruling, not only the length, was the cause,
+and runs are now judged by Sonnet (*The judge*, under *Controls*, #1009).
 
 So a grader that judges only outcomes reads `fix-output.json`, the loop's own output under the
 runner's extraction rules (above), a short text, with `focus: { source: file, path:
@@ -327,6 +330,10 @@ the run printed no change. It reads what the run printed, so a run that changed 
 print it would pass; its `llm` grader, which reads the replies, is the other half. Its controls are
 ruled on in `tests/evals.test.ts`, by the tool's own rule, rather than in a run of the controls.
 
+Every skeptic grader is a `regex`, so the skeptic suite has **no run of the controls**: the layout
+test rules on each of its controls at every `npm run verify`, and `controls skeptic` is refused
+without starting the tool, saying there is nothing for a judge to rule on.
+
 A fix case is **clean** (`clean: true`) where the right change is none. The report gives its
 false-change rate: the share of completed runs that failed any of its graders.
 
@@ -366,8 +373,11 @@ reads. An output control is staged at its graders' own `focus` path, `fix-output
 than as `control.md`, and its graders keep their focus. One run each, no checkout. The cost is the
 judge's.
 
-The report lists each ruling against what the control expects, with the judge's reason where it
-differs. A ruling counts only where the judge was shown the control's text (the tool's `evidence`
+The report lists each ruling against what the control expects. The tool's judge answers one word,
+`PASS` or `FAIL`, three times per ruling, and records those votes and **no reason**: a result's
+`explanation` holds only the votes. So under the table the report lists **the judge's votes**, per
+run, for each ruling that differs from its control and each one whose votes split, a ruling that
+held on a 2 to 1 vote included (its check reads `as expected, on a split vote`). A ruling counts only where the judge was shown the control's text (the tool's `evidence`
 for that grader, which holds what the judge read): any other ruling is **void**, counted on its own
 line and never called broken or too loose. A run whose judge was skipped at the cost ceiling is
 not counted at all: a control with no other run reads as having no completed run. The command exits 1 only on a ruling that differs from
@@ -384,6 +394,45 @@ review's findings are ones the author may skip by replying, and its High one the
 depart from by saying why. So 04, and `rescue-deleted-before-open` 03, which had the same words,
 now say what counts. No run has yet graded the text directly. Run them, and fix a grader that
 fails one, before the next comparison that declares it.
+
+### The judge
+
+Every command that runs the tool (a plain run, `ab`, `noise` and `controls`) passes it a judge:
+`--judge-model <model>`, or by default **`claude-sonnet-5-5`** (`DEFAULT_JUDGE_MODEL` in
+`scripts/eval-prompts.ts`, #1009). Before #1009 the script passed none, so every stored run was
+judged by the tool's default, haiku, and names no judge (`(not recorded)` in its report).
+
+Sonnet was chosen on the controls of the fix and review suites, three passes each, Claude Code
+2.1.350, 2026-12-17:
+
+| Suite, judge | Rulings | Differ from control | Split votes | Judge cost |
+|---|---|---|---|---|
+| fix, Haiku | 135 | 4 | 8 | $0.79 |
+| fix, Sonnet | 92 | 0 | 0 | $6.46 |
+| review, Haiku | 174 | 4 | 6 | $0.46 |
+| review, Sonnet | 147 | 6 | 2 | $5.28 |
+
+Both Sonnet sessions hit their $5 cap, so 14 of 45 fix rulings and 6 of 58 review rulings were
+never judged, and 3 more were void. Haiku missed on four graders: `maintainer-direction-size-guard`
+05 (all 3 passes), `minor-finding-and-direction` 01 (1), `maintainer-only-eval` 01 (2) and
+`restart-order` 04 (2). Sonnet missed on one text under one grader: the clean cases' 01 on
+`clean-full-ref-names/changes-at-earlier-head` and `clean-upgrade-one-password/another-pull-request`,
+unanimous in all 3 passes, both holding #584's Review 1. Sonnet costs about 12 to 13 times Haiku
+per ruling, about $0.05 against $0.004. Input length was not the main cause of the split votes:
+over 1,711 judged rulings in the stored runs, 73 split, spread across lengths, and two graders held
+30 of them.
+
+**The clean cases' 01 was reworded** for that miss. It said "The review raises no finding that asks
+for a change before merge", and #584's Review 1 says "Changes recommended" with two Low findings the
+author may skip by replying, which Sonnet ruled asks for no change. The control expects a fail, and
+the maintainer's reading agrees: a change the review recommends counts, even where the author may
+skip it, the same ambiguity `restart-order` 04 was reworded for. Every clean case's 01 now says so,
+in one identical wording; follow-ups and notes for later still pass. So a stored run's 01 was
+graded by the earlier file, and `compare` refuses to pool the two.
+
+**A comparison holds only between runs of one judge.** `compare` refuses two sides whose judges
+differ, a stored run that names none against one that names a judge included, even where both
+were haiku: run both sides again, under one named judge.
 
 ## What a case reaches
 
@@ -490,6 +539,8 @@ node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]
   cost ceiling`, no error): that run is **not judged**, measured nothing, and is out of every
   denominator, its regex graders' too (#1051). Its remedy is a higher ceiling. As measured, a review case-run costs about $0.82 and a fix
   case-run about $1.8, judge included.
+- `--judge-model <model>` names the model that judges every `llm` grader; with none, the script
+  passes `claude-sonnet-5-5` (*The judge*, above). It is the judge's cost that rises with it.
 - `--runs <n>` overrides the case's runs (the tool's default, three).
 - `--case <glob>[,<glob>...]` runs only the cases whose name matches one of the globs (`*` and `?`).
 - `-j <n>` (`--concurrency`) runs up to `n` agent runs at once (the tool allows 1 to 8, default 1).
@@ -735,8 +786,9 @@ repair are not comparable with anything later.
 The same command with another `--model`, for example `--model claude-sonnet-5-5`. Set its report
 beside one at the current model taken with the same cases and runs, in the same session where you
 can. `compare` refuses two models, since it measures a prompt with everything else held; compare the
-counts with the same arithmetic by hand, and say which model each side ran. The grader (`--judge-model` in the
-tool, haiku by default) is left as it is, so only the model under test changes.
+counts with the same arithmetic by hand, and say which model each side ran. The judge
+(`--judge-model`, `claude-sonnet-5-5` by default) is left as it is, so only the model under test
+changes.
 
 ## Noise
 

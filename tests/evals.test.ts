@@ -388,10 +388,55 @@ describe("a run of the controls", () => {
       "approved/01: **too loose**: passes its negative control",
       "approved/02: as expected",
     ]);
-    expect(rows.find((row) => row.control === "merge-check" && row.grader === "02")?.explanations).toEqual(["It does not say so."]);
     const text = report(meta, result(MERGE_CHECK, APPROVED));
     expect(text).toContain("**2 of 4** grader rulings as the controls expect; **2** differ; **0** void");
-    expect(text).toContain("- escape merge-check 02: It does not say so.");
+  });
+
+  // #1009: the tool's judge answers one word three times and records no reason.
+  const voted = (votes: Record<string, boolean[]>) => ({
+    error: null,
+    graders: Object.entries(votes).map(([name, cast]) => ({
+      name,
+      passed: cast.filter(Boolean).length > cast.length / 2,
+      judgeVotes: cast,
+      explanation: `judge votes: ${cast.map((v) => (v ? "PASS" : "FAIL")).join(" ")}`,
+      evidence: MERGE_CHECK,
+    })),
+  });
+  const votedResult: EvalResult = {
+    cases: [
+      { name: "escape--merge-check", graders: [], arms: { with: [voted({ "01": [true, false, true], "02": [false, false, false] }), voted({ "01": [true, true, true], "02": [false, true, false] })] } },
+    ],
+  };
+  const votedMeta: StageMeta = { ...meta, controls: [meta.controls?.[0] as NonNullable<StageMeta["controls"]>[number]] };
+
+  it("shows the votes of a ruling that held on a split vote", () => {
+    const text = report(votedMeta, votedResult);
+
+    expect(text).toContain("| escape | merge-check | 01 | pass | pass | as expected, on a split vote |");
+    expect(text).toContain("- escape merge-check 01, run 1: PASS FAIL PASS");
+    expect(text).toContain("- escape merge-check 01, run 2: PASS PASS PASS");
+  });
+
+  it("shows the votes of a ruling that differs from its control, and calls them votes, not a reason", () => {
+    const text = report(votedMeta, votedResult);
+
+    expect(text).toContain("| escape | merge-check | 02 | pass | fail | **broken**: fails its positive control |");
+    expect(text).toContain("- escape merge-check 02, run 1: FAIL FAIL FAIL");
+    expect(text).toContain("- escape merge-check 02, run 2: FAIL PASS FAIL");
+    expect(text).toMatch(/\*\*The judge's votes\*\*/);
+    expect(text).not.toMatch(/reason for|why the judge/i);
+  });
+
+  it("shows no votes where every ruling held on a unanimous vote", () => {
+    const unanimous: EvalResult = { cases: [{ name: "escape--merge-check", graders: [], arms: { with: [voted({ "01": [true, true, true], "02": [true, true, true] })] } }] };
+
+    expect(report(votedMeta, unanimous)).not.toContain("The judge's votes");
+  });
+
+  it("names the judge, or says a stored run recorded none", () => {
+    expect(report(meta, { ...result(MERGE_CHECK, APPROVED), suite: { modelOverride: "opus", judgeModel: "claude-sonnet-5-5" } })).toContain("**judge:** claude-sonnet-5-5");
+    expect(report(meta, result(MERGE_CHECK, APPROVED))).toContain("**judge:** (not recorded)");
   });
 
   // The maintainer's run on a00633d: the model asked to echo the text did not
@@ -1655,6 +1700,8 @@ describe("an eval run's report", () => {
 
   it("names the model, the prompt's revision and the cost", () => {
     expect(text).toContain("**Model:** opus");
+    // A stored run from before the script named its judge (#1009).
+    expect(text).toContain("**Model:** opus; **judge:** (not recorded)");
     expect(text).toContain(`last changed in \`${"b".repeat(12)}\`, run from \`${"a".repeat(12)}\`, blob \`${"c".repeat(12)}\` (**uncommitted changes**)`);
     expect(text).toContain("**Cost:** $12.35");
   });
@@ -1966,6 +2013,8 @@ describe("a comparison", () => {
     expect(() => compare(before, changed({ model: "sonnet" }))).toThrow(/model/);
     expect(() => compare(before, changed({ claudeVersion: "2.1.400" }))).toThrow(/Claude Code/);
     expect(() => compare(before, changed({ judgeModel: "sonnet" }))).toThrow(/judge/);
+    // A stored run from before the judge was named (#1009) against one that names it.
+    expect(() => compare(changed({ judgeModel: "(not recorded)" }), changed({ judgeModel: "claude-sonnet-5-5" }))).toThrow(/judge/);
     const regraded = after.map((r) => ({ ...r, graders: r.graders.map((g) => ({ ...g, hash: "other" })) }));
     expect(() => compare(before, regraded)).toThrow(/grader/i);
   });
@@ -2021,7 +2070,10 @@ describe("a kept sandbox", () => {
 
 // #1052: the evals ask for the five-minute prompt cache, whatever the shell holds.
 describe("the claude process an eval run starts", { timeout: 4 * SUBPROCESS_TIMEOUT }, () => {
-  const start = (ttl: string | undefined): { ttl: string; keep: string; args: string[]; dir: string } => {
+  const start = (
+    ttl: string | undefined,
+    command: readonly string[] = ["controls", "review", "--model", "m", "--max-cost-usd", "1"],
+  ): { ttl: string; keep: string; args: string[]; dir: string; started: boolean; status: number | null; stderr: string } => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fake-claude-"));
     try {
       const bin = path.join(tmp, "bin");
@@ -2034,18 +2086,17 @@ describe("the claude process an eval run starts", { timeout: 4 * SUBPROCESS_TIME
       );
       const { CLAUDE_CODE_PROMPT_CACHE_TTL: _ttl, ...env } = process.env;
       const runs = path.join(tmp, "runs");
-      try {
-        execFileSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), "controls", "review", "--model", "m", "--max-cost-usd", "1"], {
-          encoding: "utf8",
-          timeout: SUBPROCESS_TIMEOUT,
-          stdio: "pipe",
-          env: { ...env, PATH: `${bin}${path.delimiter}${env["PATH"] ?? ""}`, EVAL_RUNS_DIR: runs, KEEP_ME: "kept", ...(ttl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: ttl }) },
-        });
-      } catch {
-        // The fake writes no result, so the script exits 1 after starting it.
-      }
-      const [seenTtl = "", keep = "", ...args] = fs.readFileSync(seen, "utf8").replace(/\n$/, "").split("\n");
-      return { ttl: seenTtl, keep, args, dir: path.join(runs, fs.readdirSync(runs)[0] ?? "") };
+      // The fake writes no result, so the script exits 1 after starting it.
+      const out = spawnSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), ...command], {
+        cwd: ROOT,
+        encoding: "utf8",
+        timeout: SUBPROCESS_TIMEOUT,
+        env: { ...env, PATH: `${bin}${path.delimiter}${env["PATH"] ?? ""}`, EVAL_RUNS_DIR: runs, KEEP_ME: "kept", ...(ttl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: ttl }) },
+      });
+      const started = fs.existsSync(seen);
+      const [seenTtl = "", keep = "", ...args] = started ? fs.readFileSync(seen, "utf8").replace(/\n$/, "").split("\n") : [];
+      const dir = fs.existsSync(runs) ? path.join(runs, fs.readdirSync(runs)[0] ?? "") : "";
+      return { ttl: seenTtl, keep, args, dir, started, status: out.status, stderr: out.stderr };
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -2066,11 +2117,42 @@ describe("the claude process an eval run starts", { timeout: 4 * SUBPROCESS_TIME
       "--ablation", "none", "--no-publish",
       "--threshold", "0",
       "--model", "m",
+      "--judge-model", "claude-sonnet-5-5",
       "--max-cost-usd", "1",
       "--json", path.join(dir, "result.json"),
       "--output-dir", path.join(dir, "tool"),
       "--runs", "1",
     ]);
+  });
+
+  // #1009: a comparison holds only between runs of one judge, so every run names it.
+  const commands: Record<string, readonly string[]> = {
+    "a plain run": ["review"],
+    ab: ["ab", "review", "HEAD"],
+    noise: ["noise", "review"],
+    controls: ["controls", "review"],
+  };
+  const judgeOf = (args: readonly string[]): string | undefined => {
+    const at = args.indexOf("--judge-model");
+    return at === -1 ? undefined : args[at + 1];
+  };
+  for (const [name, command] of Object.entries(commands)) {
+    it(`passes the default judge to the tool on ${name} that names none`, () => {
+      expect(judgeOf(start(undefined, [...command, "--model", "m", "--max-cost-usd", "1", "--case", "clean-adopter-action-notes"]).args)).toBe("claude-sonnet-5-5");
+    });
+
+    it(`passes the judge named on ${name}`, () => {
+      expect(judgeOf(start(undefined, [...command, "--model", "m", "--max-cost-usd", "1", "--case", "clean-adopter-action-notes", "--judge-model", "claude-haiku-5-5"]).args)).toBe("claude-haiku-5-5");
+    });
+  }
+
+  it("refuses the skeptic controls without starting the tool, since a regex grader has no judge to rule", () => {
+    const { started, status, stderr } = start(undefined, ["controls", "skeptic", "--model", "m", "--max-cost-usd", "1"]);
+
+    expect(started).toBe(false);
+    expect(status).not.toBe(0);
+    expect(stderr).toMatch(/deterministic/);
+    expect(stderr).toMatch(/layout test/);
   });
 });
 

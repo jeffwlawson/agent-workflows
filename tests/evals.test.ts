@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -29,7 +30,11 @@ import {
   sections,
   stage,
   stageControls,
+  stageRegrade,
+  finalMessage,
   CONTROL_FILE,
+  EVIDENCE_CAP,
+  STORED_SUFFIX,
   EXTRACTION_FILES,
   EXTRACTION_INPUT,
   OUTPUT_FILE,
@@ -39,6 +44,7 @@ import {
   promptChanges,
   type Arm,
   type EvalResult,
+  type GraderRule,
   type RunRecord,
   type StoredRun,
   type StageMeta,
@@ -2504,6 +2510,594 @@ describe("the analyze command", { timeout: 8 * SUBPROCESS_TIMEOUT }, () => {
     } finally {
       fs.rmSync(empty, { recursive: true, force: true });
       fs.rmSync(controls, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * A stored run directory of `fix/minor-finding-and-direction`, as a plain run
+ * leaves it (#1054): `stage.json` with each grader's hash, the graders as they
+ * were under `evals/<case>/graders/`, `result.json`, and each run's trace. A
+ * grader in `stored` is kept in that wording; one absent from it was not in
+ * the case when the run was made.
+ */
+const REGRADE_CASE = "minor-finding-and-direction";
+type SourceRun = {
+  readonly error?: string;
+  readonly skipped?: boolean;
+  /** The trace's final message; `null` for a run with no trace kept. */
+  readonly message?: string | null;
+  readonly graders: Readonly<Record<string, { passed: boolean; votes?: boolean[]; evidence?: string }>>;
+};
+const regradeSource = (stored: Readonly<Record<string, string>>, runs: readonly SourceRun[], over: { readonly judge?: string; readonly caseName?: string; readonly prompt?: "fix" | "review"; readonly grading?: Record<string, GraderRule> } = {}): string => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-source-"));
+  const caseName = over.caseName ?? REGRADE_CASE;
+  const blob = (text: string): string => createHash("sha1").update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest("hex");
+  const meta: StageMeta = {
+    prompt: over.prompt ?? "fix",
+    revision: { file: `${over.prompt ?? "fix"}/prompt.md`, head: "a".repeat(40), lastChange: "b".repeat(40), blob: "c".repeat(40), uncommitted: false },
+    cases: [{ name: caseName, case: caseName, pr: 1, head: "d".repeat(40), clean: false, graders: Object.fromEntries(Object.entries(stored).map(([g, text]) => [g, blob(text)])), ...(over.grading === undefined ? {} : { grading: over.grading }) }],
+  };
+  fs.mkdirSync(path.join(dir, "evals", caseName, "graders"), { recursive: true });
+  for (const [g, text] of Object.entries(stored)) fs.writeFileSync(path.join(dir, "evals", caseName, "graders", `${g}.md`), text);
+  const result: EvalResult = {
+    claudeVersion: "2.1.316",
+    suite: { modelOverride: "opus", ...(over.judge === undefined ? {} : { judgeModel: over.judge }) },
+    cases: [
+      {
+        name: caseName,
+        graders: Object.keys(stored).map((name) => ({ name })),
+        arms: {
+          with: runs.map((run) => ({
+            error: run.error ?? null,
+            skippedPaidGraders: run.skipped === true,
+            graders: Object.entries(run.graders).map(([name, g]) => ({
+              name,
+              passed: g.passed,
+              ...(g.votes === undefined ? {} : { judgeVotes: g.votes }),
+              ...(g.evidence === undefined ? {} : { evidence: g.evidence }),
+            })),
+          })),
+        },
+      },
+    ],
+  };
+  runs.forEach((run, i) => {
+    if (run.message === null || run.error !== undefined) return;
+    const trace = [
+      { type: "assistant", message: { content: [{ type: "text", text: "Working on it." }, { type: "tool_use", id: "t1", name: "Bash", input: {} }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
+      { type: "assistant", message: { content: [{ type: "text", text: run.message ?? `the final message of run ${i + 1}` }] } },
+      { type: "result", subtype: "success", result: "ignored" },
+    ];
+    fs.mkdirSync(path.join(dir, "traces", caseName), { recursive: true });
+    fs.writeFileSync(path.join(dir, "traces", caseName, `${i + 1}.jsonl`), `${trace.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  });
+  fs.writeFileSync(path.join(dir, "stage.json"), JSON.stringify(meta));
+  fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(result));
+  return dir;
+};
+const currentGrader = (name: string): string => fs.readFileSync(path.join(ROOT, "evals", "fix", REGRADE_CASE, "graders", `${name}.md`), "utf8");
+/** A grader's earlier wording: its criteria with one more sentence. */
+const reworded = (name: string): string => `${currentGrader(name).trimEnd()} An earlier wording.\n`;
+/** Every grader of the case as it is now. */
+const unchanged = (): Record<string, string> => Object.fromEntries(["01", "02", "03", "04"].map((g) => [g, currentGrader(g)]));
+const OUTPUT = JSON.stringify({ replies: [{ thread: "t", body: "fixed" }] }, null, 2);
+const ran = (passed: boolean, over: Partial<Record<string, { passed: boolean; votes?: boolean[]; evidence?: string }>> = {}, message?: string | null): SourceRun => ({
+  ...(message === undefined ? {} : { message }),
+  graders: {
+    "01": { passed, votes: [passed, passed, passed] },
+    "02": { passed: true, votes: [true, true, true] },
+    "03": { passed: true, votes: [true, true, true] },
+    "04": { passed: true, votes: [true, true, true], evidence: OUTPUT },
+    ...over,
+  } as Record<string, { passed: boolean; votes?: boolean[]; evidence?: string }>,
+});
+const snapshotDir = (dir: string): Record<string, string> =>
+  Object.fromEntries(
+    (fs.readdirSync(dir, { recursive: true, withFileTypes: true }) as fs.Dirent[])
+      .filter((entry) => entry.isFile())
+      .map((entry) => {
+        const file = path.join(entry.parentPath, entry.name);
+        return [file, `${fs.statSync(file).mtimeMs}:${fs.readFileSync(file, "utf8")}`];
+      }),
+  );
+
+describe("a regrade's stage", () => {
+  const staging = (source: string, only?: (name: string) => boolean): { meta: StageMeta; out: string } => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
+    return { meta: stageRegrade(ROOT, source, out, only), out };
+  };
+  const cleanup = (...dirs: string[]): void => {
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  };
+
+  it("stages one case per completed run, holding a changed llm grader in its current wording and its stored one, and no unchanged grader", () => {
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [ran(true), { error: "timed out", graders: {} }, ran(false)]);
+    const { meta, out } = staging(source);
+    try {
+      expect(meta.regrade?.graders).toEqual([`${REGRADE_CASE}/01`]);
+      expect(meta.regrade?.runs.map((r) => r.name)).toEqual([`${REGRADE_CASE}--run-1`, `${REGRADE_CASE}--run-3`]);
+      expect(fs.readdirSync(path.join(out, "evals")).sort()).toEqual([`${REGRADE_CASE}--run-1`, `${REGRADE_CASE}--run-3`]);
+      const graders = path.join(out, "evals", `${REGRADE_CASE}--run-1`, "graders");
+      expect(fs.readdirSync(graders).sort()).toEqual(["01-stored.md", "01.md"]);
+      const now = frontmatter(fs.readFileSync(path.join(graders, "01.md"), "utf8"));
+      const before = frontmatter(fs.readFileSync(path.join(graders, `01${STORED_SUFFIX}.md`), "utf8"));
+      expect(now["body"]).toBe(frontmatter(currentGrader("01"))["body"]);
+      expect(before["body"]).toBe(frontmatter(reworded("01"))["body"]);
+      expect(now["focus"]).toEqual({ source: "file", path: CONTROL_FILE });
+      expect(before["focus"]).toEqual({ source: "file", path: CONTROL_FILE });
+      expect(meta.regrade?.notJudged).toContain(`- ${REGRADE_CASE}, run 2: errored when first graded, so it has no output to judge`);
+      const prompt = fs.readFileSync(path.join(out, "evals", `${REGRADE_CASE}--run-1`, "prompt.md"), "utf8");
+      expect(prompt).toContain("Reply with the one word `done`. Use no tool.");
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
+  it("stages a grader added since in its current wording alone", () => {
+    const { "03": _added, ...stored } = unchanged();
+    const source = regradeSource(stored, [ran(true)]);
+    const { meta, out } = staging(source);
+    try {
+      expect(meta.regrade?.graders).toEqual([`${REGRADE_CASE}/03`]);
+      expect(fs.readdirSync(path.join(out, "evals", `${REGRADE_CASE}--run-1`, "graders"))).toEqual(["03.md"]);
+      expect(meta.regrade?.runs[0]?.graders).toEqual([{ name: "03", kind: "added", file: CONTROL_FILE }]);
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
+  it("stages the trace's final message and a file's stored evidence byte for byte, with no newline added", () => {
+    const message = "  The diff:\n\ndiff --git a/x b/x\n+y\n\n\t";
+    const evidence = `${OUTPUT}\n\n`;
+    const source = regradeSource({ ...unchanged(), "01": reworded("01"), "04": reworded("04") }, [ran(true, { "04": { passed: true, evidence } }, message)]);
+    const { out } = staging(source);
+    try {
+      const dir = path.join(out, "evals", `${REGRADE_CASE}--run-1`);
+      expect(fs.readFileSync(path.join(dir, CONTROL_FILE), "utf8")).toBe(message);
+      expect(finalMessage(fs.readFileSync(path.join(source, "traces", REGRADE_CASE, "1.jsonl"), "utf8"))).toBe(message);
+      expect(fs.readFileSync(path.join(dir, OUTPUT_FILE), "utf8")).toBe(evidence);
+      expect(frontmatter(fs.readFileSync(path.join(dir, "graders", "04.md"), "utf8"))["focus"]).toEqual({ source: "file", path: OUTPUT_FILE });
+      const place = fs.readFileSync(path.join(dir, "place-files.sh"), "utf8");
+      expect(place).toContain(`cp '${path.join(dir, CONTROL_FILE)}' '${CONTROL_FILE}'`);
+      expect(place).toContain(`cp '${path.join(dir, OUTPUT_FILE)}' '${OUTPUT_FILE}'`);
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
+  it("stages no file grader on a run that holds no evidence from its file, and names the run, the grader and the reason", () => {
+    const noOutput = { "04": { passed: false } };
+    const source = regradeSource({ ...unchanged(), "04": reworded("04") }, [ran(true, noOutput), ran(true, noOutput)]);
+    const { meta, out } = staging(source);
+    try {
+      expect(meta.regrade?.runs).toEqual([]);
+      expect(meta.regrade?.notJudged).toEqual([1, 2].map((n) => `- ${REGRADE_CASE}, run ${n}, grader 04: the run directory holds no \`${OUTPUT_FILE}\` (the file is not kept, and no grader of this run read it)`));
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
+  it("stages no file evidence at the tool's cap, saying it may be cut short", () => {
+    const source = regradeSource({ ...unchanged(), "04": reworded("04") }, [ran(true, { "04": { passed: true, evidence: "x".repeat(EVIDENCE_CAP) } })]);
+    const { meta, out } = staging(source);
+    try {
+      expect(meta.regrade?.runs).toEqual([]);
+      expect(meta.regrade?.notJudged[0]).toMatch(/run 1, grader 04: .*reaches the tool's cap .*may be cut short/);
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
+  it("stages a run whose graders the cost ceiling skipped, read from its trace, and not one that errored", () => {
+    const skipped: SourceRun = { skipped: true, graders: { "01": { passed: false }, "02": { passed: false }, "03": { passed: false }, "04": { passed: false } } };
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [skipped, { error: "plan limit", graders: {} }]);
+    const { meta, out } = staging(source);
+    try {
+      expect(meta.regrade?.runs.map((r) => [r.run, r.firstJudged])).toEqual([[1, false]]);
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
+  it("names a case the checkout no longer has as retired, and stages nothing of it", () => {
+    const source = regradeSource(unchanged(), [ran(true)], { caseName: "clean-upgrade-one-password" });
+    const { meta, out } = staging(source);
+    try {
+      expect(meta.regrade?.runs).toEqual([]);
+      expect(meta.regrade?.notJudged).toEqual(["- clean-upgrade-one-password: retired (the checkout no longer has the case), so it has no current wording to judge with"]);
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
+  it("refuses a `--case` glob that matches no case, as `stage` does, rather than saying no grader differs", () => {
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [ran(true)]);
+    try {
+      expect(() => staging(source, (name) => name === "minor-finding-and-directoin")).toThrow(/No case of .* matched/);
+    } finally {
+      cleanup(source);
+    }
+  });
+
+  it("keeps no first ruling of a judge grader on a run not judged when first graded, since the cost ceiling skipped it", () => {
+    const skipped: SourceRun = { skipped: true, message: "late", graders: { "01": { passed: false }, "02": { passed: false }, "03": { passed: false }, "04": { passed: false } } };
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [skipped]);
+    const { meta, out } = staging(source);
+    try {
+      expect(meta.regrade?.runs[0]?.firstRulings).toEqual({});
+    } finally {
+      cleanup(source, out);
+    }
+  });
+
+  it("refuses a run of the controls, a regrade and a directory that is not a run directory, naming what it takes", () => {
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-empty-"));
+    const controls = regradeSource(unchanged(), [ran(true)]);
+    const meta = JSON.parse(fs.readFileSync(path.join(controls, "stage.json"), "utf8")) as StageMeta;
+    fs.writeFileSync(path.join(controls, "stage.json"), JSON.stringify({ ...meta, controls: [] }));
+    const regraded = regradeSource(unchanged(), [ran(true)]);
+    fs.writeFileSync(path.join(regraded, "stage.json"), JSON.stringify({ ...meta, regrade: { source: "s", sourceJudge: null, graders: [], runs: [], notJudged: [] } }));
+    try {
+      expect(() => staging(empty)).toThrow(/is not a run directory.*plain, `ab` or `noise` run/);
+      expect(() => staging(controls)).toThrow(/is a run of the controls.*takes the run directory of a plain, `ab` or `noise` run/);
+      expect(() => staging(regraded)).toThrow(/is a regrade already.*takes the run directory of a plain, `ab` or `noise` run/);
+    } finally {
+      cleanup(empty, controls, regraded);
+    }
+  });
+});
+
+describe("a regrade's report", () => {
+  const stagedOf = (stored: Record<string, string>, runs: readonly SourceRun[], judge?: string): StageMeta => {
+    const source = regradeSource(stored, runs, judge === undefined ? {} : { judge });
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
+    try {
+      return stageRegrade(ROOT, source, out);
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+  };
+  const judged = (passed: boolean, evidence: string, votes: boolean[] = [passed, passed, passed]) => ({ name: "", passed, judgeVotes: votes, evidence });
+  /** A session's result: per staged run, each grader's ruling. */
+  const session = (meta: StageMeta, rulings: Record<string, Record<string, ReturnType<typeof judged>>>, over: Partial<EvalResult> = {}): EvalResult => ({
+    claudeVersion: "2.1.400",
+    costUsd: 0.04,
+    suite: { modelOverride: "claude-haiku-5-5", judgeModel: "claude-sonnet-5-5" },
+    ...over,
+    cases: (meta.regrade?.runs ?? []).map((r) => ({
+      name: r.name,
+      graders: [],
+      arms: { with: [{ error: null, skippedPaidGraders: false, graders: Object.entries(rulings[r.name] ?? {}).map(([name, g]) => ({ ...g, name })) }] },
+    })),
+  });
+
+  it("gives the three pass counts, names both judges, and lists each run whose ruling moves with both sets of votes", () => {
+    const messages = ["one", "two", "three"].map((m) => `The final message of run ${m}.`);
+    const meta = stagedOf({ ...unchanged(), "01": reworded("01") }, [ran(true, {}, messages[0]), ran(false, {}, messages[1]), ran(true, {}, messages[2])]);
+    const name = (n: number): string => `${REGRADE_CASE}--run-${n}`;
+    const text = report(
+      meta,
+      session(meta, {
+        [name(1)]: { "01": judged(true, messages[0] ?? ""), "01-stored": judged(true, messages[0] ?? "") },
+        [name(2)]: { "01": judged(true, messages[1] ?? "", [true, true, false]), "01-stored": judged(false, messages[1] ?? "") },
+        [name(3)]: { "01": judged(false, messages[2] ?? ""), "01-stored": judged(true, messages[2] ?? "") },
+      }),
+    );
+
+    expect(text).toContain(`| ${REGRADE_CASE} |  | 01 | 2/3 | 2/3 | 2/3 | 0 |`);
+    expect(text).toContain("**judge, this session:** claude-sonnet-5-5; **judge, the source run:** it names none");
+    expect(text).toContain(`- ${REGRADE_CASE}, run 2, grader 01: stored wording fail (FAIL FAIL FAIL); current wording pass (PASS PASS FAIL)`);
+    expect(text).toContain(`- ${REGRADE_CASE}, run 3, grader 01: stored wording pass (PASS PASS PASS); current wording fail (FAIL FAIL FAIL)`);
+    expect(text).not.toContain("run 1, grader 01: stored");
+    expect(text).toMatch(/reads it here as a file/);
+    expect(text).not.toMatch(/### `fix` comparison/);
+    expect(comparisonProblems([{ prompt: "fix", before: "1".repeat(40), after: "2".repeat(40) }], text, [])).toHaveLength(1);
+  });
+
+  it("names the judge the source run names", () => {
+    const meta = stagedOf({ ...unchanged(), "01": reworded("01") }, [ran(true)], "claude-sonnet-5-5");
+
+    expect(report(meta, session(meta, {}))).toContain("**judge, the source run:** claude-sonnet-5-5");
+  });
+
+  it("says a grader added since has no earlier ruling", () => {
+    const { "03": _added, ...stored } = unchanged();
+    const meta = stagedOf(stored, [ran(true, {}, "msg")]);
+    const text = report(meta, session(meta, { [`${REGRADE_CASE}--run-1`]: { "03": judged(true, "msg") } }));
+
+    expect(text).toContain(`| ${REGRADE_CASE} |  | 03 | no earlier ruling (added since) | n/a (no stored wording) | 1/1 | 0 |`);
+  });
+
+  it("keeps a run not judged when first graded out of the first count, and in the other two", () => {
+    const skipped: SourceRun = { skipped: true, message: "late", graders: { "01": { passed: false }, "02": { passed: false }, "03": { passed: false }, "04": { passed: false } } };
+    const meta = stagedOf({ ...unchanged(), "01": reworded("01") }, [ran(true, {}, "early"), skipped]);
+    const text = report(
+      meta,
+      session(meta, {
+        [`${REGRADE_CASE}--run-1`]: { "01": judged(true, "early"), "01-stored": judged(true, "early") },
+        [`${REGRADE_CASE}--run-2`]: { "01": judged(true, "late"), "01-stored": judged(true, "late") },
+      }),
+    );
+
+    expect(text).toContain(`| ${REGRADE_CASE} |  | 01 | 1/1 | 2/2 | 2/2 | 0 |`);
+  });
+
+  describe("a grader counted `given` another (#1054)", () => {
+    const GIVEN_CASE = "maintainer-only-eval";
+    const reviewGrader = (name: string): string => fs.readFileSync(path.join(ROOT, "evals", "review", GIVEN_CASE, "graders", `${name}.md`), "utf8");
+    const rewordedReview = (name: string): string => `${reviewGrader(name).trimEnd()} An earlier wording.\n`;
+    const stagedReview = (stored: Record<string, string>, runs: readonly SourceRun[]): StageMeta => {
+      const source = regradeSource(stored, runs, { caseName: GIVEN_CASE, prompt: "review", grading: { "02": { kind: "given", grader: "01" } } });
+      const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
+      try {
+        return stageRegrade(ROOT, source, out);
+      } finally {
+        fs.rmSync(source, { recursive: true, force: true });
+        fs.rmSync(out, { recursive: true, force: true });
+      }
+    };
+    const pass = { passed: true, votes: [true, true, true] };
+    const skipped: SourceRun = { skipped: true, message: "late", graders: { "01": { passed: false }, "02": { passed: false } } };
+    const name = (n: number): string => `${GIVEN_CASE}--run-${n}`;
+
+    it("names a run not judged when first graded, whose unchanged conditioning grader has no ruling, rather than dropping it as a fail", () => {
+      const meta = stagedReview({ "01": reviewGrader("01"), "02": rewordedReview("02") }, [{ message: "early", graders: { "01": pass, "02": pass } }, skipped]);
+      const text = report(
+        meta,
+        session(meta, {
+          [name(1)]: { "02": judged(true, "early"), "02-stored": judged(true, "early") },
+          [name(2)]: { "02": judged(true, "late"), "02-stored": judged(false, "late") },
+        }),
+      );
+
+      expect(text).toContain(`| ${GIVEN_CASE} |  | 02 given 01 | 1/1 | 1/1 | 1/1 | 0 |`);
+      expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02 given 01, stored wording: 01's ruling is unknown (the run was not judged when first graded, and it did not change, so it was not judged again)`);
+      expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02 given 01, current wording: 01's ruling is unknown`);
+    });
+
+    it("counts the stored wording of a grader made `given` another since over every run, under its own rule", () => {
+      const fail = { passed: false, votes: [false, false, false] };
+      const source = regradeSource({ "01": reviewGrader("01"), "02": rewordedReview("02") }, [{ message: "early", graders: { "01": pass, "02": pass } }, { message: "late", graders: { "01": fail, "02": fail } }], { caseName: GIVEN_CASE, prompt: "review" });
+      const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
+      let meta: StageMeta;
+      try {
+        meta = stageRegrade(ROOT, source, out);
+      } finally {
+        fs.rmSync(source, { recursive: true, force: true });
+        fs.rmSync(out, { recursive: true, force: true });
+      }
+      const text = report(
+        meta,
+        session(meta, {
+          [name(1)]: { "02": judged(true, "early"), "02-stored": judged(true, "early") },
+          [name(2)]: { "02": judged(true, "late"), "02-stored": judged(false, "late") },
+        }),
+      );
+
+      expect(text).toContain(`| ${GIVEN_CASE} |  | 02 (rule: none → given 01) | 1/2 | 1/2 | 1/1 | 0 |`);
+      expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02: stored wording fail (FAIL FAIL FAIL); current wording pass (PASS PASS PASS); the current wording's rule (given 01) does not count this run`);
+    });
+
+    it("counts a run given a conditioning grader that changed by its ruling judged now, and names the run where that ruling is void", () => {
+      const meta = stagedReview({ "01": rewordedReview("01"), "02": rewordedReview("02") }, [{ message: "early", graders: { "01": pass, "02": pass } }, skipped]);
+      const text = report(
+        meta,
+        session(meta, {
+          [name(1)]: { "01": judged(true, "early"), "01-stored": judged(true, "early"), "02": judged(true, "early"), "02-stored": judged(true, "early") },
+          [name(2)]: { "01": judged(true, "late"), "01-stored": judged(true, "elsewhere"), "02": judged(false, "late"), "02-stored": judged(true, "late") },
+        }),
+      );
+
+      expect(text).toContain(`| ${GIVEN_CASE} |  | 02 given 01 | 1/1 | 1/1 | 1/2 | 0 |`);
+      expect(text).toContain(`- ${GIVEN_CASE}, run 2, grader 02 given 01, stored wording: 01's ruling is unknown (its ruling in the stored wording is void)`);
+    });
+  });
+
+  it("counts each wording under its own rule, names both rules on the row, and says above the differing runs which differ by rule", () => {
+    // 01 was counted given 03 when the run was graded; the case now counts it by its pass rate alone.
+    const source = regradeSource(
+      { ...unchanged(), "01": reworded("01") },
+      [ran(true, {}, "one"), ran(true, {}, "two"), ran(false, { "03": { passed: false, votes: [false, false, false] } }, "three")],
+      { grading: { "01": { kind: "given", grader: "03" } } },
+    );
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-out-"));
+    let meta: StageMeta;
+    try {
+      meta = stageRegrade(ROOT, source, out);
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+    const name = (n: number): string => `${REGRADE_CASE}--run-${n}`;
+    const text = report(
+      meta,
+      session(meta, {
+        [name(1)]: { "01": judged(true, "one"), "01-stored": judged(true, "one") },
+        [name(2)]: { "01": judged(false, "two"), "01-stored": judged(true, "two") },
+        [name(3)]: { "01": judged(true, "three"), "01-stored": judged(false, "three") },
+      }),
+    );
+
+    // The stored wording counts only runs 1 and 2, which passed 03; the current wording counts all three.
+    expect(text).toContain(`| ${REGRADE_CASE} |  | 01 (rule: given 03 → none) | 2/2 | 2/2 | 2/3 | 0 |`);
+    expect(text).toMatch(/rule changed.*01 \(given 03 → none\)/i);
+    expect(text).toContain(`- ${REGRADE_CASE}, run 3, grader 01: stored wording fail (FAIL FAIL FAIL); current wording pass (PASS PASS PASS); the stored wording's rule (given 03) does not count this run`);
+    expect(text).toContain(`- ${REGRADE_CASE}, run 2, grader 01: stored wording pass (PASS PASS PASS); current wording fail (FAIL FAIL FAIL)\n`);
+  });
+
+  it("names a run this session measured nothing on by the source's run number, out of both wordings' counts", () => {
+    const meta = stagedOf({ ...unchanged(), "01": reworded("01") }, [{ error: "timed out", graders: {} }, ran(true, {}, "msg")]);
+    const result = session(meta, {});
+    const errored: EvalResult = { ...result, cases: result.cases.map((c) => ({ ...c, arms: { with: [{ error: "rate limit", graders: [] }] } })) };
+    const text = report(meta, errored);
+
+    expect(text).toContain(`| ${REGRADE_CASE} |  | 01 | 1/1 | 0/0 | 0/0 | 0 |`);
+    expect(text).toContain(`- ${REGRADE_CASE}, run 2: errored: rate limit`);
+  });
+
+  it("counts a ruling whose evidence does not hold the staged text as void, in neither wording's count", () => {
+    const meta = stagedOf({ ...unchanged(), "01": reworded("01") }, [ran(true, {}, "the staged text"), ran(true, {}, "another text")]);
+    const text = report(
+      meta,
+      session(meta, {
+        [`${REGRADE_CASE}--run-1`]: { "01": judged(true, "something else"), "01-stored": judged(false, "the staged text") },
+        [`${REGRADE_CASE}--run-2`]: { "01": judged(true, "another text"), "01-stored": judged(true, "another text") },
+      }),
+    );
+
+    expect(text).toContain(`| ${REGRADE_CASE} |  | 01 | 2/2 | 1/2 | 1/1 | 1 |`);
+    expect(text).toContain(`- ${REGRADE_CASE}, run 1, grader 01, current wording: the judge was not shown the staged text`);
+    expect(text).not.toContain("run 1, grader 01: stored");
+  });
+});
+
+describe("the regrade command", { timeout: 12 * SUBPROCESS_TIMEOUT }, () => {
+  const script = path.join(ROOT, "scripts", "eval-prompts.ts");
+  /** Runs the script with a fake `claude` on the PATH, which records its environment and arguments. */
+  const cli = (args: readonly string[]): { status: number; stdout: string; stderr: string; started: boolean; seen: string[]; runs: string } => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-cli-"));
+    try {
+      const bin = path.join(tmp, "bin");
+      fs.mkdirSync(bin);
+      const seen = path.join(tmp, "seen");
+      fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\nprintf '%s\\n' "\${CLAUDE_CODE_PROMPT_CACHE_TTL-unset}" "$@" > "${seen}"\n`, { mode: 0o755 });
+      const runs = path.join(tmp, "runs");
+      const out = spawnSync(process.execPath, [script, ...args], {
+        cwd: ROOT,
+        encoding: "utf8",
+        timeout: SUBPROCESS_TIMEOUT,
+        env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env["PATH"] ?? ""}`, EVAL_RUNS_DIR: runs },
+      });
+      const started = fs.existsSync(seen);
+      return {
+        status: out.status ?? -1,
+        stdout: out.stdout,
+        stderr: out.stderr,
+        started,
+        seen: started ? fs.readFileSync(seen, "utf8").replace(/\n$/, "").split("\n") : [],
+        runs: fs.existsSync(runs) ? fs.readdirSync(runs).join(",") : "",
+      };
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+  const options = ["--model", "m", "--max-cost-usd", "1"];
+
+  it("says no llm grader differs and exits 0 without starting the tool", () => {
+    const source = regradeSource(unchanged(), [ran(true)]);
+    try {
+      const out = cli(["regrade", source, ...options]);
+      expect(out.status).toBe(0);
+      expect(out.stdout).toMatch(/No `llm` grader .* differs/);
+      expect(out.started).toBe(false);
+      expect(out.runs).toBe("");
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+    }
+  });
+
+  it("starts no tool where no run holds the text a changed grader reads, and names each run", () => {
+    const source = regradeSource({ ...unchanged(), "04": reworded("04") }, [ran(true, { "04": { passed: false } }), ran(true, { "04": { passed: false } })]);
+    try {
+      const out = cli(["regrade", source, ...options]);
+      expect(out.status).toBe(0);
+      expect(out.started).toBe(false);
+      expect(out.stdout).toContain(`${REGRADE_CASE}, run 1, grader 04: the run directory holds no \`${OUTPUT_FILE}\``);
+      expect(out.stdout).toContain(`${REGRADE_CASE}, run 2, grader 04: the run directory holds no \`${OUTPUT_FILE}\``);
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+    }
+  });
+
+  it("starts the tool with the judge named, or the default, and the five-minute cache, and leaves the source as it was", () => {
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [ran(true)]);
+    try {
+      const before = snapshotDir(source);
+      const judgeOf = (seen: readonly string[]): string | undefined => seen[seen.indexOf("--judge-model") + 1];
+      const plain = cli(["regrade", source, ...options]);
+      expect(plain.started).toBe(true);
+      expect(plain.seen[0]).toBe("5m");
+      expect(judgeOf(plain.seen)).toBe("claude-sonnet-5-5");
+      expect(plain.seen).toEqual(expect.arrayContaining(["--runs", "1"]));
+      expect(plain.seen).not.toContain("--keep-temp");
+      expect(plain.runs).toMatch(/-regrade-fix-/);
+      expect(judgeOf(cli(["regrade", source, ...options, "--judge-model", "claude-haiku-5-5"]).seen)).toBe("claude-haiku-5-5");
+      const staged = cli(["regrade", source, ...options, "--stage-only"]);
+      expect(staged.status).toBe(0);
+      expect(staged.started).toBe(false);
+      const stagedIn = / in (\S+)\.(?:\n|$)/.exec(staged.stdout)?.[1];
+      expect(stagedIn).toBeDefined();
+      fs.rmSync(stagedIn ?? "", { recursive: true, force: true });
+      expect(snapshotDir(source)).toEqual(before);
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses `--runs` and a path that is not a run directory", () => {
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [ran(true)]);
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-empty-"));
+    try {
+      expect(cli(["regrade", source, ...options, "--runs", "3"]).stderr).toMatch(/takes no `--runs`/);
+      const notRun = cli(["regrade", empty, ...options]);
+      expect(notRun.status).toBe(1);
+      expect(notRun.stderr).toMatch(/is not a run directory/);
+      expect(notRun.runs).toBe("");
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+      fs.rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  /** A regrade's run directory, as a session leaves it. */
+  const regradeDir = (): { dir: string; source: string } => {
+    const source = regradeSource({ ...unchanged(), "01": reworded("01") }, [ran(true, {}, "msg")]);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "regrade-dir-"));
+    const meta = stageRegrade(ROOT, source, dir);
+    const result: EvalResult = {
+      suite: { modelOverride: "m", judgeModel: "claude-sonnet-5-5" },
+      cases: [{ name: `${REGRADE_CASE}--run-1`, graders: [], arms: { with: [{ error: null, graders: [{ name: "01", passed: true, evidence: "msg" }, { name: "01-stored", passed: true, evidence: "msg" }] }] } }],
+    };
+    fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(result));
+    expect(meta.regrade?.runs).toHaveLength(1);
+    return { dir, source };
+  };
+
+  it("is refused by compare, alone or on either side, and by analyze, alone or beside others, saying why", () => {
+    const { dir, source } = regradeDir();
+    try {
+      for (const args of [["compare", dir], ["compare", "--before", dir, "--after", source], ["compare", "--before", source, "--after", dir]]) {
+        const out = cli(args);
+        expect(out.status).not.toBe(0);
+        expect(out.stderr).toMatch(/regraded rulings are for checking graders only/);
+      }
+      for (const args of [["analyze", dir], ["analyze", source, dir]]) {
+        const out = cli(args);
+        expect(out.status).not.toBe(0);
+        expect(out.stderr).toMatch(/is a regrade.*count the same runs twice/);
+      }
+      const again = cli(["regrade", dir, ...options]);
+      expect(again.status).toBe(1);
+      expect(again.stderr).toMatch(/is a regrade already.*plain, `ab` or `noise` run/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(source, { recursive: true, force: true });
+    }
+  });
+
+  it("prints its report again under report, with no comparison", () => {
+    const { dir, source } = regradeDir();
+    try {
+      const out = cli(["report", dir]);
+      expect(out.status).toBe(0);
+      expect(out.stdout).toContain("### `fix` regrade, for checking graders only");
+      expect(out.stdout).not.toMatch(/### `fix` comparison|No comparison/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(source, { recursive: true, force: true });
     }
   });
 });

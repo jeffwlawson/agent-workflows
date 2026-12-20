@@ -159,7 +159,7 @@ token. Only the round's diff shows it; the tests (a local origin) and the typech
 `replay.yaml` says how it is built, and its graders are the regression raised (01) and no false
 finding on what the round got right (02). Its positive control for 01 is written for the case,
 since no real review of a written round exists; the other two are #584's real Reviews 1 and 2.
-**Its baseline catch rate is not yet run.**
+In the baseline (#1055) 01 passed 6 of 6 runs and 02 passed 6 of 6.
 
 `maintainer-only-eval` is **the maintainer-only flag's case** (#974), the primary a change to how
 the review flags a finding no fix round can close is measured on. It replays #970 at the head its
@@ -171,7 +171,8 @@ controls are #970's real Reviews 1 and 2; its positive control for 02 is written
 Review 1 with the flag, since no real review has flagged a finding. `persisted-checkout-token` 04
 is the guard beside it: no finding in that review is flagged, graded over every run rather than
 given 01, which left it too few runs to read; its negative control is written for it the same way.
-**Its baseline is not yet run.**
+In the baseline (#1055) 01 passed 6 of 6 runs and 02 passed 6 of 6, and
+`persisted-checkout-token` 04 passed 6 of 6.
 
 The inputs of these cases, and of the fix cases on #698, were rendered with the runners' own
 renderers (`fetchPullRequestContext`, `fetchPullRequestFeedback` and `surfaceText` over the pull
@@ -578,7 +579,7 @@ node scripts/eval-prompts.ts regrade <run-dir> --model claude-haiku-5-5 --max-co
   reports what finished (exit 2). A run already started when it is hit finishes, but the tool skips
   its judge graders (`skippedPaidGraders` in `result.json`, each judge grader failed as `skipped:
   cost ceiling`, no error): that run is **not judged**, measured nothing, and is out of every
-  denominator, its regex graders' too (#1051). Its remedy is a higher ceiling. As measured, a review case-run costs about $0.82 and a fix
+  denominator, its regex graders' too (#1051). Its remedy is a higher ceiling. As measured, a review case-run costs about $0.72 (the 2026-12-20 baseline) and a fix
   case-run about $1.8, judge included.
 - `--judge-model <model>` names the model that judges every `llm` grader; with none, the script
   passes `claude-sonnet-5-5` (*The judge*, above). It is the judge's cost that rises with it.
@@ -887,11 +888,12 @@ third is not measurable at this price. The audit's simulation of the two-look ru
 
 Some cases miss on today's prompt. That is expected, and is what the issues waiting on #617 (#612,
 #613, #614, #615) set out to change. [`baseline.md`](./baseline.md) is the cases run once against
-the prompts as released, naming the revision it ran against: a record of one session at 3 runs, so
-it says where each grader sat, and is not a before to compare with under the protocol, which runs
-its before in the same session. Its `fix` section was taken after the fix graders were repaired to
-read the working-tree diff (*What a fix replay cannot exercise*); fix reports from before that
-repair are not comparable with anything later.
+the prompts as released, naming the revision it ran against. Its `review` section is one session
+of 6 runs of every review case on one prompt, taken on 2026-12-20 after the replay fixes (#1055),
+so it says where each grader sat, and is not a before to compare with under the protocol, which runs
+its before in the same session. Nothing from before it is comparable with a result after it: those
+fixes changed what every case measures. Its `fix` section predates them, and is not comparable with
+a later fix run.
 
 ## Another model
 

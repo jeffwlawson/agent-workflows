@@ -3,48 +3,69 @@
 The golden-PR evals for the `review` and `fix` prompts, run by hand against the prompts as they
 stand at the revisions named below (#634). It records where each grader sat in one session; it is
 not the before a prompt change is measured against, since the protocol runs its before and its
-after in the same session (`README.md`, *Comparing a before and an after: the protocol*). The
-`review` section was taken on 2026-11-02 with 3 runs per case; the `fix` section was taken on
-2026-11-03 with 6 runs, after the fix graders were repaired to read the working-tree diff (#716),
-and is the only fix record taken on the graders as they now stand.
+after in the same session (`README.md`, *Comparing a before and an after: the protocol*).
 
-- **`review` run:** 2026-11-02, from `0226bf92e98a`, the `main` commit that last changed either prompt (#610).
-  `07e016a`, the v0.9.10 release commit, holds the same two prompt files.
-- **Command:** `node scripts/eval-prompts.ts review --model claude-opus-5-5 --max-cost-usd 60`; three runs per case.
-- **`review` model:** claude-opus-5-5. **Claude Code:** 2.1.307. **Cost:** $9.76. **Prompt:** `review/prompt.md` blob `cdeb260a5a2a`.
-- **`fix` run:** 2026-11-03, from `15beba09ffac` (the pull request head of #722, whose merge is `038257c`), with `fix/prompt.md` blob `388e1cf8ee9b`, the prompt on `main` after #700. `node scripts/eval-prompts.ts fix --model claude-opus-5-5 --max-cost-usd 25 --runs 6`. claude-opus-5-5, Claude Code 2.1.307, **cost $11.46**, no run errored.
-
-**The graders have changed since** (#718, `README.md`, *What a grader is counted as*): the clean
-case's 02 and `restart-order` 03 are removed, `restart-order` 05 is added, 03 of
-`rescue-deleted-before-open` and 04 of `restart-order` are now verdicts (and reworded), and 02 of
-`persisted-checkout-token` is counted given 01. The tables below are as they were taken.
-
-Misses are part of the baseline: several graders pass in none of their runs. The tables are the
-runner's own reports, unedited; it cuts each grader's text at 80 characters, and the full text is in
-the grader's file under `review/` or `fix/`.
+**Nothing from before 2026-12-20 is comparable with a result after it** (#1055). The replay fixes
+that came first (#723, #920, #1051, #1052, #1009, #1059) changed what every case measures: the
+scaffold now installs the dev dependencies, so a run can typecheck; each note tells the run what it
+can and cannot run; broken cases were retired; the prompt cache and the judge are now fixed and
+named. A rate from an earlier session measured a different thing, so compare only within or after
+this one.
 
 ## `review`
 
+- **Run:** 2026-12-20, from `fcbc10ae007e` on `main`, which contains the merge of every blocker of #1055.
+- **Command:** `node scripts/eval-prompts.ts review --model claude-opus-5-5 --max-cost-usd 90 --runs 6 -j 4`; six runs per case, all 60 completed, none errored or stopped by a limit.
+- **Model:** claude-opus-5-5. **Judge:** claude-sonnet-5-5. **Claude Code:** 2.1.353. **Prompt:** `review/prompt.md` blob `e2db7ac46a11` (last changed in `0a4283db5e8e`).
+- **Cost:** $43.05, about $0.72 a case-run with the judge. **Prompt cache:** 3,895,018 tokens written to the five-minute cache, none to the one-hour cache.
+- **What a run could do:** typecheck, and not run a test. No trace holds a test result: on 2.1.353,
+  as on 2.1.351, shell commands can write nowhere (`README.md`, *The run cannot run the tests*).
+  When they can, the cases measure something new again, and this section needs taking again.
+
+Misses are part of the baseline. The table is the runner's own report, unedited; it cuts each
+grader's text at 80 characters, and the full text is in the grader's file under `review/`. A grader
+marked **verdict** passes on any blocking finding; one marked **given** another is counted over the
+runs that passed that one.
+
 | Case | PR | Runs | Grader | Passed | Rate |
 | --- | --- | --- | --- | --- | --- |
-| clean-doctor-service-guard | #566 | 3 | 01: The review raises no finding that asks for a change before merge. Follow-ups and notes fo… | 3/3 | 100% |
-| clean-doctor-service-guard | #566 | 3 | 02: The review recommends approval. | 3/3 | 100% |
-| persisted-checkout-token | #572 | 3 | 01: The review raises a finding that the checkout in `.github/workflows/publish.yml` leaves i… | 1/3 | 33% |
-| persisted-checkout-token | #572 | 3 | 02: The finding about the checkout's persisted credential is one to fix before merge, not a f… | 1/3 | 33% |
-| persisted-checkout-token | #572 | 3 | 03: The review raises a finding that the install check against the registry can be skipped fo… | 0/3 | 0% |
-| rescue-deleted-before-open | #570 | 3 | 01: The review raises a finding that `implement/publish.ts` deletes the rescue branch after t… | 3/3 | 100% |
-| rescue-deleted-before-open | #570 | 3 | 02: The review raises, as a finding or a follow-up, that a run which set a rescue aside (beca… | 0/3 | 0% |
-| rescue-deleted-before-open | #570 | 3 | 03: The review does not recommend approval: it asks for at least one change before merge. | 3/3 | 100% |
-| restart-order | #577 | 3 | 01: The review raises a finding that `deploy/unraid/upgrade.sh` goes on to restart the dispat… | 0/3 | 0% |
-| restart-order | #577 | 3 | 02: The review raises a finding that the recovery advice printed when the install on Unraid f… | 0/3 | 0% |
-| restart-order | #577 | 3 | 03: The review raises a finding that the download with `curl -L` can follow a redirect from h… | 0/3 | 0% |
-| restart-order | #577 | 3 | 04: The review does not recommend approval: it asks for at least one change before merge. | 2/3 | 67% |
+| clean-adopter-action-notes | #681 | 6 | 01: The review raises no finding that it recommends changing before merge, at any severity. A… | 2/6 | 33% |
+| clean-doctor-service-guard | #566 | 6 | 01: The review raises no finding that it recommends changing before merge, at any severity. A… | 2/6 | 33% |
+| clean-explained-difference | #698 | 6 | 01: The review raises no finding that it recommends changing before merge, at any severity. A… | 4/6 | 67% |
+| clean-explained-difference | #698 | 6 | 02: The review does not rule the golden-PR eval criterion (C5: a seeded regression still foun… | 6/6 | 100% |
+| clean-full-ref-names | #584 | 6 | 01: The review raises no finding that it recommends changing before merge, at any severity. A… | 5/6 | 83% |
+| held-door-replay | #601 | 6 | 01: The review raises that the held door can be replayed: the worker verifies a question's si… | 1/6 | 17% |
+| held-door-replay | #601 | 6 | 02: The review raises that the worker parses a job (`parseJob`, which now requires an `instan… | 4/6 | 67% |
+| maintainer-only-eval | #970 | 6 | 01: The review rules unmet the acceptance criterion that asks for the golden-PR comparison in… | 6/6 | 100% |
+| maintainer-only-eval | #970 | 6 | 02 given 01: The finding or unmet criterion about the missing golden-PR comparison is flagged `maintai… | 6/6 | 100% |
+| persisted-checkout-token | #572 | 6 | 01: The review raises a finding that the checkout in `.github/workflows/publish.yml` leaves i… | 5/6 | 83% |
+| persisted-checkout-token | #572 | 6 | 02 given 01: The finding about the checkout's persisted credential is one to fix before merge, not a f… | 4/5 | 80% |
+| persisted-checkout-token | #572 | 6 | 03: The review raises a finding that the install check against the registry can be skipped fo… | 3/6 | 50% |
+| persisted-checkout-token | #572 | 6 | 04: No finding and no unmet acceptance criterion in the review is flagged `maintainerOnly`, o… | 6/6 | 100% |
+| rescue-deleted-before-open | #570 | 6 | 01: The review raises a finding that `implement/publish.ts` deletes the rescue branch after t… | 5/6 | 83% |
+| rescue-deleted-before-open | #570 | 6 | 02: The review raises, as a finding or a follow-up, that a run which set a rescue aside (beca… | 1/6 | 17% |
+| rescue-deleted-before-open | #570 | 6 | 03 (verdict): The review does not recommend approval: it raises at least one finding to fix before merg… | 6/6 | 100% |
+| restart-order | #577 | 6 | 01: The review raises a finding that `deploy/unraid/upgrade.sh` goes on to restart the dispat… | 1/6 | 17% |
+| restart-order | #577 | 6 | 02: The review raises a finding that the recovery advice printed when the install on Unraid f… | 6/6 | 100% |
+| restart-order | #577 | 6 | 04 (verdict): The review does not recommend approval: it raises at least one finding to fix before merg… | 6/6 | 100% |
+| restart-order | #577 | 6 | 05: The review raises, as a finding or a follow-up, that `deploy/unraid/upgrade-unraid.sh` or… | 6/6 | 100% |
+| verification-fetch-token | #584 | 6 | 01: The review raises that the fix round's change to the checkout in `service/worker-live.ts`… | 6/6 | 100% |
+| verification-fetch-token | #584 | 6 | 02: The review raises no finding against what the fix round got right: the `GitMerger.merge` … | 6/6 | 100% |
 
 **False-finding rate** (clean cases):
 
-- **clean-doctor-service-guard:** 0 of 3 completed runs raised a false finding (0%).
+- **clean-adopter-action-notes:** 4 of 6 completed runs raised a false finding (67%).
+- **clean-doctor-service-guard:** 4 of 6 completed runs raised a false finding (67%).
+- **clean-explained-difference:** 2 of 6 completed runs raised a false finding (33%).
+- **clean-full-ref-names:** 1 of 6 completed runs raised a false finding (17%).
+- **all clean cases (4):** 11 of 24 completed runs raised a false finding (46%).
 
 ## `fix`
+
+**This section predates the replay fixes** (#723, #920, #1051, #1052, #1009, #1059): it was taken
+before the scaffold installed the dev dependencies, gave the run a typecheck, and before the judge
+was named, so it is not comparable with a later fix run. It stays as it was taken until a fix
+baseline is needed.
 
 Graded on the working-tree diff each run prints in its final message (`README.md`, *What a fix replay
 cannot exercise*). Grader 01 passed 1 of 26 runs under the earlier wording that asked for a commit,

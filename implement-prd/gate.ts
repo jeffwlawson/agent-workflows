@@ -220,7 +220,8 @@ const preflight = async (parent: number, inputs: Inputs, io: Io): Promise<Ruling
       blocked: true,
     };
   }
-  // A tracking issue given sub-issues by mistake reaches this workflow too.
+  // A tracking issue may hold its rows as sub-issues, so it reaches this
+  // workflow too, and is no more buildable here than in `implement`.
   if (shape.labels.includes(TRACKING_LABEL)) {
     return {
       kind: "refuse",

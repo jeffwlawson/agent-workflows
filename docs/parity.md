@@ -931,7 +931,8 @@ expensive to rediscover.
   the only thing that schedules a slice, so hand-labelling one is a second scheduler with no view of
   the first — it would branch that slice off `main` while the chain accumulates onto
   `agent/prd-<n>-*`, giving one PRD two PRD PRs. `agent-implement` refuses any issue with a parent
-  (jeffwlawson/winget-manifest-lint#90), so today that attempt is caught rather than obeyed, but the
+  (jeffwlawson/winget-manifest-lint#90) other than a tracking issue (`agent:tracking`, #1068),
+  whose sub-issues are its rows and no PRD's slices, so today that attempt is caught rather than obeyed, but the
   refusal is a backstop and not the rule: the rule is that nothing labels a sub-issue in the first
   place.
 - **Creation order is execution order, and the edges are the record rather than the schedule.**

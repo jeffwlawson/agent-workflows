@@ -899,8 +899,9 @@ runs no model and needs no checkout. In order:
   included. A query that fails, or answers with no issue, fails the command: "no answer" is never
   read as "no sub-issues".
 - **The refusals**, in this order, each with its own sentence: an `ISSUE_STATE` that is not `open`;
-  a `wayfinder:*` label, blocked; an `agent:tracking` label, blocked; a parent, blocked; open
-  issues it is blocked by, blocked, one
+  a `wayfinder:*` label, blocked; an `agent:tracking` label, blocked; a parent, blocked, unless
+  the parent carries `agent:tracking` (#1068), whose labels are read with a second query, a failed
+  read failing the command; open issues it is blocked by, blocked, one
   sentence for one and another for several; an open pull request whose body closes the issue
   (`Closes`, `Fixes` or `Resolves`, any case, then `#<n>`), not blocked. A failed read of the
   blockers is none; a failed read of the pull requests fails the command.
@@ -953,6 +954,7 @@ reads either as undecided, an empty `refused`.
 #### What it reads from the record
 
 - The issue's parent, sub-issue count and labels, for `wayfinder:*` and `agent:tracking`.
+- Where it has a parent, the parent's labels, for `agent:tracking`.
 - The issues it is blocked by, and whether each is open.
 - The open pull requests' bodies, for one that closes the issue.
 - The tip of `agent/issue-<n>-<slug>` (§4.3), or that there is none.
@@ -1568,10 +1570,14 @@ out and before the agent's job. It runs no model and needs no checkout. In order
   deferred: nothing is written to the record, a closed issue included. A query that fails fails
   the command.
 - **The shape's refusals**, each with its own sentence: an `ISSUE_STATE` that is not `open`; a
-  `wayfinder:*` label, blocked; an `agent:tracking` label, blocked; a parent, blocked; more than
-  100 sub-issues, blocked.
+  `wayfinder:*` label, blocked; an `agent:tracking` label, blocked; a parent, blocked, unless the
+  parent carries `agent:tracking` (#1068), whose labels are read with a second query, a failed read
+  failing the command; more than 100 sub-issues, blocked.
 - **The sub-issues**, read once, in the list's order, every page. A list shorter than the count
   fails the command, so a short read is never a chain whose slices all landed.
+- **A sub-issue with sub-issues of its own**: each sub-issue's shape is read, in the list's order,
+  and the first with any is refused, blocked, naming it (#1068): this is a tracking issue that lost
+  its label, and each row would be built as one flat slice. A read that fails fails the command.
 - **The PRD branch**, found by its stem (§4.3). More than one fails the command, naming each; none
   is a chain not started, and the branch is named from `ISSUE_TITLE`.
 - **Slice PRs an older release opened into the PRD branch**, still open from an `agent/slice-`
@@ -1653,6 +1659,8 @@ them has to start a run. A refusal or a deferral is a decision, and the command 
 
 - The parent's parent, sub-issue count and labels, for `wayfinder:*` and `agent:tracking`, and its
   sub-issues in order.
+- Where the parent has a parent, that issue's labels, for `agent:tracking`.
+- Each sub-issue's sub-issue count, for one with sub-issues of its own.
 - `agent/prd-<parent>-` branches (§4.3), and the `Agent-Slice` trailers on the PRD branch.
 - The open pull requests into the PRD branch and from it, and the PRD PR's labels, draft state and
   body, for `agent:final-review requested` (§4.3).

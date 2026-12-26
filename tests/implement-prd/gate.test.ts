@@ -254,7 +254,7 @@ describe("implement-prd:gate refuses a PRD it should not build", () => {
     expect(decided).toEqual({ proceed: "false" });
   });
 
-  /** #1030: a tracking issue given sub-issues by mistake reaches this workflow, so it refuses one too. */
+  /** #1030, #1068: a tracking issue holding its rows as sub-issues reaches this workflow, so it refuses one too. */
   it("refuses a tracking issue, blocked", async () => {
     github.issueLabels.set(PARENT, [IMPLEMENT_LABEL, TRACKING_LABEL]);
 

@@ -204,8 +204,10 @@ const preflight = async (
       blocked: true,
     };
   }
-  if (shape.parent !== undefined) {
-    const parent = shape.parent;
+  // A parent is a PRD unless it is a tracking issue, whose rows may be its
+  // sub-issues (GLOSSARY.md, *Issue shape*).
+  const parent = shape.parent;
+  if (parent !== undefined && !(await parentIsTracking(parent, github))) {
     return {
       kind: "refuse",
       sentence: `This is a sub-issue of #${parent}. Add \`${IMPLEMENT_LABEL}\` to #${parent} instead; it builds its sub-issues in order.`,
@@ -287,8 +289,16 @@ const currentTip = async (branch: string, github: GitHubReader): Promise<string>
   }
 };
 
+/**
+ * Whether `parent` is a tracking issue. A failed read fails the run, as the
+ * shape's own does: "no answer" read as "not tracking" would refuse a row,
+ * and read as "tracking" would build a slice on its own.
+ */
+const parentIsTracking = async (parent: number, github: GitHubReader): Promise<boolean> =>
+  (await read(`the labels of #${parent}, this issue's parent`, () => github.issueShape(parent))).labels.includes(TRACKING_LABEL);
+
 /** `fetch`, or a sentence naming `what` could not be read. */
-const read = async (what: string, fetch: () => Promise<string>): Promise<string> => {
+const read = async <T>(what: string, fetch: () => Promise<T>): Promise<T> => {
   try {
     return await fetch();
   } catch (error) {

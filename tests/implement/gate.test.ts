@@ -219,12 +219,56 @@ describe("implement:gate refuses an issue it should not build", () => {
 
   it("refuses a sub-issue, naming its parent, and blocks it", async () => {
     github.issues.set(ISSUE, { subIssues: 0, parent: 3, blockedBy: [{ number: 4, state: "open" }] });
+    github.issues.set(3, { subIssues: 1, blockedBy: [] });
 
     await run();
 
     expect(comments()).toEqual([refusal("This is a sub-issue of #3. Add `agent:implement` to #3 instead; it builds its sub-issues in order.")]);
     expect(labels()).toEqual([BLOCKED_LABEL]);
-    expect(reads.map((r) => r.method)).toEqual(["issueShape"]);
+    expect(reads.map((r) => [r.method, ...r.args])).toEqual([
+      ["issueShape", ISSUE],
+      ["issueShape", 3],
+    ]);
+  });
+
+  /** #1068: a tracking issue's rows may be its sub-issues, so a parent labelled `agent:tracking` is no parent. */
+  it("goes ahead on a sub-issue of a tracking issue", async () => {
+    github.issues.set(ISSUE, { subIssues: 0, parent: 3, blockedBy: [] });
+    github.issues.set(3, { subIssues: 1, blockedBy: [] });
+    github.issueLabels.set(3, [TRACKING_LABEL]);
+
+    await run();
+
+    expect(comments()).toEqual([`**\`agent:implement\` started:** [Workflow run](${RUN_URL})`]);
+    expect(decided).toMatchObject({ proceed: "true" });
+    expect(reads.map((r) => [r.method, ...r.args]).slice(0, 3)).toEqual([
+      ["issueShape", ISSUE],
+      ["issueShape", 3],
+      ["openBlockers", ISSUE],
+    ]);
+  });
+
+  it("still refuses a sub-issue of a tracking issue on its own open blocker", async () => {
+    github.issues.set(ISSUE, { subIssues: 0, parent: 3, blockedBy: [{ number: 4, state: "open" }] });
+    github.issues.set(3, { subIssues: 1, blockedBy: [] });
+    github.issueLabels.set(3, [TRACKING_LABEL]);
+
+    await run();
+
+    expect(comments()).toEqual([
+      refusal(
+        'It\'s blocked by #4, which is still open. Add `agent:implement` again once #4 is closed, or remove the "blocked by" link if it no longer applies.',
+      ),
+    ]);
+    expect(labels()).toEqual([BLOCKED_LABEL]);
+  });
+
+  it("fails, naming the parent, where the parent's labels cannot be read", async () => {
+    github.issues.set(ISSUE, { subIssues: 0, parent: 3, blockedBy: [] });
+
+    await expect(run()).rejects.toThrow("Couldn't read the labels of #3, this issue's parent, so nothing was started.");
+    expect(made?.writes).toEqual([]);
+    expect(labels()).toEqual([IMPLEMENT_LABEL]);
   });
 
   it("refuses an issue with one open blocker, naming it, and blocks it", async () => {
@@ -299,6 +343,7 @@ describe("implement:gate refuses an issue it should not build", () => {
 
   it("takes the label off and blocks even where the comment fails", async () => {
     github.issues.set(ISSUE, { subIssues: 0, parent: 3, blockedBy: [] });
+    github.issues.set(3, { subIssues: 1, blockedBy: [] });
     github.fails = (write) => write.type === "comment";
 
     await run();

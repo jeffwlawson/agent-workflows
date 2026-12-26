@@ -137,14 +137,17 @@ describe("ticket-shape.md decides PRD or separate issues, and what a tracking is
   it("says what a tracking issue holds", () => {
     const holds = section(text, /What a tracking issue holds/);
     expect(holds).toContain("`agent:tracking`");
-    expect(holds).toMatch(/\*\*The progress list\*\*/);
+    expect(holds).toMatch(/\*\*While its rows are links, the progress list\*\*/);
     for (const stage of ["needs grilling", "needs slicing", "needs a brief", "ready", "building", "PR open", "merged"]) {
       expect(holds).toContain(`*${stage}*`);
     }
     expect(holds).toMatch(/last refreshed/);
     expect(holds).toMatch(/waits on[^.]*no link for,\s+such as a\s+release/);
     expect(holds).toMatch(/refresh keeps a wait no link records until it is\s+met/);
-    expect(holds).toMatch(/never sub-issues/);
+    // #1068: the label keeps a tracking issue from reading as a PRD, so its rows may be sub-issues.
+    expect(holds).toMatch(/\*\*A row may be a sub-issue\*\*/);
+    expect(holds).toMatch(/sub-issue list's order decides the rest/);
+    expect(holds).not.toMatch(/never sub-issues/);
     expect(holds).toMatch(/closes when its last row merges/);
   });
 

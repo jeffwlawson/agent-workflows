@@ -964,8 +964,15 @@ to be worked through, so a person or `conduct` can work through them. It is neve
 starts nothing. **Both implement workflows refuse an issue carrying it**: `agent:implement` on a
 tracking issue comments that it is a tracking issue, not buildable work, and to add
 `agent:implement` to the issues it lists instead, takes `agent:implement` off and adds
-`agent:blocked`. `implement-prd` refuses one the same way, since a tracking issue given sub-issues
-by mistake reaches it. A closed one gets the closed-issue refusal first, unblocked.
+`agent:blocked`. `implement-prd` refuses one the same way, since a tracking issue holding its rows
+as sub-issues reaches it. A closed one gets the closed-issue refusal first, unblocked.
+
+**A tracking issue can hold its rows as native sub-issues** (#1068), and GitHub then shows their
+progress. Its label is what makes that safe: a sub-issue of a tracking issue is built as its own
+shape says, a PRD among them included, where a sub-issue of any other parent is refused. Take the
+label off and the tracking issue reads as a PRD again; `implement-prd` then refuses it, naming the
+row that has sub-issues of its own, if any does. An issue has one parent, so to move a row into a
+PRD, remove it from the tracking issue first.
 
 `init` creates and recolours it, and the service's dispatcher converges it on every repository it
 serves; `doctor` demands none of it, since a repository with no tracking issue is not broken

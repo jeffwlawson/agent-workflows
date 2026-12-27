@@ -220,7 +220,8 @@ const preflight = async (parent: number, inputs: Inputs, io: Io): Promise<Ruling
       blocked: true,
     };
   }
-  // A tracking issue given sub-issues by mistake reaches this workflow too.
+  // A tracking issue may hold its rows as sub-issues, so it reaches this
+  // workflow too, and is no more buildable here than in `implement`.
   if (shape.labels.includes(TRACKING_LABEL)) {
     return {
       kind: "refuse",
@@ -229,9 +230,13 @@ const preflight = async (parent: number, inputs: Inputs, io: Io): Promise<Ruling
     };
   }
   // A nested PRD has two owners of one ordering, and neither can see the
-  // other's chain.
-  if (shape.parent !== undefined) {
-    const above = shape.parent;
+  // other's chain. A tracking issue owns no chain, so a PRD can be one of its
+  // rows (GLOSSARY.md, *Issue shape*).
+  const above = shape.parent;
+  if (
+    above !== undefined &&
+    !(await read(`the labels of #${above}, this PRD's parent`, () => github.issueShape(above))).labels.includes(TRACKING_LABEL)
+  ) {
     return {
       kind: "refuse",
       sentence: `This PRD is itself a sub-issue of #${above}. Remove it from #${above}, or move its sub-issues up to #${above}, then label the top-level issue.`,
@@ -254,6 +259,19 @@ const preflight = async (parent: number, inputs: Inputs, io: Io): Promise<Ruling
     throw new Error(
       `This PRD's sub-issue list came back with ${subIssues.length} of its ${shape.subIssues} sub-issues, so nothing was built. Add \`${IMPLEMENT_LABEL}\` again.`,
     );
+  }
+  // A sub-issue with sub-issues of its own is a PRD, so this is a tracking
+  // issue that lost its label: built as it stands, each row would be one flat
+  // slice, held to the wrong criteria.
+  for (const sub of subIssues) {
+    const nested = await read(`whether sub-issue #${sub.number} has sub-issues of its own`, () => github.issueShape(sub.number));
+    if (nested.subIssues > 0) {
+      return {
+        kind: "refuse",
+        sentence: `Sub-issue #${sub.number} has sub-issues of its own, and a PRD's sub-issues are its slices. If this is a tracking issue, add \`${TRACKING_LABEL}\` back to it; otherwise move #${sub.number}'s sub-issues up into this PRD, or remove #${sub.number} from it, then add \`${IMPLEMENT_LABEL}\` again.`,
+        blocked: true,
+      };
+    }
   }
   // Kept for `implement-prd:publish`, which writes its `Closes` lines from
   // the same snapshot every branch below rules on, in the shape the shell

@@ -254,7 +254,7 @@ describe("implement-prd:gate refuses a PRD it should not build", () => {
     expect(decided).toEqual({ proceed: "false" });
   });
 
-  /** #1030: a tracking issue given sub-issues by mistake reaches this workflow, so it refuses one too. */
+  /** #1030, #1068: a tracking issue holding its rows as sub-issues reaches this workflow, so it refuses one too. */
   it("refuses a tracking issue, blocked", async () => {
     github.issueLabels.set(PARENT, [IMPLEMENT_LABEL, TRACKING_LABEL]);
 
@@ -279,10 +279,61 @@ describe("implement-prd:gate refuses a PRD it should not build", () => {
 
   it("refuses a nested PRD, blocked, naming its parent", async () => {
     github.issues.set(PARENT, { ...github.issues.get(PARENT)!, parent: 9 });
+    github.issues.set(9, { subIssues: 1, blockedBy: [] });
 
     await run();
 
     refused("This PRD is itself a sub-issue of #9. Remove it from #9, or move its sub-issues up to #9, then label the top-level issue.", true);
+  });
+
+  /** #1068: a PRD can be a row of a tracking issue, so a parent labelled `agent:tracking` is no parent. */
+  it("builds a PRD that is a sub-issue of a tracking issue", async () => {
+    github.issues.set(PARENT, { ...github.issues.get(PARENT)!, parent: 9 });
+    github.issues.set(9, { subIssues: 1, blockedBy: [] });
+    github.issueLabels.set(9, [TRACKING_LABEL]);
+
+    await run();
+
+    expect(decided).toMatchObject({ proceed: "true", decision: "build", slice: { number: 172 } });
+    expect(reads.map((r) => [r.method, ...r.args]).slice(0, 2)).toEqual([
+      ["issueShape", PARENT],
+      ["issueShape", 9],
+    ]);
+  });
+
+  it("fails, naming the parent, where the parent's labels cannot be read", async () => {
+    github.issues.set(PARENT, { ...github.issues.get(PARENT)!, parent: 9 });
+
+    await expect(run()).rejects.toThrow("Couldn't read the labels of #9, this PRD's parent, so nothing was built.");
+    stoppedUndecided();
+  });
+
+  /**
+   * #1068: a tracking issue that lost its label reads as a PRD, and a row
+   * that is itself a PRD would be built as one flat slice.
+   */
+  it("refuses a PRD whose sub-issue has sub-issues of its own, blocked, naming it", async () => {
+    github.issues.set(173, { subIssues: 2, blockedBy: [] });
+
+    await run();
+
+    refused(
+      "Sub-issue #173 has sub-issues of its own, and a PRD's sub-issues are its slices. If this is a tracking issue, add `agent:tracking` back to it; otherwise move #173's sub-issues up into this PRD, or remove #173 from it, then add `agent:implement` again.",
+      true,
+    );
+  });
+
+  it("fails, naming the sub-issue, where a sub-issue's shape cannot be read", async () => {
+    const failing: GitHubReader = {
+      ...reader,
+      issueShape: async (number) => {
+        if (number === 173) throw new GitHubError("graphql: something");
+        return reader.issueShape(number);
+      },
+    };
+
+    await expect(run(INPUTS(), failing)).rejects.toThrow("Couldn't read whether sub-issue #173 has sub-issues of its own, so nothing was built.");
+    stoppedUndecided();
   });
 
   it("refuses more than 100 sub-issues, blocked, counting every one", async () => {
@@ -295,6 +346,7 @@ describe("implement-prd:gate refuses a PRD it should not build", () => {
 
   it("takes the label off and blocks even where the comment fails", async () => {
     github.issues.set(PARENT, { ...github.issues.get(PARENT)!, parent: 9 });
+    github.issues.set(9, { subIssues: 1, blockedBy: [] });
     github.fails = (write) => write.type === "comment";
 
     await run();
@@ -331,6 +383,9 @@ describe("implement-prd:gate finds the PRD branch and the PRD PR", () => {
     expect(reads.map((r) => r.method)).toEqual([
       "issueShape",
       "subIssues",
+      "issueShape",
+      "issueShape",
+      "issueShape",
       "branchesStarting",
       "blockedBy",
       "blockedBy",
@@ -357,14 +412,16 @@ describe("implement-prd:gate finds the PRD branch and the PRD PR", () => {
     await run();
 
     expect(decided).toMatchObject({ proceed: "true", allowProtected: allowed, slice: { number: 172 } });
-    expect(reads.filter((r) => r.method === "issueShape").map((r) => r.args[0])).toEqual(readsSlice ? [PARENT, 172] : [PARENT]);
+    expect(reads.filter((r) => r.method === "issueShape").map((r) => r.args[0])).toEqual([PARENT, 172, 173, 174, ...(readsSlice ? [172] : [])]);
   });
 
   it("fails, naming the slice, where the slice's labels cannot be read, before it decides", async () => {
+    let slicesRead = 0;
     const failing: GitHubReader = {
       ...reader,
+      // The first read of #172 is the nested-PRD guard's; the second, its labels.
       issueShape: async (number) => {
-        if (number === 172) throw new GitHubError("graphql: something");
+        if (number === 172 && ++slicesRead === 2) throw new GitHubError("graphql: something");
         return reader.issueShape(number);
       },
     };

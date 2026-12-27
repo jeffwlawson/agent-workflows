@@ -100,7 +100,7 @@ claims in primary sources at authoring time is what actually closed it before
 | Deterministic branch name `agent/issue-<n>-<slug>` | ✅ | ✅ | |
 | Refuses when a PR already targets the issue | ✅ | ✅ | |
 | Refuses a **closed** issue | ✅ | ✅ | added jeffwlawson/winget-manifest-lint#102. Must precede the PR check, which lists *open* PRs only — so a merged-and-closed issue otherwise looks untouched |
-| Refuses a **sub-issue** / PRD-shaped issue | ✅ | ✅ | added jeffwlawson/winget-manifest-lint#90, narrowed in jeffwlawson/winget-manifest-lint#92. One GraphQL query settles the shape; a sub-issue is refused outright — its parent drives it — while a PRD-shaped parent is now **deferred** to `agent-implement-prd` rather than refused. §2a says why a deferral has to touch nothing at all |
+| Refuses a **sub-issue** / PRD-shaped issue | ✅ | ✅ | added jeffwlawson/winget-manifest-lint#90, narrowed in jeffwlawson/winget-manifest-lint#92. One GraphQL query settles the shape; a sub-issue is refused outright — its parent drives it — unless the parent is a tracking issue (`agent:tracking`, #1068), while a PRD-shaped parent is now **deferred** to `agent-implement-prd` rather than refused. §2a says why a deferral has to touch nothing at all |
 | Refuses a `wayfinder:*` **planning artifact** | ❌ | ➕ | maps and decision tickets describe work rather than being it. CVM has no equivalent because its PRDs *are* issues on the tracker; ours are planned in a skill (§1) and land labelled |
 | Issue body passed in by the runner (agent never calls `gh`) | ✅ | ✅ | |
 | **Agent-authored PR title + body** (`write-pr.ts`) | ✅ | ✅ | since #218, and by the **review** rather than by `implement`: the opening run writes a fixed frame (`Closes #N`, a note on what the loop does, the run link) around a summary block, and every review that meets a push rewrites the block and the title, so a fix round that changes the approach changes the description too. The workflow writes both from the review's validated output; the agent writes neither. See §9.2 |
@@ -127,7 +127,8 @@ slice and dropped the slice PR — the trade below records why.
 | Feature | CVM | Ours | Note |
 |---|:--:|:--:|---|
 | Triggered by `agent:implement` on a parent issue | ✅ | ✅ | |
-| Refuses a **nested** PRD (a PRD that is itself a sub-issue) | ✅ | ✅ | two owners of one ordering, neither able to see the other's chain |
+| Refuses a **nested** PRD (a PRD that is itself a sub-issue) | ✅ | ✅ | two owners of one ordering, neither able to see the other's chain. Except under a parent labelled `agent:tracking` (#1068, ADR 0017): a tracking issue owns no chain, so a PRD can be one of its rows; `implement` makes the same exception for a plain issue |
+| Refuses a PRD whose sub-issue has **sub-issues of its own** | ❌ | ➕ | #1068. A tracking issue that lost its label reads as a PRD, and each row would be built as one flat slice, held to the wrong criteria. Names the sub-issue, and says to restore the label or flatten the hierarchy |
 | Refuses a **finished** PRD | ✅ | ✅ | and *without* `agent:blocked` — a finished PRD is a success state, and the label would be the stale one §10 warns about. CVM's test is "every sub-issue closed"; ours never reads which sub-issues are closed, since they stay open until the PRD PR merges. Finished is every sub-issue built and the PRD PR handed over: with more than one slice, the final review's request marked in its progress table; with one, marked ready. A PRD whose last slice is built and approved but not handed over is waiting on the finishing run rather than finished |
 | Refuses a `wayfinder:*` planning artifact | ❌ | ➕ | the same refusal `agent-implement` carries, for the map that has sub-issues and so reaches this workflow instead |
 | Refuses a parent with open `blocked_by` edges | ❌ | ➕ | #14, and the one place this workflow reads an edge — see the ordering note below. Being a coordinator exempts nothing, and the cost of running anyway is larger than the flat case's one wasted run: a single label lands every slice on one PRD branch, built on work that does not exist yet. **Last** of the refusals, after the finished one: a finished PRD can still carry an open edge, and read first it would collect the `agent:blocked` the row above withholds, on an issue no later run can clear it from |
@@ -930,7 +931,8 @@ expensive to rediscover.
   the only thing that schedules a slice, so hand-labelling one is a second scheduler with no view of
   the first — it would branch that slice off `main` while the chain accumulates onto
   `agent/prd-<n>-*`, giving one PRD two PRD PRs. `agent-implement` refuses any issue with a parent
-  (jeffwlawson/winget-manifest-lint#90), so today that attempt is caught rather than obeyed, but the
+  (jeffwlawson/winget-manifest-lint#90) other than a tracking issue (`agent:tracking`, #1068),
+  whose sub-issues are its rows and no PRD's slices, so today that attempt is caught rather than obeyed, but the
   refusal is a backstop and not the rule: the rule is that nothing labels a sub-issue in the first
   place.
 - **Creation order is execution order, and the edges are the record rather than the schedule.**

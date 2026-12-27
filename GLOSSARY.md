@@ -26,15 +26,15 @@ meaning, the words not to use for it, and the section that holds it in full.
 |---|---|---|---|
 | Agent loop | A labelled issue becomes a reviewed pull request with no human in the middle; the human decides the merge at the end. | | [What this is](#what-this-is) |
 | Trigger label | An `agent:*` label that starts a run; it stays on while its run works and comes off in the run's last step. | `agent:in-progress` (retired) | [Trigger labels](#trigger-labels-and-the-order-a-run-ends-in) |
-| Issue shape | What `agent:implement` partitions on: a parent with sub-issues goes to `implement-prd`, anything else to `implement`. | | [The PRD chain](#the-prd-chain) |
+| Issue shape | What `agent:implement` partitions on: a parent with sub-issues goes to `implement-prd`, anything else to `implement`; a parent labelled `agent:tracking` is no parent to either gate. | | [The PRD chain](#the-prd-chain) |
 | PRD branch, PRD PR | The one branch every slice of a PRD is built on, and the one pull request from it into the default branch. | a branch or a pull request per slice; a stack | [The PRD chain](#the-prd-chain) |
-| Tracking issue | An issue listing separately merged issues and PRDs in order, its rows linked and never sub-issues; marked `agent:tracking`, and refused by both implement gates. | "epic"; "map" (a `wayfinder:map`); "PRD" | [The PRD chain](#the-prd-chain) |
+| Tracking issue | An issue following separately merged issues and PRDs in order, its rows links in its body or its native sub-issues; marked `agent:tracking`, and refused by both implement gates. | "epic"; "map" (a `wayfinder:map`); "PRD" | [The PRD chain](#the-prd-chain) |
 | Queue | The ordered set of issues and PRDs to build; a tracking issue is where it is written down, and blocked-by links hold its order. | | [The PRD chain](#the-prd-chain) |
 | Readiness check | The check made before `agent:implement` goes on an issue: the first matching row gives one verdict and the next step to run ([docs/agents/readiness-check.md](./docs/agents/readiness-check.md)). | "gate" (a workflow's first job, such as `implement:gate`, which never looks for a brief) | [The PRD chain](#the-prd-chain) |
 | Slice range | A sub-issue's commits on the PRD branch, derived from `Agent-Slice` trailers in its first-parent log. | reading the next slice off which issues are closed | [The PRD chain](#the-prd-chain) |
 | Slice round | An ordinary review round on the PRD PR, scoped to one slice range and its sub-issue's criteria. | | [The PRD chain](#the-prd-chain) |
 | Finishing run, final review | The build run that finds every sub-issue built and runs no model; the full review of the PRD PR it asks for when more than one slice landed. | | [The PRD chain](#the-prd-chain) |
-| Progress list | The PRD PR body's table of each sub-issue's state, re-rendered from live state, which carries the final review's mark; and a tracking issue's list of its rows, each with its stage, what it waits on and its next step. | | [The PRD chain](#the-prd-chain), [the pull request body](#the-pull-request-body) |
+| Progress list | The PRD PR body's table of each sub-issue's state, re-rendered from live state, which carries the final review's mark; and a tracking issue's list of its rows while they are links, each with its stage, what it waits on and its next step. Rows held as sub-issues need none: GitHub shows their progress. | | [The PRD chain](#the-prd-chain), [the pull request body](#the-pull-request-body) |
 | Round header | The line opening every top-level review and fix comment, numbered off the pull request's own record. | | [Round headers](#round-headers) |
 | Advance, park | Review's `advance` job re-adds `agent:implement` to the parent when a slice round ends on an approval, and otherwise parks the chain with a comment naming the ways on. | | [The advance, and parking the chain](#the-advance-and-parking-the-chain) |
 | Fix-round budget | `AGENT_MAX_FIX_ROUNDS`, default 3: the automatic fix rounds a pull request (or one round of a PRD PR) may spend, counted from `agent-fix-round` statuses. | `auto-fix` (removed); a marker label | [The fix-round budget and the early stop](#the-fix-round-budget-and-the-early-stop) |
@@ -101,7 +101,12 @@ transition, near enough:
 ### The PRD chain
 
 `implement` and `implement-prd` share one label and partition on **issue shape**: a parent with
-sub-issues goes to the PRD chain, everything else to the single-issue run. The chain works one
+sub-issues goes to the PRD chain, everything else to the single-issue run. Both gates refuse an
+issue that is itself a sub-issue, since its parent owns its order, **unless the parent carries
+`agent:tracking`** (#1068, [ADR 0017](./docs/adr/0017-a-tracking-issue-can-hold-its-rows-as-sub-issues.md)):
+a tracking issue owns no chain, so its sub-issues are built as their own shape says, and a PRD can
+be one of its rows. `implement-prd` also refuses a PRD whose sub-issue has sub-issues of its own:
+that is a tracking issue that lost its label. The chain works one
 sub-issue per run, and waits for that sub-issue's review round to end on an approval before it
 builds the next; review's advance (below) re-adds the label that moves it on.
 
@@ -159,10 +164,11 @@ failure comments are the two that carry a link elsewhere, since no sub-issue hol
 run after an approval says on the slice's sub-issue which commit was approved and which criteria
 changed. No loop-written text puts an issue's title beside its `#N`: GitHub renders it already.
 
-A **tracking issue** is not a PRD (#1030). It lists several issues and PRDs in order, each merged
-separately with its own pull request, so a person or `conduct` can work through them; its rows are
-links in its body, never sub-issues, since sub-issues would make it a PRD and chain unrelated work
-onto one branch. It is never built itself: it carries the marker `agent:tracking`, and both
+A **tracking issue** is not a PRD (#1030). It follows several issues and PRDs in order, each merged
+separately with its own pull request, so a person or `conduct` can work through them. Its rows are
+links in its body or its native sub-issues (#1068); its label is what keeps sub-issues from making
+it a PRD (issue shape, above). With its rows as sub-issues, its body holds the goal and any rule the
+rows share, and no progress list: GitHub shows the sub-issues' progress. It is never built itself: it carries the marker `agent:tracking`, and both
 `implement:gate` and `implement-prd:gate` refuse an issue carrying it, blocked, beside the
 `wayfinder:*` refusal, saying to add `agent:implement` to the issues it lists instead.
 

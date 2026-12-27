@@ -71,7 +71,9 @@ built itself, and both implement gates refuse it
 - **The label `agent:tracking`.**
 - **Where the set is heading**: the outcome once every row has merged.
 - **Any rule the rows share**, such as an order they must merge in, or a check each one owes.
-- **The progress list**: one row per issue or PRD, in order, each with
+- **Its rows**, in order: each issue or PRD it follows, as a native sub-issue or as a link in its
+  body. Prefer sub-issues: GitHub shows their progress, and the list cannot drift from the rows.
+- **While its rows are links, the progress list**: one row per issue or PRD, in order, each with
   - its stage: *needs grilling*, *needs slicing*, *needs a brief*, *ready*, *building*, *PR open*
     or *merged* (the first four are the [readiness check](./readiness-check.md)'s verdicts);
   - what it waits on: an open blocker, a decision, or something GitHub has no link for, such as a
@@ -80,10 +82,12 @@ built itself, and both implement gates refuse it
 
   The list says when it was last refreshed.
 
-**Rows are links, never sub-issues.** Sub-issues would make the loop read the tracking issue as a
-PRD and build every row on one branch.
+**A row may be a sub-issue**, since the label keeps the loop from reading the tracking issue as a
+PRD ([issue shape](../../GLOSSARY.md#the-prd-chain)). An issue has one parent, so a row moving into
+a PRD is removed from the tracking issue first.
 
-**The blocked-by links hold the order**, and `implement` reads them. The progress list is only a
+**The blocked-by links hold the order**, and `implement` reads them. Where rows are sub-issues, the
+sub-issue list's order decides the rest; nothing reads that list, so reorder it by dragging. The progress list is only a
 view, rebuilt from the rows' labels, links and pull requests whenever it is refreshed; where the two
 disagree, the links are right and the list is stale. A refresh keeps a wait no link records until it is
 met, since nothing else holds it; the order between issues stays in the links.
@@ -141,7 +145,7 @@ whole chain. See [`triage-labels.md`](./triage-labels.md) for why that promotion
 hand, and for the two vocabularies it joins.
 
 Labelling a sub-issue `agent:implement` does not fork the chain — `agent-implement.yml` refuses any
-issue with a parent, and says to label the parent instead — but it is a refusal, not a plan. Don't
+issue with a parent other than a tracking issue, and says to label the parent instead — but it is a refusal, not a plan. Don't
 rely on it.
 
 No label marks a waiting issue either. Dependencies between top-level issues are native "blocked
@@ -235,7 +239,7 @@ What to check, in order of how expensive it is to get wrong:
    chain — the PRD finishes without it, and nothing reports a gap.
 3. Every slice after the first has the `blockedBy` edge the order implies.
 4. `labels` is `ready-for-agent` and nothing else.
-5. **The PRD's own `parent` is null.** The one item on this list that fails loudly rather than
+5. **The PRD's own `parent` is null**, or a tracking issue. The one item on this list that fails loudly rather than
    silently, which is why it is last — and the one that costs the most to fix afterwards. A PRD
    that is itself a sub-issue is refused by `agent-implement-prd` ("this PRD is itself a sub-issue
    of #N … Flatten the hierarchy") and deferred away by `agent-implement`, so `agent:implement`

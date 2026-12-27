@@ -179,7 +179,8 @@ gh label create "parked"          --color BFBFBF --description "Adopter-facing; 
 One label of the loop's own, documented here because a person or a skill adds it, as with the
 triage roles, rather than a run. It marks a **tracking issue**: one issue listing several
 separately merged issues and PRDs, in order, so a person or `conduct` can work through them. Its
-rows are links in its body, never sub-issues. A tracking issue is never built itself.
+rows are links in its body or its native sub-issues: the label keeps the loop from reading it as a
+PRD ([issue shape](../../GLOSSARY.md#the-prd-chain)). A tracking issue is never built itself.
 
 | Label | On | Added by | Means |
 | --- | --- | --- | --- |

@@ -47,7 +47,7 @@ It ends on one question: write this plan and build it, one task at a time, in th
 
 ## Write
 
-On the yes, take the lock (ledger.md), then write in this order:
+On the yes, log the session entry (ledger.md), then write in this order:
 
 1. **The briefs and their labels**: each as an *Agent Brief* comment, by [triage.md](triage.md)'s step 4; each follow-up batch as a new issue, by verify.md.
 2. **The PRDs.** Create the parent, top-level and `ready-for-agent`, with a body that tells one slice's implementer what the set is, why these issues go together in this order, and a link to each. Attach the existing issues as its sub-issues one at a time, in execution order: each attach appends, and the list is the order the chain builds in. They are attached, never recreated, so their briefs and history stay.

@@ -12,13 +12,34 @@ An **area** is a set of open issues worth ordering together: they change one par
    2. issues in it that block others;
    3. escapes logged against it in the ledger, where there is one (ledger.md);
    4. the tier an open `wayfinder:map` gives it.
-5. **Open with one verdict line**, then the top three to five areas, each with its issues and the evidence under each signal, linked:
+5. **Present numbered choices in priority order.** Open with a summary that names the three counts from step 2, says which looks highest-leverage, and invites the pick — a briefing, not a command. Then four groups, each with a heading, in this fixed order:
 
-   > 3 tasks ready to build, 1 tracking issue in progress (#940, 2 of 4 rows merged), 8 follow-up issues not yet checked. Which do I take: the ready work, #940, the follow-ups, or one of the areas below?
+   1. **Continue in-progress work** — tracking issues with rows still open. Finish before starting.
+   2. **Build something ready** — each task on its own numbered line.
+   3. **Sweep follow-ups** — the count and what checking them does.
+   4. **Dig into a backlog area** — the top three to five areas from step 4, each with its issues and the evidence under each signal, linked. Say how many open issues fell in no area shown.
 
-   Give no score: the maintainer picks, and the evidence is what they pick on. Say how many open issues fell in no area shown.
+   Number every actionable choice flat across all groups (1, 2, 3 …) so the maintainer can answer with one number. Omit a group that has nothing in it. Give no score: the evidence is what they pick on.
 
-Done when the verdict line and the areas are sent. Write nothing, and wait for the pick; the pick is the seed.
+   > The board has 3 tasks ready to build, 1 tracking issue still in progress (#940, 2 of 4 merged), and 8 follow-up issues unchecked. #940 is closest to done but its remaining rows need triage, so a ready task might be a better use of this session. Here's what's available.
+   >
+   > ### 1. Continue in-progress work
+   > **#940** — tracking issue, 2 of 4 merged. …
+   >
+   > ### 2–4. Build something ready
+   > 2. **#956** (bug) — …
+   > 3. **#952** (bug) — …
+   > 4. **#643** (enhancement) — …
+   >
+   > ### 5. Sweep follow-ups
+   > **8 follow-up issues** — created by loop runs, not yet triaged or dismissed.
+   >
+   > ### 6–8. Dig into a backlog area
+   > 6. **Loop mechanics** — …
+   > 7. **Service & deploy** — …
+   > 8. **Prompts** — …
+
+Done when the summary and the groups are sent. Write nothing, and wait for the pick; the pick is the seed.
 
 ## An area named: gather its members
 

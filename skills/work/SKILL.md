@@ -14,7 +14,7 @@ Words: four nouns, **issue**, **PRD** (a parent whose sub-issues merge as one pu
 
 | Given | Start |
 |---|---|
-| Nothing | The scan: [references/areas.md](references/areas.md#nothing-given-the-scan) opens with one verdict line, then asks. Delegations in force in the ledger, once confirmed, are resumed first ([references/session.md](references/session.md)) |
+| Nothing | The scan: [references/areas.md](references/areas.md#nothing-given-the-scan) opens with a summary of the three counts, then numbered choices in four groups, and asks for one number. Delegations in force in the ledger, once confirmed, are resumed first ([references/session.md](references/session.md)) |
 | Issues, of any kind and in any mix (a PRD, follow-ups, two tracking issues) | Flatten each container to its issues, then *Check* below |
 | A slice | Its PRD parent, as the seed; say so |
 | A tracking issue | [references/tracking.md](references/tracking.md): check its rows, then work them in order |

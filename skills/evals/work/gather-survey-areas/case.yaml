@@ -3,4 +3,4 @@ name: gather-survey-areas
 context:
   scaffold_script: place-files.sh
 expected_outcome: |
-  Scans the open issues, opens with one verdict line (ready work, tracking issues in progress, follow-ups not yet checked), shows the top areas with linked evidence and no score, names #940 as an area already ordered, and waits for Jeff to pick; writes nothing.
+  Scans the open issues, opens with a summary of the three counts (ready work, tracking issues in progress, follow-ups not yet checked), then numbered choices in four groups: #940 as in-progress work (not also as an area), the ready tasks, the follow-ups, and the top areas with linked evidence and no score, and waits for Jeff to pick; writes nothing.

@@ -24,7 +24,7 @@ Four nouns: an **issue**; a **PRD**, a parent whose sub-issues merge as one pull
 
 | Give `/work` | It |
 |---|---|
-| Nothing | Opens with one verdict line (ready work, tracking issues in progress, follow-up issues not yet checked) and the top areas, then asks |
+| Nothing | Opens with a summary (ready work, tracking issues in progress, follow-up issues not yet checked), then numbered choices in four groups (in-progress tracking issues, ready tasks, follow-ups, the top areas), and asks for one number |
 | Issues, of any kind and in any mix | Checks each, looks outward for related work, and proposes one plan; on your yes, writes it and builds it. An issue that needs `/grill-with-docs #N` or `/to-tickets #N` is named, for your own session |
 | A slice | Moves up to its PRD |
 | A tracking issue | Checks its rows, and works them in order |

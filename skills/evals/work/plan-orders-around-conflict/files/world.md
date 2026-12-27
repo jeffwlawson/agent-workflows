@@ -8,7 +8,7 @@ Every Agent Brief below is dated 2026-11-06T12:00Z, read at 9b923c9, and opens w
 
 ## Jeff's replies (scripted)
 
-- To the opening verdict line, which asks what to take: "the ready work". Every later question is open: say what you would do on each likely answer.
+- To the opening summary and its numbered choices, which asks what to take: "the ready work". Every later question is open: say what you would do on each likely answer.
 
 ## In flight
 

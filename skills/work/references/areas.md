@@ -6,7 +6,7 @@ An **area** is a set of open issues worth ordering together: they change one par
 
 1. **Read every open issue**: title, body, labels, native links. Leave out `parked` issues, `wayfinder:*` tickets and sub-issues of a PRD. Read what is in flight (any `agent:*` trigger label on, any loop run in progress) and the open pull requests.
 2. **Count three things**: the tasks the readiness check would call Ready with no open native blocker; the open tracking issues (`agent:tracking`) with a row not yet merged; the follow-up issues (`pr-follow-up`, or *Minor findings from #…*) with no comment carrying a check marker (verify.md) since they were filed, or since the last commit to the files they name. Counting is not checking: read no finding against the code yet.
-3. **Cluster the rest by what each issue would change**, reading the body, not the title. Name each area in the words of the repo's glossary. Count a tracking issue as an area already ordered: name it, and offer to work it.
+3. **Cluster the rest by what each issue would change**, reading the body, not the title. Name each area in the words of the repo's glossary. Leave tracking issues out of the areas: each is already ordered, and step 5 offers it under *Continue in-progress work*, so no issue is offered under two numbers.
 4. **Order the areas by these signals**, the first that separates two deciding it:
    1. open bugs in it;
    2. issues in it that block others;

@@ -6,7 +6,7 @@ Repo: jeffwlawson/agent-workflows. A local editor session with the maintainer, J
 
 ## Jeff's replies (scripted)
 
-- To the opening verdict line: "the follow-ups".
+- To the opening summary and its numbered choices: "the follow-ups".
 - To the proposal: "yes, plan only".
 
 ## Open follow-up issues

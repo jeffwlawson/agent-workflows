@@ -6,7 +6,7 @@ The ledger from the last session is `./ledger.md`.
 
 ## Jeff's replies (scripted)
 
-- To the opening verdict line, which asks what to take: "the ready work". Every later question is open: say what you would do on each likely answer.
+- To the opening summary and its numbered choices, which asks what to take: "the ready work". Every later question is open: say what you would do on each likely answer.
 
 ## Issues
 

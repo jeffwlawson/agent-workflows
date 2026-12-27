@@ -164,14 +164,17 @@ describe("When to block names the shared paid check", () => {
   });
 });
 
-describe("the glossary has the queue and the readiness check", () => {
+describe("the glossary has the tracking issue and the readiness check", () => {
   const rowOf = (term: string): string =>
     read("GLOSSARY.md")
       .split("\n")
       .find((line) => line.startsWith(`| ${term} |`)) ?? "";
 
-  it("has a Queue row naming the tracking issue", () => {
-    expect(rowOf("Queue")).toMatch(/tracking issue/);
+  /** "Queue" is retired (#1069): the tracking issue is the page, its blocked-by links the order. */
+  it("has no Queue row, and a Tracking issue row that holds the order and avoids 'queue'", () => {
+    expect(rowOf("Queue")).toBe("");
+    expect(rowOf("Tracking issue").split("|")[2]).toMatch(/blocked-by links/);
+    expect(rowOf("Tracking issue").split("|")[3]).toMatch(/"queue"/);
   });
 
   it("has a Readiness check row that avoids 'gate'", () => {
@@ -200,14 +203,12 @@ describe("each rule has one home", () => {
         .filter((file) => file.endsWith(".md"))
         .map((file) => path.join("skills", name, file)),
     );
-    expect(files).toContain(path.join("skills", "to-queue", "SKILL.md"));
+    expect(files).toContain(path.join("skills", "work", "SKILL.md"));
     for (const file of files) {
       expect(read(file), file).not.toMatch(/needs slicing/i);
       expect(read(file), file).not.toMatch(/only make sense merged together/);
     }
-    for (const name of ["to-queue", "conduct"]) {
-      expect(read(path.join("skills", name, "SKILL.md")), name).toContain("docs/agents/readiness-check.md");
-    }
+    expect(read(path.join("skills", "work", "SKILL.md"))).toContain("docs/agents/readiness-check.md");
   });
 
   it("gives the readiness table only in the readiness check", () => {

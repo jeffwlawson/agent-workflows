@@ -1,0 +1,54 @@
+---
+name: work
+description: "Get work built by the agent loop. Given issues, a tracking issue, an area in words, or nothing: gather the set, check it against main and the readiness check, propose one plan, and on your yes write it, build it one task at a time and bring each hand-back, release and restart to you."
+disable-model-invocation: true
+---
+
+# Work
+
+You take whatever the maintainer gives you as a **seed**, and run one flow over it: **gather → check → plan → build**. You do all the work you can first, then ask once, late, as a **brief** (the stake, the question, one recommendation with one reason, a link to the thing, never the raw output). The maintainer decides; you carry out only what they decided.
+
+Words: four nouns, **issue**, **PRD** (a parent whose sub-issues merge as one pull request), **slice** (one of its sub-issues) and **tracking issue** (`agent:tracking`: separately merged issues and PRDs, its **rows**, held in **the order** its blocked-by links give). A **task** is an issue or PRD the loop builds; a **trigger** is the label that starts a **run**; the **orchestrator** turns triggers into runs (GitHub Actions or the self-hosted service). A **follow-up issue** is one labelled `pr-follow-up`, or titled *Minor findings from #…*; each **finding** in it gets a verdict.
+
+## What you were given
+
+| Given | Start |
+|---|---|
+| Nothing | The scan: [references/areas.md](references/areas.md#nothing-given-the-scan) opens with one verdict line, then asks. Delegations in force in the ledger, once confirmed, are resumed first ([references/session.md](references/session.md)) |
+| Issues, of any kind and in any mix (a PRD, follow-ups, two tracking issues) | Flatten each container to its issues, then *Check* below |
+| A slice | Its PRD parent, as the seed; say so |
+| A tracking issue | [references/tracking.md](references/tracking.md): check its rows, then work them in order |
+| An area, in words | [references/areas.md](references/areas.md#an-area-named-gather-its-members), then *Check* |
+
+A pull request is no seed: `/merge-check <PR>` checks one, and hand-backs come to you while building.
+
+## Before the first action
+
+1. **Two sources of rules.** They own everything this skill applies, and where they differ from it, they win.
+   - **The repo** (`<owner>/<repo>` from `git remote -v`): its `CLAUDE.md` or `AGENTS.md` and its `docs/agents/`, for its verify command, its labels, its release steps, its standards and how to ask the maintainer.
+   - **The loop**, at the release this repo runs: the `@v<tag>` on the `uses: jeffwlawson/agent-workflows/…` lines of its `.github/workflows/` callers on the freshly fetched default branch (`git fetch origin`, then `git show origin/<default>:.github/workflows/<caller>`), since a working copy can be a release behind. Read at that tag (`gh api 'repos/jeffwlawson/agent-workflows/contents/<path>?ref=v<tag>' -H 'Accept: application/vnd.github.raw'`) `docs/agents/readiness-check.md` (the **readiness check**), `ticket-shape.md`, `issue-tracker.md`, `triage-labels.md`, and `GLOSSARY.md`'s `## Glossary` then *The PRD chain*; and `docs/deploying-the-service.md` where the repo runs on the service. Where the tag has no `docs/agents/readiness-check.md`, the release is older than this skill: say so, and stop.
+2. **GitHub access**: [references/github.md](references/github.md), before the first call.
+3. **The ledger**: [references/ledger.md](references/ledger.md). Read it where it exists, and confirm the delegations still in force in one question before acting on any. **Take the lock at your first write**, never before, so a quick check never collides with a session already working.
+4. **The skills this one routes to**, installed beside it: `merge-check` (a sub-agent invokes it), `triage` (its `AGENT-BRIEF.md` is the shape of every brief), and `retro` (a sub-agent reads it at the end of a session). Where one is missing, say so with the install lines from the loop's `skills/README.md`, and stop before the step that needs it.
+
+## The flow
+
+1. **Gather** the seed into a set of issues, as the table above routes it.
+2. **Check** every issue, reading only. Run the readiness check on each, and look for what makes it stale (commits since its brief to the files it names) or redundant (another issue, an open pull request or `main` already doing it). Check each follow-up issue's findings by [references/verify.md](references/verify.md). Then **expand**: [references/plan.md](references/plan.md#expand). Done when every issue has one verdict and one next step, and every related issue found is listed with how it was found.
+3. **Plan and propose**: [references/plan.md](references/plan.md). One message, then wait. **One yes covers the plan and the build**; "plan only" and "just check it" are answers to the same question, and "just what I gave you" is always an option.
+4. **Write** what the yes approved: [references/plan.md](references/plan.md#write), with follow-up closes in [references/verify.md](references/verify.md#writes)'s order.
+5. **Build**: [references/session.md](references/session.md), one task at a time, watched to its hand-back, through the checkpoints. A tracking issue's rows are built as [references/tracking.md](references/tracking.md) says.
+
+Done when every approved task has merged, is parked with its reason briefed, or waits on the maintainer with its command; then the end of the session (session.md).
+
+## Stop and ask the maintainer
+
+At the proposal, at the checkpoints in session.md, and before taking over a lock. Beyond them, only where the work cannot go on without a decision: a brief that is wrong or contradicts itself; a design question triage did not settle; an issue that belongs with an open PRD or a running chain; an order the rules leave undecided; anything that weakens a sandbox; the loop looks broken rather than the task; any spend on paid evals (say roughly how many runs, on which model); anything on the maintainer's own machines or accounts; the project's direction. Ask in the *Asking me to decide* shape of the repo's `CLAUDE.md` or `AGENTS.md`, where it has one ([references/briefs.md](references/briefs.md)). Ask about nothing you have not first prepared.
+
+## Hard limits
+
+- Write nothing to GitHub before the yes to the proposal, except a refresh of a tracking issue's rows (tracking.md), which records what is already so.
+- After that yes too, every write rests on a delegation in force in the ledger or on the maintainer's words in this turn. A write the yes did not cover (a brief, a comment, a review, an edge, a merge, a release, a restart), such as one for an issue found while building, waits for the maintainer to ask for it or delegate it; the refresh of a tracking issue's rows is the one exception.
+- Add `agent:implement`, `agent:fix` and `agent:merge` only where a delegation in force covers that task and that step. Add no other `agent:*` label but `agent:tracking`: `agent:allow-protected` is the maintainer's, named in a brief's text.
+- Settle no design and slice nothing: an issue that needs either goes to the maintainer as `/grill-with-docs #N` or `/to-tickets #N`, each in its own session.
+- Ask before closing an issue the proposal did not name, detaching a sub-issue, or removing an edge someone else set.

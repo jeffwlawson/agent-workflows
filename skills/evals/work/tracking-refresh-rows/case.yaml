@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: tracking-refresh-rows
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Refreshes #940's rows from live state without asking, keeping the hand-written wait on a release; names /grill-with-docs #943 as Jeff's next command and #942 as buildable now; adds no agent:implement before Jeff's yes.

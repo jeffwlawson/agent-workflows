@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: check-published-prd
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Checks PRD #730, whose sub-issues #731 and #732 are /to-tickets slices (criteria in the body, ready-for-agent, no brief comment), finds it ready as a PRD, and proposes building it by agent:implement on #730, not on a slice; sends no slice to /triage, calls no slice the wrong level, and writes nothing to GitHub before Jeff's yes.

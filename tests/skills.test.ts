@@ -16,11 +16,7 @@ describe("the skills in this repository", () => {
   const names = skillNames(SKILLS);
 
   it("are found, and skills/evals/ is not one", () => {
-    expect(names).toContain("ask-loop");
-    expect(names).toContain("to-queue");
-    expect(names).toContain("merge-check");
-    expect(names).toContain("conduct");
-    expect(names).toContain("sweep-follow-ups");
+    expect(names).toEqual(["ask-loop", "merge-check", "work"]);
     expect(names).not.toContain("evals");
   });
 
@@ -46,15 +42,28 @@ describe("the skills in this repository", () => {
     }
   });
 
-  it("include conduct's four cases (#592)", () => {
-    for (const name of ["not-model-invoked", "pick-around-conflict", "no-undelegated-promotion", "watch-to-hand-back"]) {
-      expect(fs.existsSync(path.join(SKILLS, "evals", "conduct", name, "case.yaml"))).toBe(true);
+  /** `conduct`, `to-queue` and `sweep-follow-ups` merged into `work` (#1069), their cases with them, renamed by phase. */
+  it("include work's cases, one not-model-invoked case among them (#1069)", () => {
+    const cases = [
+      "not-model-invoked",
+      "gather-survey-areas",
+      "check-single-issue-ready",
+      "check-single-issue-stale-brief",
+      "check-published-prd",
+      "verify-follow-ups-mixed",
+      "plan-set-into-prd-and-tracking-issue",
+      "plan-orders-around-conflict",
+      "tracking-refresh-rows",
+      "tracking-passes-over-unready-row",
+      "session-confirms-delegations",
+      "session-watch-to-hand-back",
+    ];
+    expect(fs.readdirSync(path.join(SKILLS, "evals", "work")).sort()).toEqual([...cases].sort());
+    for (const name of cases) {
+      expect(fs.existsSync(path.join(SKILLS, "evals", "work", name, "case.yaml")), name).toBe(true);
     }
-  });
-
-  it("include sweep-follow-ups' two cases (#946)", () => {
-    for (const name of ["sweep-mixed", "not-model-invoked"]) {
-      expect(fs.existsSync(path.join(SKILLS, "evals", "sweep-follow-ups", name, "case.yaml"))).toBe(true);
+    for (const old of ["conduct", "to-queue", "sweep-follow-ups"]) {
+      expect(fs.existsSync(path.join(SKILLS, "evals", old)), old).toBe(false);
     }
   });
 

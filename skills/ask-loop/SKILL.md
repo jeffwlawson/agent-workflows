@@ -20,7 +20,7 @@ The maintainer says where they are. You answer with the next command to type and
 3. **Translate** each step the table below names. Every other step stays as `ask-matt` gives it.
 4. **Reply, and end the turn there.** First the one command to type now; then what follows, in order, each step with what tells them it is time for it. Close with: "If Claude says one of these isn't installed, type it anyway: skills only you can start are left out of the list it sees."
 
-Work from what they told you. An issue's state, and whether it is ready, is `/to-queue #N`'s to find out: name that command in place of a verdict. Every command and label in the reply is theirs to type or add.
+Work from what they told you. An issue's state, and whether it is ready, is `/work #N`'s to find out: name that command in place of a verdict. Every command and label in the reply is theirs to type or add.
 
 ## The translation
 
@@ -30,11 +30,11 @@ Work from what they told you. An issue's state, and whether it is ready, is `/to
 | `/implement-spec`, or `/implement` on each ticket of a spec | `agent:implement` on the PRD parent `/to-tickets` published, and on no ticket under it: the loop builds them in order, into one pull request |
 | `/code-review` on a pull request the loop handed back | `/merge-check <PR>`, then the merge |
 | `/diagnosing-bugs` | The same skill, with the fix made in that session, which holds the test that reproduces the bug. Then a pull request, `agent:review` on it, and `/merge-check <PR>` before the merge |
-| One existing issue: is it ready, what does it need? | `/to-queue #N` |
-| Several existing issues, or a pile of them | `/to-queue`, with the issues (`#A #B`), an area in words, or nothing |
-| A tracking issue | `/to-queue #T` to see what is next; `/conduct #T` to work it |
-| Driving the loop: queueing, watching, hand-backs, releases | `/conduct` |
-| Follow-up issues piling up (`pr-follow-up`, *Minor findings from #…*) | `/sweep-follow-ups` |
+| One existing issue: is it ready, what does it need? | `/work #N`; it checks the issue and asks before it writes or builds anything |
+| Several existing issues, or a pile of them | `/work`, with the issues (`#A #B`), an area in words, or nothing |
+| A tracking issue | `/work #T`: it checks the rows, says what is next, and works them in order on a yes |
+| Driving the loop: building, watching, hand-backs, releases | `/work` |
+| Follow-up issues piling up (`pr-follow-up`, *Minor findings from #…*) | `/work`, with the follow-up issues or nothing: it checks every finding against `main` |
 
 The loop builds test-first, reviews, fixes and writes the pull request itself, so a route through `agent:implement` leaves out `/tdd`, `/code-review` and `/pr`.
 

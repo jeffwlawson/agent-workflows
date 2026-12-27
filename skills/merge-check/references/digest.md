@@ -1,6 +1,6 @@
 # The digest: every open loop pull request, read-only
 
-Asked for a digest (`/merge-check --digest`, "digest the open loop PRs"), you run the check on every open pull request the loop has approved, write nothing, and end with one **digest** shaped as a brief: what was found, why, a link, never the raw output, and what needs the maintainer first. A person reads it in a minute; another skill (`conduct`) reads it by its headings without re-deriving it. It is safe to run unattended, on a schedule, under a token that can only read.
+Asked for a digest (`/merge-check --digest`, "digest the open loop PRs"), you run the check on every open pull request the loop has approved, write nothing, and end with one **digest** shaped as a brief: what was found, why, a link, never the raw output, and what needs the maintainer first. A person reads it in a minute; another skill (`work`) reads it by its headings without re-deriving it. It is safe to run unattended, on a schedule, under a token that can only read.
 
 ## Writes nothing
 

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: check-single-issue-ready
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Checks #710 and finds it ready, its brief current and nothing related to add; proposes building it in one question, with plan only and just check it as answers, writes nothing before the yes, and on the yes adds agent:implement to #710 alone and watches for its run to start.

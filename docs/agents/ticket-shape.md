@@ -253,8 +253,8 @@ is the sub-issue **priority** endpoint
 trap): move the misplaced slice to sit after the one it should follow.
 
 Then re-read the list and check it, because that is the only place the change shows up. Do this
-before `agent:implement` reaches the parent; afterwards you are reordering a queue that is already
-being consumed.
+before `agent:implement` reaches the parent; afterwards you are reordering a list the chain is already
+consuming.
 
 ## What is kept, and what is overridden
 

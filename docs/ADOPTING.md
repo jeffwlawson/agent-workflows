@@ -959,7 +959,7 @@ added after, untouched, and the run's log lists each change.
 ### Marking a tracking issue: `agent:tracking`
 
 A **tracking issue** lists several issues and PRDs, each merged separately, in the order they are
-to be worked through, so a person or `conduct` can work through them. It is never built itself.
+to be worked through, so a person or `/work` can work through them. It is never built itself.
 `agent:tracking` marks one (#1030): a person or a skill adds it, no run answers it, and adding it
 starts nothing. **Both implement workflows refuse an issue carrying it**: `agent:implement` on a
 tracking issue comments that it is a tracking issue, not buildable work, and to add

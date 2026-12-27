@@ -28,8 +28,7 @@ meaning, the words not to use for it, and the section that holds it in full.
 | Trigger label | An `agent:*` label that starts a run; it stays on while its run works and comes off in the run's last step. | `agent:in-progress` (retired) | [Trigger labels](#trigger-labels-and-the-order-a-run-ends-in) |
 | Issue shape | What `agent:implement` partitions on: a parent with sub-issues goes to `implement-prd`, anything else to `implement`; a parent labelled `agent:tracking` is no parent to either gate. | | [The PRD chain](#the-prd-chain) |
 | PRD branch, PRD PR | The one branch every slice of a PRD is built on, and the one pull request from it into the default branch. | a branch or a pull request per slice; a stack | [The PRD chain](#the-prd-chain) |
-| Tracking issue | An issue following separately merged issues and PRDs in order, its rows links in its body or its native sub-issues; marked `agent:tracking`, and refused by both implement gates. | "epic"; "map" (a `wayfinder:map`); "PRD" | [The PRD chain](#the-prd-chain) |
-| Queue | The ordered set of issues and PRDs to build; a tracking issue is where it is written down, and blocked-by links hold its order. | | [The PRD chain](#the-prd-chain) |
+| Tracking issue | An issue following separately merged issues and PRDs, its **rows**: links in its body or its native sub-issues, in **the order** their blocked-by links hold; marked `agent:tracking`, and refused by both implement gates. | "queue" (retired: the tracking issue is the page, its blocked-by links the order); "epic"; "map" (a `wayfinder:map`); "PRD" | [The PRD chain](#the-prd-chain) |
 | Readiness check | The check made before `agent:implement` goes on an issue: the first matching row gives one verdict and the next step to run ([docs/agents/readiness-check.md](./docs/agents/readiness-check.md)). | "gate" (a workflow's first job, such as `implement:gate`, which never looks for a brief) | [The PRD chain](#the-prd-chain) |
 | Slice range | A sub-issue's commits on the PRD branch, derived from `Agent-Slice` trailers in its first-parent log. | reading the next slice off which issues are closed | [The PRD chain](#the-prd-chain) |
 | Slice round | An ordinary review round on the PRD PR, scoped to one slice range and its sub-issue's criteria. | | [The PRD chain](#the-prd-chain) |
@@ -165,16 +164,17 @@ run after an approval says on the slice's sub-issue which commit was approved an
 changed. No loop-written text puts an issue's title beside its `#N`: GitHub renders it already.
 
 A **tracking issue** is not a PRD (#1030). It follows several issues and PRDs in order, each merged
-separately with its own pull request, so a person or `conduct` can work through them. Its rows are
+separately with its own pull request, so a person or `/work` can work through them. Its rows are
 links in its body or its native sub-issues (#1068); its label is what keeps sub-issues from making
 it a PRD (issue shape, above). With its rows as sub-issues, its body holds the goal and any rule the
 rows share, and no progress list: GitHub shows the sub-issues' progress. It is never built itself: it carries the marker `agent:tracking`, and both
 `implement:gate` and `implement-prd:gate` refuse an issue carrying it, blocked, beside the
 `wayfinder:*` refusal, saying to add `agent:implement` to the issues it lists instead.
 
-The issues and PRDs waiting to be built, in order, are the **queue**; a tracking issue writes it
-down, and its blocked-by links hold the order. Whether a set is one PRD or separate issues, and what
-a tracking issue holds, is [`ticket-shape.md`](./docs/agents/ticket-shape.md#when-a-set-is-a-prd);
+The issues and PRDs waiting to be built are a tracking issue's **rows**, and its blocked-by links
+hold **the order**; "queue" names nothing you can open, and is retired (#1069). Whether a set is
+one PRD or separate issues, and what a tracking issue holds, is
+[`ticket-shape.md`](./docs/agents/ticket-shape.md#when-a-set-is-a-prd);
 the check each issue passes before `agent:implement` goes on is the **readiness check**
 ([`readiness-check.md`](./docs/agents/readiness-check.md)), not a workflow's gate.
 

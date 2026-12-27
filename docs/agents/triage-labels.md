@@ -178,7 +178,7 @@ gh label create "parked"          --color BFBFBF --description "Adopter-facing; 
 
 One label of the loop's own, documented here because a person or a skill adds it, as with the
 triage roles, rather than a run. It marks a **tracking issue**: one issue listing several
-separately merged issues and PRDs, in order, so a person or `conduct` can work through them. Its
+separately merged issues and PRDs, in order, so a person or `/work` can work through them. Its
 rows are links in its body or its native sub-issues: the label keeps the loop from reading it as a
 PRD ([issue shape](../../GLOSSARY.md#the-prd-chain)). A tracking issue is never built itself.
 
@@ -244,7 +244,7 @@ comment posted before closing (`--body "Produced top-level issues; no PRD"`).
 Closing is bookkeeping, not disposal. **A map and its tickets are never implementable at any point
 in their lives** — that is what the refusal above is about, and it holds whether they are open or
 closed. They remain the record of why the PRD, or each standalone issue, says what it says,
-reachable from that issue's body link and from GitHub's own back-reference on the map. They are not a queue that eventually drains into
+reachable from that issue's body link and from GitHub's own back-reference on the map. They are not a backlog that eventually drains into
 the loop.
 
 Child tickets close earlier and one at a time, as they are answered:

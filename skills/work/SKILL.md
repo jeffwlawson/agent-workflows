@@ -48,6 +48,7 @@ At the proposal, at the checkpoints in session.md, and before taking over a lock
 ## Hard limits
 
 - Write nothing to GitHub before the yes to the proposal, except a refresh of a tracking issue's rows (tracking.md), which records what is already so.
+- After that yes too, every write rests on a delegation in force in the ledger or on the maintainer's words in this turn. A write the yes did not cover (a brief, a comment, a review, an edge, a merge, a release, a restart), such as one for an issue found while building, waits for the maintainer to ask for it or delegate it; the refresh of a tracking issue's rows is the one exception.
 - Add `agent:implement`, `agent:fix` and `agent:merge` only where a delegation in force covers that task and that step. Add no other `agent:*` label but `agent:tracking`: `agent:allow-protected` is the maintainer's, named in a brief's text.
 - Settle no design and slice nothing: an issue that needs either goes to the maintainer as `/grill-with-docs #N` or `/to-tickets #N`, each in its own session.
 - Ask before closing an issue the proposal did not name, detaching a sub-issue, or removing an edge someone else set.

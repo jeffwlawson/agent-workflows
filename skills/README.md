@@ -37,9 +37,9 @@ A pull request is no seed: `/merge-check <PR>` checks one. "Plan only" and "just
 
 | Who | Labels |
 |---|---|
-| You | `agent:implement`, `agent:fix`, `agent:merge`, and rarely `agent:allow-protected` (`/work` adds the first three only on your yes) |
+| You | `agent:implement`, `agent:fix`, `agent:merge`, `agent:review` on a pull request you opened or after a step only you can take, `agent:setup-check` to check a repository's setup on the service, and rarely `agent:allow-protected` (`/work` adds the first three only on your yes) |
 | The skills | The triage labels (`needs-triage`, `ready-for-agent`, the categories, `wontfix`) and `agent:tracking` |
-| The loop | The rest: `agent:review`, `agent:blocked`, `agent:update-branch` on an armed merge, and the labels its runs add and remove |
+| The loop | The rest: `agent:review` on a pull request it opens, `agent:blocked`, `agent:update-branch` on an armed merge, and the labels its runs add and remove |
 
 ## Install
 

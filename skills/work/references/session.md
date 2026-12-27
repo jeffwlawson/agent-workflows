@@ -65,6 +65,6 @@ At a natural boundary (a release cut, the batch merged, or the context filling):
 
 1. **The digest**: merge-check's digest, read as it is, *Needs you* first ([briefs.md](briefs.md#the-digest)).
 2. **The retro**: `retro`, in a fresh sub-agent, over this session, with the ledger's escapes as its first sources ([briefs.md](briefs.md#the-retro) has its brief). Bring back what it proposes as one brief, with a drafted friction-log entry where the repo keeps one. Change nothing unasked.
-3. **The handoff**: [ledger.md](ledger.md#handoff). Handing off ends this session: take no further action after it.
+3. **The handoff**: [ledger.md](ledger.md#handoff): the entries in force, the watchers stopped, the lock released, and a handoff file only where the next session is another person's or the maintainer asks for one. Handing off ends this session: take no further action after it.
 
-Done when the handoff is written and the lock released.
+Done when the lock is released.

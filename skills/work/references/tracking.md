@@ -11,7 +11,7 @@ Derive each row's state from live data, never from the list: its labels, its blo
 
 ## Check, then refresh
 
-Run *Check* (SKILL.md) over the rows, and expand from them as plan.md says. Then, for rows held as links, **refresh the list**: the one write that needs no yes, since it records what is already so. Take the lock first (ledger.md).
+Run *Check* (SKILL.md) over the rows, and expand from them as plan.md says. Then, for rows held as links, **refresh the list**: the one write that needs no yes, since it records what is already so. Log the session entry first (ledger.md).
 
 - Replace only the list and its refreshed time. Read the body again just before writing, and keep everything else in it.
 - An issue that `/to-tickets` made a PRD of is replaced by that PRD, in the same place.

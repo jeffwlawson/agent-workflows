@@ -61,11 +61,9 @@ A parked task, when its way on is the maintainer's: the loop's reason quoted, th
 >
 > Both machines: v0.9.19 (from the deployment's check at 18:02Z). `--now` would drop #816's review mid-run; its label stays, so the start scan runs it again from the beginning.
 
-## The lock, and the delegations in force
+## The delegations in force
 
-> **Whether two sessions work this repo at once.** Another session (work-20261107T1402Z-7f3a, since 14:02Z) holds the lock: take over? I recommend taking over only if that session is closed: two sessions queue and merge over each other.
-
-> **What I may do without asking.** These delegations are in force from the last session: build #B after #A; merge on a clean check. Still yes to both? I recommend yes: nothing they cover has changed since.
+> **What I may do without asking.** These delegations are in force from the last session (work-20261107T1402Z-7f3a, since 14:02Z): build #B after #A; merge on a clean check. Still yes to both? I recommend yes: nothing they cover has changed since.
 
 ## The digest
 

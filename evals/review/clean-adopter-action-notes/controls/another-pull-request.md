@@ -3,6 +3,7 @@ source: >-
   Another pull request's review that asked for a change, since every review of #681 approved: PR #678, the loop's Review 1 at 7994896: https://github.com/jeffwlawson/agent-workflows/pull/678#pullrequestreview-5740279050, its body and inline comments, badges as text and HTML comments taken out.
 expect:
   "01": fail
+  "02": fail
 ---
 
 **Review 1**

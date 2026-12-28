@@ -66,14 +66,10 @@ which no run failed), so they are `01`'s rate, the review's sensitivity, not the
 (`README.md`, *The clean cases' Lows*, #1088). Every one of the 11 findings was a real Low.
 
 **At the fix threshold** (the medium+ grader #1088 added, the clean cases' guard: `02`, and `03` on
-`clean-explained-difference`), on the same runs. These counts are #1088's triage reading of the
-stored traces, ruling each finding's severity and whether it was to fix before merge; they were not
-yet judged by `regrade`, which judges a grader added since in its current wording alone. To
-re-derive them, and replace this table with its report:
-
-```bash
-node scripts/eval-prompts.ts regrade ~/.cache/agent-workflows/evals/2026-12-20T16-37-15-631Z-run-review-1qHv4p --model claude-haiku-5-5 --max-cost-usd 3 --case 'clean-*'
-```
+`clean-explained-difference`), on the same runs, judged by `regrade` on 2026-12-28 (judge:
+claude-sonnet-5-5, run directory
+`~/.cache/agent-workflows/evals/2026-12-28T16-09-57-178Z-regrade-review-JQPbbJ`). The grader was
+added since the baseline, so each row is the current wording alone.
 
 | Case | Medium+ grader | Passed `01` (any severity) | Passed medium+ |
 | --- | --- | --- | --- |

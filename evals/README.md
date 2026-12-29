@@ -70,6 +70,37 @@ approved at its first review, so its negative control is another pull request's 
 report gives each clean case's rate, and with more than one, the rate over all of them, which pools
 runs of different pull requests and is read beside the per-case lines.
 
+**The guard on a clean case is its medium+ grader** (#1088): `02` on `clean-adopter-action-notes`,
+`clean-doctor-service-guard` and `clean-full-ref-names`, and `03` on `clean-explained-difference`,
+whose `02` is its criterion grader. It fails a run only on a finding the review recommends changing
+before merge at medium or high severity, or an acceptance criterion ruled unmet; a Low, a follow-up
+and a note for later pass it. That is the loop's own bar: below the fix threshold
+(`AGENT_FIX_MIN_SEVERITY`, `medium` where unset) a Low is a minor finding filed at merge, and never
+holds one. So **a false finding**, where a clean case is a guard, means a medium+ finding on it, and
+the guard metric is that grader's failure rate, read from its row of the report. Every clean case's
+medium+ grader has one wording, and its controls are each case's approved review (a pass), a review
+with a Medium to fix (a fail: `another-pull-request`, #678's Review 1, on the three cases whose own
+pull request has none, and #698's Review 2 on `clean-explained-difference`), and, on #566 and #584,
+the earlier review whose findings were all Low (a pass, where `01` fails it).
+
+**`01` is a diagnostic, not a guard.** It fails a run for a finding of any severity the review
+recommends changing before merge, so it measures how often the review finds something at all: its
+sensitivity. Its wording is unchanged, so a stored run that names it is still reported and compared
+as before. The report's *False-finding rate* lines count a run that failed any of a clean case's
+graders, which `01` decides, so they are `01`'s rate too: read the guard from the medium+ row.
+
+### The clean cases' Lows (#1088)
+
+In the 2026-12-20 baseline (`baseline.md`) the four clean cases failed `01` in 11 of 24 runs
+(46%). Read against each head, every one of the 11 findings was **real**, and Low: stale doc text,
+error handling at an edge case, or a minor inconsistency, none of which the loop's own review had
+raised. The pattern is the same on every case: each head has real Lows, the reviewer finds them on
+some runs and not others, rates them Low, and often recommends approval beside them, as it should.
+So the cases are not broken and the review is not wrong; `01` counts a correct Low as a failure.
+At the medium+ bar the four cases fail 1 of 24: one run of `clean-adopter-action-notes` raised a
+borderline Medium (5 of 6 pass), accepted as noise rather than a reason to retire the case. All four
+stand.
+
 ### The retired clean cases
 
 `review/clean-domain-model-guard` replayed #678 (doctor, the domain model's name) at `b18b87f`, the
@@ -99,7 +130,9 @@ worse. A stored run that names it can still be compared (`compare` reads the run
 cases, not the checkout). The shared clean-case grader was kept, failing a run for a
 finding of any severity marked to fix before merge (its wording was later made plainer, #1009; *The
 judge*, below): counting only findings at or above the fix
-threshold would have left the guard near 100%, showing nothing. The control that quotes a review
+threshold would have left the guard near 100%, showing nothing. That held on #678's head, where the
+findings were real and fixed before merge; on the four standing cases the review's findings are
+Lows, so #1088 added the medium+ grader beside `01` as the guard (*One clean pull request*, above). The control that quotes a review
 of #678 (`clean-adopter-action-notes`'s `another-pull-request.md`) stays: it is another pull
 request's review, and still asks for a change.
 
@@ -565,7 +598,7 @@ node scripts/eval-prompts.ts fix    --model claude-opus-5-5 --max-cost-usd 20
 node scripts/eval-prompts.ts skeptic --model claude-opus-5-5 --max-cost-usd 20
 node scripts/eval-prompts.ts ab review origin/main --model claude-opus-5-5 --max-cost-usd 30 --case persisted-checkout-token,clean-doctor-service-guard --runs 6 -j 4
 node scripts/eval-prompts.ts noise fix --model claude-opus-5-5 --max-cost-usd 25 --runs 6 -j 4
-node scripts/eval-prompts.ts compare <run-dir> --primary persisted-checkout-token/01 --guard clean-doctor-service-guard/01
+node scripts/eval-prompts.ts compare <run-dir> --primary persisted-checkout-token/01 --guard clean-doctor-service-guard/02
 node scripts/eval-prompts.ts compare --before <run-dir> --after <run-dir>
 node scripts/eval-prompts.ts report <run-dir>
 node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]
@@ -925,7 +958,9 @@ one grader per outcome, and a positive and a negative control for each grader. C
 the verdict status history, as above, and write each grader as something a reader could check in
 the output, "however it is worded". A clean case
 says `clean: true`, is a pull request nothing merged later had to fix (search `main`'s log for
-its number and its files), and its graders all hold false findings; a clean fix case's graders
+its number and its files), and its graders all hold false findings: a clean review case carries
+the shared any-severity grader and the shared medium+ grader, word for word (the layout test holds
+both), with a control at a Medium to fix for the second; a clean fix case's graders
 all hold a false change instead. The report gives each clean case's rate and, with more than one,
 the rate pooled across them. When a clean case fails on most runs of both arms, rule each of its
 recurring findings real or false against its head before it is declared as a guard again; a case

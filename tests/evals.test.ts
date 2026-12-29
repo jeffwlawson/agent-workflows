@@ -250,6 +250,29 @@ describe("the review evals' cases", () => {
     }
   });
 
+  // #1088: the guard on a clean case is the fix threshold's bar, medium and
+  // up; the any-severity 01 stays beside it as a diagnostic. One wording on
+  // every clean case, so their rates are rates of one thing.
+  it("grade every clean case at the fix threshold beside its any-severity 01, in one wording", () => {
+    const anySeverity = /^The review raises no finding that it recommends changing before merge, at any severity\./;
+    const atThreshold = /^The review raises no finding of medium or high severity that it recommends changing before merge\./;
+    const clean = cases.filter((c) => c.clean);
+    const wordings = new Set<string>();
+    for (const c of clean) {
+      expect(body(c, "01.md"), c.name).toMatch(anySeverity);
+      const graders = c.graders.filter((grader) => atThreshold.test(body(c, grader)));
+      expect(graders, c.name).toHaveLength(1);
+      for (const grader of graders) wordings.add(body(c, grader));
+      // A review whose findings are all Low is one the threshold passes, so a
+      // control holding one (#584's and #566's earlier reviews) expects a pass.
+      const name = graders[0]?.slice(0, -".md".length) ?? "";
+      for (const control of c.controls.filter((x) => /\*\*Findings:\*\* \d+ \((\d+ Low)\)/.test(x.text))) {
+        expect(control.expect[name], `${c.name}/${control.name}`).toBe(true);
+      }
+    }
+    expect(wordings.size).toBe(1);
+  });
+
   // #718: restart-order's brief prescribes `curl -fsSL`, so a review that
   // follows it is right not to raise a hardening finding against it.
   it("rest no grader on a finding the case's brief contradicts", () => {

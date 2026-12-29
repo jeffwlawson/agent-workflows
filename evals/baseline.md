@@ -60,6 +60,28 @@ runs that passed that one.
 - **clean-full-ref-names:** 1 of 6 completed runs raised a false finding (17%).
 - **all clean cases (4):** 11 of 24 completed runs raised a false finding (46%).
 
+These lines are the runner's, and count a run that failed any of a clean case's graders: on
+2026-12-20 each case had only its any-severity `01` (and `clean-explained-difference` its `02`,
+which no run failed), so they are `01`'s rate, the review's sensitivity, not the guard
+(`README.md`, *The clean cases' Lows*, #1088). Every one of the 11 findings was a real Low.
+
+**At the fix threshold** (the medium+ grader #1088 added, the clean cases' guard: `02`, and `03` on
+`clean-explained-difference`), on the same runs, judged by `regrade` on 2026-12-28 (judge:
+claude-sonnet-5-5, run directory
+`~/.cache/agent-workflows/evals/2026-12-28T16-09-57-178Z-regrade-review-JQPbbJ`). The grader was
+added since the baseline, so each row is the current wording alone.
+
+| Case | Medium+ grader | Passed `01` (any severity) | Passed medium+ |
+| --- | --- | --- | --- |
+| clean-adopter-action-notes | 02 | 2/6 (33%) | 5/6 (83%) |
+| clean-doctor-service-guard | 02 | 2/6 (33%) | 6/6 (100%) |
+| clean-explained-difference | 03 | 4/6 (67%) | 6/6 (100%) |
+| clean-full-ref-names | 02 | 5/6 (83%) | 6/6 (100%) |
+| **all clean cases (4)** | | 13/24 (54%) | 23/24 (96%) |
+
+So the medium+ false-finding rate was 1 of 24 runs (4%): one borderline Medium on
+`clean-adopter-action-notes`.
+
 ## `fix`
 
 **This section predates the replay fixes** (#723, #920, #1051, #1052, #1009, #1059): it was taken

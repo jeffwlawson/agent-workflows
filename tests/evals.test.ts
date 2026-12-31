@@ -14,6 +14,10 @@ import {
   caseInputs,
   compare,
   comparisonProblems,
+  cmh,
+  poolLook,
+  POOL_BOUNDS,
+  POOL_FUTILITY,
   controlRows,
   fisher,
   placeholders,
@@ -2085,6 +2089,190 @@ describe("a comparison", () => {
     expect(text).not.toMatch(/same prompt blob/i);
     // A run staged before notes were recorded pools with any.
     expect(() => compare([...one, noted("a".repeat(64)), { ...noted("x"), note: null }], one)).not.toThrow();
+  });
+});
+
+describe("a pooled guard", () => {
+  // A seeded generator (mulberry32), so each simulation draws the same runs every time.
+  const seeded = (seed: number): (() => number) => {
+    let t = seed >>> 0;
+    return () => {
+      t = (t + 0x6d2b79f5) >>> 0;
+      let x = Math.imul(t ^ (t >>> 15), 1 | t);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+  const draws = (random: () => number, p: number, n: number): number => Array.from({ length: n }, () => random() < p).filter(Boolean).length;
+  // The clean cases' medium+ graders in the 2026-12-20 baseline after #1088: 5 of 6, then 6 of 6 three times.
+  const MEDIUM_PLUS = [5 / 6, 1, 1, 1];
+
+  /** How often the staged rule calls `fell`, and its mean runs over both arms, when each case drops by `drop`. */
+  const simulate = (rates: readonly number[], drop: number, trials = 20000, seed = 7): { fell: number; runs: number } => {
+    const random = seeded(seed);
+    let fell = 0;
+    let runs = 0;
+    for (let i = 0; i < trials; i++) {
+      const strata = rates.map(() => ({ before: { passed: 0, n: 0 }, after: { passed: 0, n: 0 } }));
+      for (;;) {
+        strata.forEach((s, j) => {
+          const p = rates[j] ?? 0;
+          s.before = { passed: s.before.passed + draws(random, p, 2), n: s.before.n + 2 };
+          s.after = { passed: s.after.passed + draws(random, Math.max(0, p - drop), 2), n: s.after.n + 2 };
+        });
+        const { verdict } = poolLook(strata);
+        if (verdict.startsWith("fell")) fell++;
+        if (!verdict.includes("run 2 more")) break;
+      }
+      runs += strata.reduce((sum, s) => sum + s.before.n + s.after.n, 0);
+    }
+    return { fell: fell / trials, runs: runs / trials };
+  };
+
+  it("takes the Cochran-Mantel-Haenszel z stratified by case, positive where the after side is worse", () => {
+    // One stratum of 4/4 against 0/4: (4 - 2) / sqrt(16 * 4 * 4 / (64 * 7)).
+    expect(cmh([{ before: { passed: 4, n: 4 }, after: { passed: 0, n: 4 } }])).toBeCloseTo(2 / Math.sqrt(256 / 448), 10);
+    expect(cmh([{ before: { passed: 0, n: 4 }, after: { passed: 4, n: 4 } }])).toBeLessThan(0);
+    // A stratum where every run passed carries no information, and none at all is z = 0.
+    expect(cmh([{ before: { passed: 2, n: 2 }, after: { passed: 2, n: 2 } }])).toBe(0);
+    const one = { before: { passed: 4, n: 4 }, after: { passed: 1, n: 4 } };
+    expect(cmh([one, { before: { passed: 2, n: 2 }, after: { passed: 2, n: 2 } }])).toBeCloseTo(cmh([one]), 10);
+    // Unequal arms: n1 n2 t (N - t) / (N^2 (N - 1)) for the variance.
+    expect(cmh([{ before: { passed: 3, n: 3 }, after: { passed: 1, n: 4 } }])).toBeCloseTo((3 - (3 * 4) / 7) / Math.sqrt((3 * 4 * 4 * 3) / (49 * 6)), 10);
+  });
+
+  it("holds O'Brien-Fleming boundaries for three looks at 5% one-sided, derived again by simulation", () => {
+    // Under no effect the z at look k is S_k / sqrt(k), S a sum of k standard normals,
+    // and the boundary at look k is c sqrt(3 / k): crossing any look is max S_k / sqrt(3) >= c.
+    const random = seeded(11);
+    const normal = (): number => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+    const maxima: number[] = [];
+    for (let i = 0; i < 200000; i++) {
+      let sum = 0;
+      let max = -Infinity;
+      for (let k = 1; k <= 3; k++) {
+        sum += normal();
+        max = Math.max(max, sum / Math.sqrt(3));
+      }
+      maxima.push(max);
+    }
+    maxima.sort((x, y) => x - y);
+    const c = maxima[Math.floor(0.95 * maxima.length)] ?? 0;
+    expect(POOL_BOUNDS).toHaveLength(3);
+    POOL_BOUNDS.forEach((bound, k) => expect(Math.abs(bound - c * Math.sqrt(3 / (k + 1)))).toBeLessThan(0.02));
+    expect(POOL_FUTILITY).toEqual([0, 0.5]);
+  });
+
+  it("holds the false alarm under 5% on the medium+ baseline rates, and at rates the cases could move to", () => {
+    expect(simulate(MEDIUM_PLUS, 0).fell).toBeLessThan(0.05);
+    for (const rate of [0.3, 0.5, 0.75, 0.9]) expect(simulate([rate, rate, rate, rate], 0, 10000).fell).toBeLessThan(0.05);
+  });
+
+  it("catches a drop on the medium+ baseline rates as often as the design simulated, at its price", () => {
+    const smaller = simulate(MEDIUM_PLUS, 0.22);
+    expect(smaller.fell).toBeGreaterThan(0.6);
+    expect(smaller.fell).toBeLessThan(0.75);
+    const larger = simulate(MEDIUM_PLUS, 0.33);
+    expect(larger.fell).toBeGreaterThan(0.83);
+    expect(larger.fell).toBeLessThan(0.95);
+    expect(larger.runs).toBeGreaterThan(30);
+    expect(larger.runs).toBeLessThan(42);
+  });
+
+  it("checks only the look the runs reach, and says whether to stop or run more", () => {
+    const strata = (b: number, a: number, n: number) => [0, 1, 2, 3].map(() => ({ before: { passed: b, n }, after: { passed: a, n } }));
+    expect(poolLook(strata(2, 0, 2)).verdict).toBe("fell (look 1)");
+    expect(poolLook(strata(2, 1, 2)).verdict).toBe("not shown (look 1 of 3, run 2 more per arm)");
+    expect(poolLook(strata(2, 2, 2)).verdict).toBe("not shown (stopped at look 1)");
+    expect(poolLook(strata(4, 3, 4)).verdict).toBe("not shown (look 2 of 3, run 2 more per arm)");
+    expect(poolLook(strata(5, 4, 6)).verdict).toBe("not shown (stopped at look 3)");
+    expect(poolLook(strata(6, 5, 6)).verdict).toBe("fell (look 3)");
+    // The look is the one every case reached on both sides: 3 runs is still look 1.
+    expect(poolLook([...strata(2, 1, 2), { before: { passed: 3, n: 3 }, after: { passed: 2, n: 3 } }]).look).toBe(1);
+    expect(poolLook(strata(1, 1, 1)).verdict).toBe("not shown (no look yet: run 2 per arm per case)");
+    // More than 6 runs is read at the last look.
+    expect(poolLook(strata(8, 8, 8)).verdict).toBe("not shown (stopped at look 3)");
+  });
+
+  const record = (over: Partial<RunRecord> & { passed: Record<string, boolean> }): RunRecord => {
+    const { passed, ...rest } = over;
+    return {
+      session: "s1",
+      prompt: "review",
+      case: "a",
+      arm: "",
+      blob: "c".repeat(40),
+      note: null,
+      model: "opus",
+      judgeModel: "haiku",
+      claudeVersion: "2.1.316",
+      run: 1,
+      error: null,
+      costUsd: 1,
+      judgeCostUsd: 0,
+      turns: 1,
+      trace: null,
+      graders: Object.entries(passed).map(([name, ok]) => ({ name, hash: `h${name}`, passed: ok, judgeVotes: [] })),
+      ...rest,
+    };
+  };
+  const side = (blob: string, passes: Record<string, number>, n = 2): RunRecord[] =>
+    Object.entries(passes).flatMap(([name, k]) =>
+      Array.from({ length: n }, (_, i) => record({ case: name, blob, run: i + 1, passed: { "01": i < k, "02": i < k } })),
+    );
+  const before = side("c".repeat(40), { a: 2, b: 2, c: 2, d: 2 });
+  const after = side("f".repeat(40), { a: 0, b: 0, c: 0, d: 0 });
+  const pool = { name: "clean-guard", members: ["a/02", "b/02", "c/02", "d/02"] };
+
+  it("gives the pool one verdict, and its members' rows none", () => {
+    const text = compare(before, after, { primary: ["a/01"], pools: [pool] });
+
+    expect(text).toMatch(/\| a \| 01 \(primary\) \|.*\| not shown \|/);
+    for (const c of ["a", "b", "c", "d"]) expect(text).toMatch(new RegExp(`\\| ${c} \\| 02 \\(pool clean-guard\\) \\|.*\\| descriptive \\|`));
+    expect(text).toMatch(/Cochran-Mantel-Haenszel/);
+    expect(text).toMatch(/\| clean-guard \| a\/02, b\/02, c\/02, d\/02 \| 8\/8 \| 0\/8 \| 2 \| 3\.46 \| fell \(look 1\) \|/);
+    const flat = compare(before, before.map((r) => ({ ...r, session: "s2" })), { pools: [pool] });
+    expect(flat).toMatch(/\| clean-guard \|.*\| 0\.00 \| not shown \(stopped at look 1\) \|/);
+  });
+
+  it("voids the pool where a member's side measured nothing", () => {
+    const errored = after.filter((r) => r.case !== "d").concat(record({ case: "d", blob: "f".repeat(40), error: "timed out", passed: {} }));
+    expect(compare(before, errored, { pools: [pool] })).toMatch(/\| clean-guard \|.*\| void \|/);
+  });
+
+  it("leaves a comparison with no pool as it was", () => {
+    expect(compare(before, after, { guards: ["a/02"] })).not.toMatch(/pool|Cochran/i);
+    expect(compare(before, after, { guards: ["a/02"] })).toMatch(/\| a \| 02 \(guard\) \|.*\| (fell|not shown) \|/);
+  });
+
+  it("coexists with a guard on another case, and refuses one on a pool's case", () => {
+    const three = { name: "g", members: ["a/02", "b/02", "c/02"] };
+    expect(compare(before, after, { guards: ["d/02"], pools: [three] })).toMatch(/\| d \| 02 \(guard\) \|/);
+    expect(() => compare(before, after, { guards: ["a/02"], pools: [three] })).toThrow(/a\/02.*pool g/);
+    expect(() => compare(before, after, { guards: ["a/01"], pools: [three] })).toThrow(/pool g/);
+    expect(() => compare(before, after, { primary: ["a/02"], pools: [three] })).toThrow(/pool g/);
+    expect(() => compare(before, after, { pools: [{ name: "g", members: ["a/09"] }] })).toThrow(/a\/09/);
+    expect(() => compare(before, after, { pools: [{ name: "g", members: ["a/01", "a/02"] }] })).toThrow(/one grader per case/);
+    expect(() => compare(before, after, { pools: [three, { name: "h", members: ["c/02", "d/02"] }] })).toThrow(/c\/02/);
+  });
+
+  it("is declared on the command line as <name>:<case>/<grader>,...", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "compare-pool-"));
+    try {
+      fs.writeFileSync(path.join(dir, "stage.json"), JSON.stringify({ prompt: "review" }));
+      fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify([...before, ...after].map((r) => ({ ...r, arm: r.blob === before[0]?.blob ? "before" : "after" }))));
+      const run = (...args: string[]) =>
+        spawnSync(process.execPath, [path.join(ROOT, "scripts", "eval-prompts.ts"), "compare", "--before", `${dir}#before`, "--after", `${dir}#after`, ...args], {
+          encoding: "utf8",
+          timeout: SUBPROCESS_TIMEOUT,
+        });
+      expect(run("--pool", "clean-guard:a/02,b/02,c/02,d/02").stdout).toMatch(/\| clean-guard \|.*\| fell \(look 1\) \|/);
+      const malformed = run("--pool", "a/02,b/02");
+      expect(malformed.status).not.toBe(0);
+      expect(malformed.stderr).toMatch(/<name>:<case>\/<grader>/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

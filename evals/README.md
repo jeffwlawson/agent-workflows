@@ -547,20 +547,22 @@ every suite, so its limits hold for review and skeptic runs too.
 - **The run cannot run the tests.** No run had run a test or the typecheck before #723: none of
   the 864 stored traces holds a test result. The causes, each one separate:
   - **No `vitest` and no `tsc`.** The scaffold's `npm ci` left out the dev dependencies: 8
-    packages, not 66. With `NODE_ENV=production` it writes the same 3,773-byte
-    `.package-lock.json` the traces show. That the tool sets that variable is **inferred**: its
-    docs say a scaffold gets "a few constants" and do not list them. The scaffold now runs
+    packages, not 66. `NODE_ENV` is empty in the sandbox (probed on 2.1.353, 2026-12-31), not
+    `production` as earlier inferred; the skip was `npm ci` defaulting to omitting dev
+    dependencies in the eval environment for another reason. The scaffold now runs
     `npm ci --include=dev`, which installs them either way.
-  - **No `npm` and no `npx`.** They are links into a folder the sandbox hides (with nvm,
-    `lib/node_modules` under the operator's home, which runs cannot read); `node` is a real file,
-    and runs. That is outside this repository, so the note says so, and gives the typecheck as a
-    `node` command.
-  - **`vitest` runs no test: no folder is writable to shell commands** on Claude Code 2.1.351. It
-    needs one to write in, and `mkdir` fails with `Read-only file system` in the checkout (above),
-    under `TMPDIR` and under `/tmp/claude`; with `TMPDIR=/tmp/claude` and `--configLoader runner`
-    it stops at `ENOENT: … mkdir '/tmp/claude/<id>/ssr'`, `Tests no tests`. `/tmp/claude` was
-    writable on 2.1.346 (within one Bash call) and is not now. Nothing in this repository can make
-    a writable folder: a test can run here only once the tool gives shell commands one.
+  - **No `npm` and no `npx`.** They are not on the path (`command not found`, not a hidden-link
+    error); `node` v24.21.0 runs. That is outside this repository, so the note says so, and gives
+    the typecheck as a `node` command.
+  - **`vitest` runs no test: no folder is writable to shell commands.** Probed on Claude Code
+    2.1.353 (2026-12-31, #1089): `mkdir` fails with `Read-only file system` in the checkout
+    (above), under `$TMPDIR`, under `/tmp/claude`, and under `$HOME`. `/tmp` accepts writes within
+    a single Bash call but is a per-command private mount — files do not survive to the next call,
+    so vitest (which writes across multiple internal operations) cannot use it. The earlier note
+    that `/tmp/claude` was writable on 2.1.346 is unverified: the probe ran only on the current
+    version. Nothing in this repository can make a writable folder: a test can run here only once
+    the tool gives shell commands one. Filed upstream:
+    https://github.com/anthropics/claude-code/issues/121782.
   - **`mktemp` fails, and nearly every command ends with a `cwd-…: Read-only file system` line**
     and usually a non-zero exit: `TMPDIR` points at a folder that is read-only to shell commands.
   - **11 tests failed with `invalid object name 'v0.9.1'`**: the scaffold fetched no tags. It now

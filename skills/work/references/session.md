@@ -10,7 +10,7 @@ You drive the loop from the approved plan to merged pull requests, with the main
 4. **Watch** until the loop hands it back or parks it.
 5. **Checkpoint 2, decide a hand-back.** Act on the answer, then go to 3 with the next task.
 6. **Checkpoint 3, cut a release**, and **checkpoint 4, restart the service**, when one is due.
-7. **End**: the digest, the retro, the watchers stopped.
+7. **End**: the digest, the retro, the watchers stopped, and the session declared done with the line that starts the next one.
 
 Keep a watch running in the background at the end of every turn, and say what it waits for. A turn that ends with nothing watched leaves the batch idle while the maintainer is away.
 
@@ -66,9 +66,10 @@ At a natural boundary (a release cut, the batch merged, or the context filling):
 1. **The digest**: merge-check's digest, read as it is, *Needs you* first ([briefs.md](briefs.md#the-digest)).
 2. **The retro**: `retro`, in a fresh sub-agent, over this session, with the ledger's escapes as its first sources ([briefs.md](briefs.md#the-retro) has its brief). Bring back what it proposes as one brief, with a drafted friction-log entry where the repo keeps one. Change nothing unasked.
 3. **Stop the watchers**: stop every watcher you started, by its pid, and lapse its entry in the ledger. The ledger's entries in force already carry what the next session needs.
+4. **Declare the session done**: tell the maintainer this session is done. List the approved tasks not yet merged, in their order, each with its status and its own next step: not started or in flight (with what it waits for), "start `/work #N` in a fresh session"; handed back with checkpoint 2 not yet decided, its pull request and the hand-back decision it waits for; waiting for `agent:allow-protected`, the maintainer adding that label; waiting on the maintainer, its command (`/grill-with-docs #N` or `/to-tickets #N`); parked, its reason and the way on its brief recommends. Name the first task's next step as the line that starts the next session.
 
 Only where the maintainer asks for one, or the next session is another person's, also write `handoff-<date>.md` beside the ledger, in `/handoff`'s shape: a summary that **points** (issue and pull request numbers, the release tag, the ledger's entry ids) rather than copies, what is in flight and what it waits for, a *Suggested skills* section (`work`, `merge-check`), and no secrets. It goes beside the ledger, not in `/handoff`'s `$TMPDIR`, so the next session finds it. Start it with the line to give the next session: "Run `/work`; the ledger is at <path>."
 
 Then do nothing more: take no action, add no label, start no watch. A successor started in the background has no human at its checkpoints, so the next session starts with the maintainer present, reads the ledger, and confirms the delegations in force in one question before acting on any.
 
-Done when every watcher you started is stopped and its entry lapsed.
+Done when every watcher you started is stopped and its entry lapsed, and the maintainer has step 4's list and the line that starts the next session.

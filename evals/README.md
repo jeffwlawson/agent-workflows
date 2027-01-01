@@ -77,7 +77,8 @@ before merge at medium or high severity, or an acceptance criterion ruled unmet;
 and a note for later pass it. That is the loop's own bar: below the fix threshold
 (`AGENT_FIX_MIN_SEVERITY`, `medium` where unset) a Low is a minor finding filed at merge, and never
 holds one. So **a false finding**, where a clean case is a guard, means a medium+ finding on it, and
-the guard metric is that grader's failure rate, read from its row of the report. Every clean case's
+the guard metric is that grader's failure rate, read from its row of the report, and tested over
+the four cases together (*The pooled guard*, below). Every clean case's
 medium+ grader has one wording, and its controls are each case's approved review (a pass), a review
 with a Medium to fix (a fail: `another-pull-request`, #678's Review 1, on the three cases whose own
 pull request has none, and #698's Review 2 on `clean-explained-difference`), and, on #566 and #584,
@@ -739,6 +740,13 @@ before the run. Only they get a verdict: `rose` or `fell` at p < 0.029, `not sho
 `void` where a side has two or more runs of the case that errored or were not judged, in any mix,
 or no completed run of it (a case one side never ran, or ran only into errors). Every other row says `descriptive`.
 
+`--pool <name>:<case>/<grader>,<case>/<grader>,...` (repeatable) declares a pooled guard (#1056;
+*The pooled guard*, below): one one-sided Cochran-Mantel-Haenszel test over its members together,
+stratified by case, in its own table after the per-case one. Its members' rows are marked
+`(pool <name>)` and say `descriptive`. A pool takes one grader per case, and a grader in one pool
+only; a guard declared on a pool's case, of any grader, or a primary on a pool's member, is refused.
+A pool member is `void` on the same terms as a guard, and voids the pool.
+
 ### `analyze`
 
 `analyze <run-dir> [<run-dir>...]` reads stored runs and calls no model (#1053). It prints Markdown
@@ -847,7 +855,8 @@ reported does not depend on what was seen.
 
 1. **Declare, in the pull request and before running**, one **primary** grader (the outcome the
    change sets out to move) and the **guards** (the outcomes it must not break: at least one clean
-   case's grader). Every other row is descriptive, however it moves. With a dozen live graders in a
+   case's grader). The clean cases' guard is the pool `clean-guard` (*The pooled guard*, below),
+   which runs on its own schedule; a per-case guard is any other case's. Every other row is descriptive, however it moves. With a dozen live graders in a
    report, one of them moving by chance is the expected case; naming one in advance is what makes
    its p-value mean what it says.
 2. **Run both arms in the same session**: `ab <prompt> <ref-before>` with `-j 2` or more, on the
@@ -888,6 +897,53 @@ counts and p. Otherwise it is **not shown**: write "not shown (4/6 against 1/6, 
 "within noise", "no change", "no regression" or "suggestive". A result that is not shown is not
 evidence of no effect; at these sample sizes a real effect of a third is usually not shown. A
 descriptive row is reported with its counts and no word of verdict.
+
+### The pooled guard
+
+**The clean cases are one guard, tested together** (#1056). Tested one case at a time, a guard
+mostly cannot see a drop: on the clean cases' medium+ rates after #1088 (5 of 6, then 6 of 6 three
+times), the per-case rule above (6 then 12 per arm, p < 0.029) calls a 22-point drop about 2% of
+the time and a 33-point drop about 8%. Pooled, the four cases call them 67% and 89% of the time.
+Declare it as:
+
+```bash
+node scripts/eval-prompts.ts compare --before a#before --after a#after \
+  --pool clean-guard:clean-adopter-action-notes/02,clean-doctor-service-guard/02,clean-explained-difference/03,clean-full-ref-names/02
+```
+
+Its members are the four clean cases' medium+ graders (*One clean pull request*, above): `03` on
+`clean-explained-difference`, `02` on the others. The pool replaces their per-case guard verdicts;
+a primary keeps the per-case rule above, where it works.
+
+**The test.** The Cochran-Mantel-Haenszel z, stratified by case, of one declared direction: the
+after side passing less. It is checked at three looks, at 2, 4 and 6 completed runs per arm in every
+case, and stops early when the answer is clear:
+
+| Look | Runs per arm per case | `fell` at z of at least | Stopped for no effect at z of at most |
+| --- | --- | --- | --- |
+| 1 | 2 | 2.96 | 0 |
+| 2 | 4 | 2.09 | 0.5 |
+| 3 | 6 | 1.71 | (stops either way) |
+
+**The staging.** Run `ab <prompt> <ref-before> --runs 2` on the four clean cases, in the session
+the primary's runs are in or one of its own, then `compare` with the pool. It reports the look the
+runs reach (the fewest completed runs any member has on either side) and checks only that look:
+`fell (look N)`, `not shown (stopped at look N)`, or `not shown (look N of 3, run 2 more per arm)`,
+in which case run another `ab --runs 2` session of the four and compare again with every session's
+arms pooled (`--before a#before --before b#before --after a#after --after b#after`). That pooling
+is decided in advance, like step 3's. At most three sessions; a mean of about 36 runs over both
+arms, some $27, against about 13 for one case under the per-case rule.
+
+**The boundaries** are O'Brien-Fleming for three equally spaced looks at **5% one-sided**:
+1.71 sqrt(3 / k) at look k. `tests/evals.test.ts` derives them again by simulating the z under no
+effect, and simulates the staged rule on the medium+ rates above: false alarms 2% with no drop (and
+under 5% at flat rates of 0.3 to 0.9, should the cases move), `fell` 67% of the time at a 22-point
+drop and 89% at 33, about 36 runs. The futility bounds only lower the false-alarm rate. The rule
+still misses about one 33-point drop in ten, and sees less when only some of the cases fall. The
+figures assume independent runs at fixed pass rates; if the rates move (#1089), simulate again on
+the new ones.
+
+The CI check is unchanged: it holds that a comparison was pasted, not what its verdict says.
 
 ### The sample-size arithmetic
 

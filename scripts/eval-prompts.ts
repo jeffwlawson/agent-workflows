@@ -1932,10 +1932,74 @@ export const EFFECT_P = 0.029;
  */
 const VOID_ERRORS = 2;
 
+/** One case's passed of completed runs on each side, a stratum of a pooled guard. */
+export interface Stratum {
+  readonly before: { readonly passed: number; readonly n: number };
+  readonly after: { readonly passed: number; readonly n: number };
+}
+
+/**
+ * The Cochran-Mantel-Haenszel z over strata, one per case: the before side's
+ * passes less their expectation with each case's margins fixed, over the root
+ * of the summed hypergeometric variances. Positive where the after side passed
+ * less. 0 where no stratum varies (every run passed, or every run failed).
+ */
+export const cmh = (strata: readonly Stratum[]): number => {
+  let num = 0;
+  let variance = 0;
+  for (const { before, after } of strata) {
+    const total = before.n + after.n;
+    if (total < 2) continue;
+    const passed = before.passed + after.passed;
+    num += before.passed - (before.n * passed) / total;
+    variance += (before.n * after.n * passed * (total - passed)) / (total * total * (total - 1));
+  }
+  return variance > 0 ? num / Math.sqrt(variance) : 0;
+};
+
+/** Runs per arm per case added at each look of a pooled guard. */
+const POOL_STEP = 2;
+/**
+ * A pooled guard's boundaries on the CMH z at its three looks (2, 4 and 6 runs
+ * per arm per case): O'Brien-Fleming, 1.71 sqrt(3 / k), for 5% one-sided
+ * (`evals/README.md`, *The pooled guard*; the tests derive them again).
+ */
+export const POOL_BOUNDS: readonly number[] = [2.96, 2.09, 1.71];
+/** Stopping for no effect: at z at most these at the first two looks. */
+export const POOL_FUTILITY: readonly number[] = [0, 0.5];
+
+/**
+ * A pooled guard at the look its runs reach: the fewest completed runs any
+ * case has on either side, in steps of 2, up to the last look. Only that look
+ * is checked: `fell` at or over its boundary; stopped, `not shown`, at the
+ * last look or at or under its futility bound; otherwise more runs are owed.
+ */
+export const poolLook = (strata: readonly Stratum[]): { look: number; z: number; verdict: string } => {
+  const z = cmh(strata);
+  const fewest = Math.min(...strata.flatMap((s) => [s.before.n, s.after.n]));
+  const look = Math.min(POOL_BOUNDS.length, Math.floor(fewest / POOL_STEP));
+  if (look === 0) return { look, z, verdict: `not shown (no look yet: run ${POOL_STEP} per arm per case)` };
+  const verdict =
+    z >= (POOL_BOUNDS[look - 1] ?? Infinity)
+      ? `fell (look ${look})`
+      : look === POOL_BOUNDS.length || z <= (POOL_FUTILITY[look - 1] ?? -Infinity)
+        ? `not shown (stopped at look ${look})`
+        : `not shown (look ${look} of ${POOL_BOUNDS.length}, run ${POOL_STEP} more per arm)`;
+  return { look, z, verdict };
+};
+
+/** A pooled guard as declared: its name and its members, each `<case>/<grader>`, one per case. */
+export interface Pool {
+  readonly name: string;
+  readonly members: readonly string[];
+}
+
 export interface CompareOptions {
   /** The declared primary graders, each `<case>/<grader>`. */
   readonly primary?: readonly string[];
   readonly guards?: readonly string[];
+  /** The declared pooled guards (`--pool`): one verdict for each, none for their members. */
+  readonly pools?: readonly Pool[];
   readonly labels?: { readonly before: string; readonly after: string };
 }
 
@@ -2024,6 +2088,28 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
       role.set(id, name);
     }
   }
+  const pools = options.pools ?? [];
+  const pooled = new Map<string, string>();
+  for (const pool of pools) {
+    const cases = new Set<string>();
+    for (const id of pool.members) {
+      if (!keys.some((k) => `${k.case}/${k.grader}` === id)) throw new Error(`No compared grader is ${id}: name a pool's members as <case>/<grader>.`);
+      if (rules.get(id)?.kind === "verdict") {
+        throw new Error(`${id} is a verdict, which passes on any blocking finding: pool the grader of the finding the change is about instead.`);
+      }
+      const other = pooled.get(id);
+      if (other !== undefined) throw new Error(`${id} is in pool ${other} and pool ${pool.name}: put it in one.`);
+      const name = id.slice(0, id.lastIndexOf("/"));
+      if (cases.has(name)) throw new Error(`Pool ${pool.name} names ${name} twice: a pool is stratified by case, so it takes one grader per case.`);
+      cases.add(name);
+      // A guard is refused on a pool's case, of any grader: the pool is that case's guard. A primary only on the member itself.
+      const declared = [...role].find(([r, kind]) => r === id || (kind === "guard" && r.slice(0, r.lastIndexOf("/")) === name));
+      if (declared !== undefined) {
+        throw new Error(`${declared[0]} is declared a ${declared[1]}, and ${id} is in pool ${pool.name}: the pool is that case's guard, so declare it in one or the other.`);
+      }
+      pooled.set(id, pool.name);
+    }
+  }
 
   const describe = (side: { label: string; runs: readonly RunRecord[] }, blob: string, extraction: string): string => {
     const sessions = [...new Set(side.runs.map((r) => r.session))];
@@ -2041,20 +2127,25 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
     ...(blobs[0] === blobs[1] && extractions[0] === extractions[1] ? ["- **The same prompt blob on both sides:** every difference below is noise."] : []),
     ...(unhashed.size > 0 ? [`- **Grader files not recorded** for ${[...unhashed].join(", ")} (a run staged before #717), so they could not be checked equal.`] : []),
     "",
-    `Passed of completed runs, with the Wilson 95% interval; runs that errored or were not judged are out of the denominator. An effect is called only on a declared primary or guard, at two-sided Fisher p < ${EFFECT_P}.`,
+    `Passed of completed runs, with the Wilson 95% interval; runs that errored or were not judged are out of the denominator. An effect is called only on a declared primary or guard, at two-sided Fisher p < ${EFFECT_P}${pools.length === 0 ? "" : ", and on a declared pool, whose members' rows are descriptive"}.`,
     "",
     `| Case | Grader | ${labels.before} | ${labels.after} | Fisher p | Verdict |`,
     "| --- | --- | --- | --- | --- | --- |",
   ];
+  const count = (id: string) => {
+    const [name, grader] = [id.slice(0, id.lastIndexOf("/")), id.slice(id.lastIndexOf("/") + 1)];
+    const counts = sides.map((side) => {
+      const runs = side.runs.filter((r) => r.case === name);
+      const completed = runs.filter(measured);
+      return { ...tally(completed, grader, rules.get(id)), unmeasured: runs.length - completed.length, apart: unmeasuredCounts(runs) };
+    });
+    return counts as [(typeof counts)[number], (typeof counts)[number]];
+  };
   for (const k of keys) {
     const id = `${k.case}/${k.grader}`;
     const rule = rules.get(id);
-    const counts = sides.map((side) => {
-      const runs = side.runs.filter((r) => r.case === k.case);
-      const completed = runs.filter(measured);
-      return { ...tally(completed, k.grader, rule), unmeasured: runs.length - completed.length, apart: unmeasuredCounts(runs) };
-    });
-    const [b, a] = counts as [(typeof counts)[number], (typeof counts)[number]];
+    const counts = count(id);
+    const [b, a] = counts;
     const cell = (c: typeof b): string => `${c.passed}/${c.n} (${percent(c.passed, c.n)}; ${wilson(c.passed, c.n)})${c.apart.map((text) => `, ${text}`).join("")}`;
     const p = fisher(b.passed, b.n, a.passed, a.n);
     const r = role.get(id);
@@ -2068,7 +2159,27 @@ export const compare = (before: readonly RunRecord[], after: readonly RunRecord[
               ? "rose"
               : "fell"
             : "not shown";
-    lines.push(`| ${k.case} | ${graderLabel(k.grader, rule)}${r === undefined ? "" : ` (${r})`} | ${cell(b)} | ${cell(a)} | ${p === undefined ? "n/a" : p.toFixed(3)} | ${verdict} |`);
+    const pool = pooled.get(id);
+    const marked = r === undefined ? (pool === undefined ? "" : ` (pool ${pool})`) : ` (${r})`;
+    lines.push(`| ${k.case} | ${graderLabel(k.grader, rule)}${marked} | ${cell(b)} | ${cell(a)} | ${p === undefined ? "n/a" : p.toFixed(3)} | ${verdict} |`);
+  }
+  if (pools.length > 0) {
+    lines.push(
+      "",
+      `A pooled guard is one one-sided test of the after side passing less, over its members together: the Cochran-Mantel-Haenszel z, stratified by case, at the look the runs reach (${POOL_BOUNDS.map((_, i) => (i + 1) * POOL_STEP).join(", ")} completed runs per arm in every case), \`fell\` at z of ${POOL_BOUNDS.map((b) => b.toFixed(2)).join(", ")}, stopped for no effect at z of ${POOL_FUTILITY.map((f) => f.toFixed(1)).join(", ")} (\`evals/README.md\`, *The pooled guard*).`,
+      "",
+      `| Pool | Members | ${labels.before} | ${labels.after} | Runs per arm per case | CMH z | Verdict |`,
+      "| --- | --- | --- | --- | --- | --- | --- |",
+    );
+    for (const pool of pools) {
+      const counts = pool.members.map(count);
+      const sum = (i: 0 | 1, field: "passed" | "n"): number => counts.reduce((total, c) => total + c[i][field], 0);
+      const strata = counts.map(([b, a]) => ({ before: b, after: a }));
+      const look = poolLook(strata);
+      const fewest = Math.min(...counts.flatMap(([b, a]) => [b.n, a.n]));
+      const verdict = counts.some((c) => c.some((side) => side.unmeasured >= VOID_ERRORS || side.n === 0)) ? "void" : look.verdict;
+      lines.push(`| ${pool.name} | ${pool.members.join(", ")} | ${sum(0, "passed")}/${sum(0, "n")} | ${sum(1, "passed")}/${sum(1, "n")} | ${fewest} | ${look.z.toFixed(2)} | ${verdict} |`);
+    }
   }
   return `${lines.join("\n")}\n`;
 };
@@ -2493,8 +2604,8 @@ const USAGE = [
   "  node scripts/eval-prompts.ts controls <review|fix> --model <model> --max-cost-usd <usd> [--judge-model <model>] [--runs <n>] [--case <glob>] [-j <n>] [--stage-only]",
   "  node scripts/eval-prompts.ts check-comparison   (CI: GH_REPO, PR_NUMBER, BASE_SHA and HEAD_SHA from the environment)",
   "  node scripts/eval-prompts.ts report <run-dir>",
-  "  node scripts/eval-prompts.ts compare <ab-or-noise-run-dir> [--primary <case>/<grader>]... [--guard <case>/<grader>]...",
-  "  node scripts/eval-prompts.ts compare --before <run-dir>[#<arm>]... --after <run-dir>[#<arm>]... [--primary ...]... [--guard ...]...",
+  "  node scripts/eval-prompts.ts compare <ab-or-noise-run-dir> [--primary <case>/<grader>]... [--guard <case>/<grader>]... [--pool <name>:<case>/<grader>,...]...",
+  "  node scripts/eval-prompts.ts compare --before <run-dir>[#<arm>]... --after <run-dir>[#<arm>]... [--primary ...]... [--guard ...]... [--pool ...]...",
   "  node scripts/eval-prompts.ts analyze <run-dir> [<run-dir>...]",
   "  node scripts/eval-prompts.ts regrade <run-dir> --model <model> --max-cost-usd <usd> [--judge-model <model>] [--case <glob>] [-j <n>] [--stage-only]",
 ].join("\n");
@@ -2686,8 +2797,9 @@ const runCompare = (args: readonly string[]): void => {
   const after: string[] = [];
   const primary: string[] = [];
   const guards: string[] = [];
+  const poolSpecs: string[] = [];
   const positional: string[] = [];
-  const lists: Record<string, string[]> = { "--before": before, "--after": after, "--primary": primary, "--guard": guards };
+  const lists: Record<string, string[]> = { "--before": before, "--after": after, "--primary": primary, "--guard": guards, "--pool": poolSpecs };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? "";
     const list = lists[arg];
@@ -2695,7 +2807,14 @@ const runCompare = (args: readonly string[]): void => {
     else if (!arg.startsWith("-")) positional.push(arg);
     else refuse(`Refusing \`${arg}\`.`);
   }
-  const options: CompareOptions = { primary, guards };
+  const pools = poolSpecs.map((spec): Pool => {
+    const colon = spec.indexOf(":");
+    const members = spec.slice(colon + 1).split(",");
+    if (colon < 1 || members.some((m) => !/^[^/]+\/[^/]+$/.test(m))) refuse(`Refusing \`--pool ${spec}\`: name a pool as <name>:<case>/<grader>,<case>/<grader>,...`);
+    return { name: spec.slice(0, colon), members };
+  });
+  if (new Set(pools.map((p) => p.name)).size !== pools.length) refuse("Two pools share a name: name each pool once.");
+  const options: CompareOptions = { primary, guards, ...(pools.length === 0 ? {} : { pools }) };
   let text: string;
   try {
     if (positional.length === 1 && before.length === 0 && after.length === 0) {

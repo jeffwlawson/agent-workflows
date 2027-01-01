@@ -1,6 +1,6 @@
 # Build: a session
 
-You drive the loop from the approved plan to merged pull requests, with the maintainer at the **checkpoints** only. You queue the work, watch the record, check what comes back and prepare each decision; the maintainer makes it. **You always watch what you start**: a maintainer who wants a build started and left adds `agent:implement` by hand.
+You drive the loop from the approved plan to merged pull requests, with the maintainer at the **checkpoints** only. You queue the work, watch the record, check what comes back and prepare each decision; the maintainer makes it, except where a **standing delegation** over a tracking issue's rows hands you the hand-back decisions ([tracking.md](tracking.md#a-standing-delegation-over-the-rows)), and then you make them and stop only where the maintainer must provide something. **You always watch what you start**: a maintainer who wants a build started and left adds `agent:implement` by hand.
 
 ## The steps
 
@@ -8,7 +8,7 @@ You drive the loop from the approved plan to merged pull requests, with the main
 2. **Checkpoint 1, delegate a batch**: the yes to plan.md's proposal. Where the session reaches a task the yes did not name, ask again in [briefs.md](briefs.md#checkpoint-1-delegate-a-batch)'s shape.
 3. **Queue** one task, and see its run start.
 4. **Watch** until the loop hands it back or parks it.
-5. **Checkpoint 2, decide a hand-back.** Act on the answer, then go to 3 with the next task.
+5. **Checkpoint 2, decide a hand-back.** Act on the answer, then go to 3 with the next task. Under a standing delegation over a tracking issue's rows, act on the check without asking, and go to 3 with the next row; a stop asks here for that row only.
 6. **Checkpoint 3, cut a release**, and **checkpoint 4, restart the service**, when one is due.
 7. **End**: the digest, the retro, the watchers stopped, and the session declared done with the line that starts the next one.
 
@@ -63,9 +63,11 @@ Each finding on a pull request the loop's review approved is an **escape**: the 
 
 Done when the check's result and the full head SHA are in hand.
 
+**Under a standing delegation** over a tracking issue's rows, the hand-back is checked the same way and then acted on, without asking: findings posted as one review and a fix round run, within github.md's cap of 3 added rounds; or, on a clean check, `agent:merge` armed at the checked head; then the next row queued once no build is running. Where the check finds what stops the delegation (tracking.md's list: a design-level finding, a fix cycle not converging, findings with no round you may add without asking, a *Before merge, by a human* item), brief that row at checkpoint 2, and carry on with the rows it does not block or conflict with.
+
 ## Checkpoint 2: decide a hand-back
 
-Ask in [briefs.md](briefs.md#checkpoint-2-decide-a-hand-back)'s shape: arm `agent:merge` at `<sha>` (or the guarded squash), or post these findings and add `agent:fix`, with the fix rounds left. Carry out only what the maintainer says, as github.md says: the merge at the full 40-character SHA you checked, a draft marked ready first, the findings as one review, `agent:fix` alone in its own call. A head that moved since the check is a fresh check, never a merge. Done when the merge is read back, or the fix round has started.
+Outside a standing delegation, and for a row a delegation stopped, ask in [briefs.md](briefs.md#checkpoint-2-decide-a-hand-back)'s shape: arm `agent:merge` at `<sha>` (or the guarded squash), or post these findings and add `agent:fix`, with the fix rounds left. Carry out only what the maintainer says, as github.md says: the merge at the full 40-character SHA you checked, a draft marked ready first, the findings as one review, `agent:fix` alone in its own call. A head that moved since the check is a fresh check, never a merge. Done when the merge is read back, or the fix round has started.
 
 ## Releases and the service
 

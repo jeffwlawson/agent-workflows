@@ -1,6 +1,6 @@
 ---
 name: work
-description: "Get work built by the agent loop. Given issues, a tracking issue, an area in words, or nothing: gather the set, check it against main and the readiness check, propose one plan, and on your yes write it, build it one task at a time and bring each hand-back, release and restart to you."
+description: "Get work built by the agent loop. Given issues, a tracking issue, an area in words, or nothing: gather the set, check it against main and the readiness check, propose one plan, and on your yes write it, build it one task at a time and bring each hand-back, release and restart to you, or, under a standing delegation over a tracking issue's rows, merge each row on a clean check and bring you only what needs you."
 disable-model-invocation: true
 ---
 
@@ -52,7 +52,7 @@ In a work session, read each loop doc at the pinned tag (step 1) when the step t
 2. **Check** every issue, reading only. Read the readiness check first (*Loop docs, on demand*), and `GLOSSARY.md` where the set holds a PRD, then run it on each, and look for what makes it stale (commits since its brief to the files it names) or redundant (another issue, an open pull request or `main` already doing it). Check each follow-up issue's findings by [references/verify.md](references/verify.md). Then **expand**: [references/plan.md](references/plan.md#expand). Done when every issue has one verdict and one next step, and every related issue found is listed with how it was found. An issue whose verdict's next step is `/grill-with-docs #N` is offered a visible child session, independent ones in parallel and dependent ones in turn ([references/session.md](references/session.md#grillings-visible-child-sessions)): the child grills it with the maintainer and reports the decisions back, and you brief it from them; one not dispatched goes to the proposal's *Waiting on you* line with that command. One whose next step is `/to-tickets #N` goes to that line, and is not attempted in this session (the hard limits below); one whose next step is `/triage` is briefed in this session ([references/plan.md](references/plan.md#brief-relate-group-and-order)).
 3. **Plan and propose**: [references/plan.md](references/plan.md). One message, then wait. **One yes covers the plan and the build**; "plan only" and "just check it" are answers to the same question, and "just what I gave you" is always an option.
 4. **Write** what the yes approved: [references/plan.md](references/plan.md#write), with follow-up closes in [references/verify.md](references/verify.md#writes)'s order.
-5. **Build**: [references/session.md](references/session.md), one task at a time, watched to its hand-back, through the checkpoints. A tracking issue's rows are built as [references/tracking.md](references/tracking.md) says.
+5. **Build**: [references/session.md](references/session.md), one task at a time, watched to its hand-back, through the checkpoints. A tracking issue's rows are built as [references/tracking.md](references/tracking.md) says: with a checkpoint per row, or under the standing delegation its proposal offers, which stops only where the maintainer must provide something.
 
 Done when every approved task has merged, is parked with its reason briefed, or waits on the maintainer with its command; then the end of the session (session.md).
 

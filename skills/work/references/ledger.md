@@ -17,9 +17,13 @@ A dated claim per line, **appended, never rewritten**. A later entry supersedes 
 - L4 2026-11-07 14:40Z lapses L3: a run started on #A.
 - L5 2026-11-07 15:31Z lapses L2 for #A: merged as #812.
 - L6 2026-11-07 15:40Z escape: #812, review/prompt.md:40, judgement; the review approved a criterion the diff left unmet. Proposal: a standards line on criteria a docs file carries.
+- L7 2026-11-08 09:20Z delegation tracking #T: implement+fix rounds+merge each row, in the order, stop on escalation (grilling or triage, unresolvable readiness, design-level finding, fix cycle not converging, findings with no round work may add); the maintainer, "yes, delegate the rows".
+- L8 2026-11-08 11:05Z fix-rounds: #820, 1 of 3 added by work (past a spent budget).
+- L9 2026-11-08 16:30Z lapses L7: withdrawn, "I'll decide the rest myself"; the remaining rows go back to a checkpoint each.
 ```
 
-- **Delegation**: the task or tasks, the step (build, fix, merge, a release, a restart), the scope (the order, a SHA, "standing: merge each on a clean check"), when, and the maintainer's words. A standing delegation is in force until the maintainer withdraws it, and a new session confirms it before acting on it.
+- **Delegation**: the task or tasks, the step (build, fix, merge, a release, a restart), the scope (the order, a SHA, "standing: merge each on a clean check"), when, and the maintainer's words. A standing delegation is in force until the maintainer withdraws it, and a new session confirms it before acting on it. A **tracking-issue delegation** names the tracking issue, the steps it covers for each row (implement, fix rounds, merge) and when it stops (tracking.md's *A standing delegation over the rows*), as L7 does. Withdrawing it is an entry that lapses it, as L9 does: the remaining rows go back to a checkpoint each, and the work goes on.
+- **Fix rounds**: each `agent:fix` this skill adds without asking on a pull request (not a round the maintainer approved at a checkpoint), as a count against its cap of 3 (github.md's *Rounds this skill adds*), as L8 does, so a new session counts on from it.
 - **Watching**: the items and the predicate. Never the pid; it dies with the shell. Lapse it when the watch ends.
 - **Escape**: the pull request, the finding and its file, its class (**mechanical**: a check could have caught it; **judgement**: a reader had to notice), and the proposal (a test or a check; a line in the repo's `CODING_STANDARDS.md`, or in the review's prompt where it is domain-free).
 - **Session**: the session's id and the items it works. Logged once, never closed or released.

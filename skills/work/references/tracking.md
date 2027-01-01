@@ -1,6 +1,6 @@
 # A tracking issue: check its rows, then work them in order
 
-A **tracking issue** (`agent:tracking`) follows separately merged issues and PRDs, its **rows**, in **the order** its blocked-by links give. `ticket-shape.md`'s *What a tracking issue holds* owns its shape; this file is how you work one. Read it at the pinned tag before the rows, where this session has not yet (SKILL.md, *Loop docs, on demand*); a row's readiness verdict reads the readiness check the same way, and the close below reads `issue-tracker.md`.
+A **tracking issue** (`agent:tracking`) follows separately merged issues and PRDs, its **rows**, in **the order** its blocked-by links give. `ticket-shape.md`'s *What a tracking issue holds* owns its shape; this file is how you work one. Read it at the pinned tag before the rows, where this session has not yet (SKILL.md, *Loop docs, on demand*); a row's readiness verdict reads the readiness check the same way, a row that is a PRD reads `GLOSSARY.md` (`## Glossary`, then *The PRD chain*) the same way, and the close below reads `issue-tracker.md`.
 
 ## Read its rows
 

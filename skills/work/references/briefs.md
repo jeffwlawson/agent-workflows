@@ -41,7 +41,7 @@ Mid-session, for tasks the proposal's yes did not name:
 
 ## Checkpoint 2: decide a hand-back
 
-Outside a standing delegation, every hand-back is asked in this shape. Under one (tracking.md's *A standing delegation over the rows*), a hand-back is acted on without asking, and this shape is used only for a stop: a design-level finding, or a fix cycle that is not converging.
+Outside a standing delegation, every hand-back is asked in this shape. Under one (tracking.md's *A standing delegation over the rows*), a hand-back is acted on without asking, and this shape is used only for a stop: a design-level finding, a fix cycle that is not converging, or a row that waits on a *Before merge, by a human* item or `agent:allow-protected`.
 
 Merge-ready:
 

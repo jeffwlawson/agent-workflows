@@ -42,9 +42,11 @@ One message, in [briefs.md](briefs.md#the-proposal)'s shape:
 - what expansion found, as recommendations, and "just what I gave you" as an option;
 - each doc change a grilling child session proposed (session.md's *Grillings*), as it came back, with the issue it came from;
 - the questions triage brought back, and any order no rule settles, each in the asking shape;
-- each issue left out, and why; what waits on the maintainer, each with its command (`/grill-with-docs #F`, `/to-tickets #G`), and which can run in parallel sessions.
+- each issue left out, and why; what waits on the maintainer, each with its command (`/grill-with-docs #F`, `/to-tickets #G`), and which can run in parallel sessions;
+- where the plan is or becomes a tracking issue, **both ways to build its rows**: a standing delegation over them (implement, fix rounds and merge each row as it comes back, stopping only where the maintainer must provide something), or a checkpoint per row, with your recommendation and its one reason, leaning to the delegation ([tracking.md](tracking.md#a-standing-delegation-over-the-rows));
+- **where to build**: in this session, or plan only here and build in a fresh one. Where this session has consumed significant context before the proposal (extensive grilling, triage, brief-writing), recommend plan only, with the handoff line "start `/work #T` in a fresh session"; where it is light (the seed was a tracking issue, its rows already briefed), recommend building here. A fresh session picks up the standing delegation from the ledger, confirms it, and builds with a full context window.
 
-It ends on one question: write this plan and build it, one task at a time, in this order? "Plan only" (write, build nothing) and "just check it" (write nothing) are answers to it. **Write nothing to GitHub before the yes.** Record the yes in the ledger as a delegation, with the tasks and the order. Done when the maintainer has answered.
+It ends on one question: write this plan and build it, one task at a time, in this order (for a tracking issue, under the standing delegation or with a checkpoint per row, as you recommend)? "Plan only" (write, build nothing) and "just check it" (write nothing) are answers to it; the delegation or the checkpoints are part of it, never a second ask. A bare "yes" grants what the question asks: where it recommends the delegation, the yes covers it. **Write nothing to GitHub before the yes.** Record the yes in the ledger as a delegation, with the tasks and the order, and, where the maintainer granted the standing delegation, the tracking-issue delegation entry (ledger.md), also on "plan only", so the fresh session finds it. Done when the maintainer has answered.
 
 ## Write
 

@@ -25,6 +25,12 @@ Checkpoint 1, the one question that covers the plan and the build (plan.md):
 > Waiting on you, each in its own session: `/grill-with-docs #G`, `/to-tickets #H` (these two can run in parallel).
 > Triage: #B on Sonnet (a docs change); #E on Opus, more effort (it touches the sandbox's proxy).
 
+Where the plan is or becomes a tracking issue, the same one question names how its rows are built, and where:
+
+> **Which work the loop builds next, and how often it stops for you.** Write this plan (the tracking issue #T, 4 rows) and build its rows one at a time, in this order, under a standing delegation: implement, fix and merge each row as it comes back, stopping only for a row that needs grilling or triage, a readiness failure I cannot resolve, a design-level finding, or a fix cycle that is not converging? I recommend the delegation: every row is briefed and Ready, so a checkpoint per row would ask again what this yes answers. Or: a checkpoint per row (I ask before each merge or fix round); plan only; just check it.
+>
+> Build here: this session has read little beyond the rows. (Or, after a heavy session: I recommend plan only here, then "start `/work #T` in a fresh session", which confirms the delegation from the ledger and builds with a full context window.)
+
 Follow-up verdicts, where the set holds any, follow in verify.md's numbered shape. Questions triage left open go after it, each its own stake and recommendation, so one reply settles the set.
 
 ## Checkpoint 1: delegate a batch
@@ -34,6 +40,8 @@ Mid-session, for tasks the proposal's yes did not name:
 > **Which work the loop builds next.** Build #J and #K one at a time, after #B? I recommend yes: both are briefed, and neither touches what #B changes.
 
 ## Checkpoint 2: decide a hand-back
+
+Outside a standing delegation, every hand-back is asked in this shape. Under one (tracking.md's *A standing delegation over the rows*), a hand-back is acted on without asking, and this shape is used only for a stop: a design-level finding, or a fix cycle that is not converging.
 
 Merge-ready:
 
@@ -65,6 +73,10 @@ A parked task, when its way on is the maintainer's: the loop's reason quoted, th
 ## The delegations in force
 
 > **What I may do without asking.** These delegations are in force from the last session (work-20261107T1402Z-7f3a, since 14:02Z): build #B after #A; merge on a clean check. Still yes to both? I recommend yes: nothing they cover has changed since.
+
+A tracking-issue delegation is confirmed the same way, with the rows still to build and the fix rounds already added:
+
+> **What I may do without asking.** From the last session (work-20261108T0920Z-1c2d, since 09:20Z): tracking #T, implement+merge each row, stop on escalation; 2 rows merged, #C next, #820 at 1 of 3 added fix rounds. Still yes? I recommend yes: #C is still Ready and its brief is current.
 
 ## The digest
 

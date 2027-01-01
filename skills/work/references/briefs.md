@@ -21,6 +21,7 @@ Checkpoint 1, the one question that covers the plan and the build (plan.md):
 >
 > Found around it: #D (same file as #A; its brief is current), #E (blocks #B). Add them?
 > Left out: #C (already running as #812), #F (blocked by #650, not in this set).
+> Grilled in child sessions: #I (decisions folded into its brief above).
 > Waiting on you, each in its own session: `/grill-with-docs #G`, `/to-tickets #H` (these two can run in parallel).
 > Triage: #B on Sonnet (a docs change); #E on Opus, more effort (it touches the sandbox's proxy).
 

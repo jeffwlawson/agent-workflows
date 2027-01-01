@@ -25,10 +25,17 @@ Rows held as sub-issues need no refresh. Done when the list, where there is one,
 
 The proposal (plan.md) names the frontier from the rows: the first rows whose verdict is Ready, with no open blocker, that conflict with nothing in flight. One ready row is enough to start. It lists what waits on the maintainer: each such row with its command (`/grill-with-docs #N`, `/to-tickets #N`), and which can run in parallel sessions. With no ready row, say so, name the first command the maintainer should run, and stop.
 
+**Rows that need grilling are dispatched to child sessions** before the proposal, as session.md's *Grillings: visible child sessions* says, on the maintainer's word:
+
+- **Independent rows in parallel**: rows with no blocked-by link between them, whose decisions do not turn on each other's, each in its own visible child session at once.
+- **Dependent rows in sequence**: a row blocked by another needing grilling, or whose design turns on its decisions, is opened only once that row's child session has reported back, with those decisions handed to it.
+
+Each settled row is briefed by you into the proposal and joins the frontier once its readiness check says Ready; a row the grilling finds too big for one pull request waits on the maintainer with `/to-tickets #N`.
+
 On the yes, build as session.md says, with these rules:
 
 - **Pass over a row that is not ready**, and go on to the next row it does not block. Pick it up once its readiness check says Ready: look again after every merge and at every checkpoint.
-- **At every checkpoint, list what waits on the maintainer**: each such row, with its command.
+- **At every checkpoint, list what waits on the maintainer**: each such row, with its command. A row that needs grilling can be dispatched to a child session there, as above.
 - **Update a row as it moves**: building, pull request open, merged. With links, refresh the list; with sub-issues, GitHub does it. Adding, dropping or reordering rows is a question for the maintainer.
 - **Each row keeps its own merge decision.** The rows are never merged, or delegated for merging, as one thing unless the maintainer says so in those words.
 

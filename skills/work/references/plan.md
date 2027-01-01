@@ -1,6 +1,6 @@
 # Plan: expand, brief, group, order, propose, write
 
-After *Check* (SKILL.md): every issue in the set has one readiness verdict and one next step, and every follow-up finding has its verdict (verify.md). You plan; you settle no design and slice nothing. An issue that needs either stays in the plan as a row naming the session that will do it: `/grill-with-docs #N` or `/to-tickets #N`.
+After *Check* (SKILL.md): every issue in the set has one readiness verdict and one next step, and every follow-up finding has its verdict (verify.md). You plan; you settle no design and slice nothing. An issue that needs either stays in the plan as a row naming the session that will do it: `/grill-with-docs #N` or `/to-tickets #N`. A grilling run in a child session before the proposal ([session.md](session.md#grillings-visible-child-sessions)) brings its decisions back; brief the issue from them here, as a triaged one.
 
 ## Expand
 

@@ -14,6 +14,18 @@ You drive the loop from the approved plan to merged pull requests, with the main
 
 Keep a watch running in the background at the end of every turn, and say what it waits for. A turn that ends with nothing watched leaves the batch idle while the maintainer is away.
 
+## Grillings: visible child sessions
+
+An issue whose next step is `/grill-with-docs #N` needs design settled by the maintainer, and you settle none of it. You open a **child session** for each grilling; this session stays the **parent session**, and the only one that writes. A background sub-agent is never a grilling: it cannot hold a reliable back-and-forth with the maintainer.
+
+1. **Ask once which to open**, after *Check* and before the proposal: the issues that need grilling, which run in parallel and which wait on another (an issue whose design turns on another's decisions is grilled after it), and a recommendation. Opening one is no GitHub write, but it costs the maintainer's time; "later" leaves each on the proposal's *Waiting on you* line with its command.
+2. **Open each as a visible session the maintainer can type in**, with the host environment's own way of opening one (a tab, a pane, a window: the host decides how it looks). Where the host has none, give the maintainer the line that starts it, and wait for its summary to be pasted back. Hand it the issue number, the pinned tag, what *Check* found (the verdict, the open questions, related issues), and the contract below.
+3. **The child grills, and only grills**: `/grill-with-docs #N` with the maintainer, question by question, until the decisions are settled. It does no GitHub writes (no comment, label, brief, issue or edge) and changes no files or commits; a doc change it would make comes back as a proposed change.
+4. **The child reports back and ends**: a summary of each settled decision with its reason, what stayed open, any doc change proposed, and whether the build fits one pull request (where it does not, the next step is `/to-tickets #N`, in its own session). It reports through the host's channel between sessions, or the maintainer pastes it.
+5. **The parent session writes.** Fold each summary into the proposal: brief the grilled issue from its decisions ([plan.md](plan.md#brief-relate-group-and-order)), so it leaves this session agent-ready, or list `/to-tickets #N` as waiting on the maintainer. Every GitHub write that follows rests on the proposal's yes, as any other.
+
+Where a grilling comes due while building (a tracking issue's row, say), the same lifecycle runs at the next checkpoint, with its writes asked for there. Done when every child session opened has reported back, and its decisions are in the proposal or the checkpoint's brief.
+
 ## Pick the frontier
 
 Read what is in flight (any `agent:*` trigger label on, any loop run in progress) and the open pull requests. The **frontier** is the approved tasks the readiness check calls Ready, with no open native blocker, that conflict with nothing in flight (plan.md's *Group and order* defines a conflict), in the plan's order. Run the readiness check again on a task just before you queue it. A resumed delegation can reach this before *Check* does: read the readiness check at the pinned tag first, where this session has not yet (SKILL.md, *Loop docs, on demand*). A task whose brief names `agent:allow-protected` waits for the maintainer to add that label: list it, with the label, as waiting on them.
@@ -61,11 +73,11 @@ Both are checkpoints, and both live in [releases-and-service.md](releases-and-se
 
 ## End of a session
 
-At a natural boundary (a release cut, the batch merged, or the context filling):
+At a natural boundary (a release cut, the batch merged, or the context filling), or when the maintainer says so:
 
 1. **The digest**: merge-check's digest, read as it is, *Needs you* first ([briefs.md](briefs.md#the-digest)).
 2. **The retro**: `retro`, in a fresh sub-agent, over this session, with the ledger's escapes as its first sources ([briefs.md](briefs.md#the-retro) has its brief). Bring back what it proposes as one brief, with a drafted friction-log entry where the repo keeps one. Change nothing unasked.
-3. **Stop the watchers**: stop every watcher you started, by its pid, and lapse its entry in the ledger. The ledger's entries in force already carry what the next session needs.
+3. **Stop the watchers**: stop every watcher you started, by its pid, and lapse its entry in the ledger. A grilling child session that has not reported back is listed in step 4 with its command. The ledger's entries in force already carry what the next session needs.
 4. **Declare the session done**: tell the maintainer this session is done. List the approved tasks not yet merged, in their order, each with its status and its own next step: not started or in flight (with what it waits for), "start `/work #N` in a fresh session"; handed back with checkpoint 2 not yet decided, its pull request and the hand-back decision it waits for; waiting for `agent:allow-protected`, the maintainer adding that label; waiting on the maintainer, its command (`/grill-with-docs #N` or `/to-tickets #N`); parked, its reason and the way on its brief recommends. Name the first task's next step as the line that starts the next session.
 
 Only where the maintainer asks for one, or the next session is another person's, also write `handoff-<date>.md` beside the ledger, in `/handoff`'s shape: a summary that **points** (issue and pull request numbers, the release tag, the ledger's entry ids) rather than copies, what is in flight and what it waits for, a *Suggested skills* section (`work`, `merge-check`), and no secrets. It goes beside the ledger, not in `/handoff`'s `$TMPDIR`, so the next session finds it. Start it with the line to give the next session: "Run `/work`; the ledger is at <path>."

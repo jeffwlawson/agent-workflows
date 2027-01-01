@@ -14,21 +14,23 @@ Words: four nouns, **issue**, **PRD** (a parent whose sub-issues merge as one pu
 
 | Given | Start |
 |---|---|
-| Nothing | The scan: [references/areas.md](references/areas.md#nothing-given-the-scan) opens with a summary of the three counts, then numbered choices in four groups, and asks for one number. Delegations in force in the ledger, once confirmed, are resumed first ([references/session.md](references/session.md)) |
+| Nothing | The scan, in its own session: [references/areas.md](references/areas.md#nothing-given-the-scan) reads broadly, presents numbered choices, and ends in two outputs, each its own question: the **structural fix proposal** (missing blocked-by links, label corrections, duplicates to close), applied in the scan session on its own yes, and the **seed handoff** (the picked issue numbers and the findings that save re-reading), which the maintainer pastes into a fresh session (manual paste, for now). The scan builds nothing |
 | Issues, of any kind and in any mix (a PRD, follow-ups, two tracking issues) | Flatten each container to its issues, then *Check* below |
 | A slice | Its PRD parent, as the seed; say so |
 | A tracking issue | [references/tracking.md](references/tracking.md): check its rows, then work them in order |
 | An area, in words | [references/areas.md](references/areas.md#an-area-named-gather-its-members), then *Check* |
 
-A pull request is no seed: `/merge-check <PR>` checks one, and hand-backs come to you while building.
+A pasted seed handoff is routed by its seed line; its findings are notes that save re-reading, not verdicts, and *Check* still runs. A pull request is no seed: `/merge-check <PR>` checks one, and hand-backs come to you while building.
 
 ## Before the first action
+
+The scan session (nothing given) takes from the steps below only the repo's rules in step 1, GitHub access and the ledger: it skips the loop's docs (the readiness check, `ticket-shape.md`, `issue-tracker.md`, `triage-labels.md`), which only checking and planning need, and resumes no delegation. A work session (any seed, a pasted handoff included) takes every step.
 
 1. **Two sources of rules.** They own everything this skill applies, and where they differ from it, they win.
    - **The repo** (`<owner>/<repo>` from `git remote -v`): its `CLAUDE.md` or `AGENTS.md` and its `docs/agents/`, for its verify command, its labels, its release steps, its standards and how to ask the maintainer.
    - **The loop**, at the release this repo runs: the `@v<tag>` on the `uses: jeffwlawson/agent-workflows/…` lines of its `.github/workflows/` callers on the freshly fetched default branch (`git fetch origin`, then `git show origin/<default>:.github/workflows/<caller>`), since a working copy can be a release behind. Read at that tag (`gh api 'repos/jeffwlawson/agent-workflows/contents/<path>?ref=v<tag>' -H 'Accept: application/vnd.github.raw'`) `docs/agents/readiness-check.md` (the **readiness check**), `ticket-shape.md`, `issue-tracker.md`, `triage-labels.md`, and `GLOSSARY.md`'s `## Glossary` then *The PRD chain*; and `docs/deploying-the-service.md` where the repo runs on the service. Where the tag has no `docs/agents/readiness-check.md`, the release is older than this skill: say so, and stop.
 2. **GitHub access**: [references/github.md](references/github.md), before the first call.
-3. **The ledger**: [references/ledger.md](references/ledger.md). Read it where it exists, and confirm the delegations still in force in one question before acting on any. **Log a session entry at your first write**, never before; it is a note, not a lock, and GitHub's live state is what says a build is in flight.
+3. **The ledger**: [references/ledger.md](references/ledger.md). Read it where it exists, and confirm the delegations still in force in one question before acting on any. In a work session, delegations in force, once confirmed, are resumed first ([references/session.md](references/session.md)), before the seed is gathered. **Log a session entry at your first write**, never before; it is a note, not a lock, and GitHub's live state is what says a build is in flight.
 4. **The skills this one routes to**, installed beside it: `merge-check` (a sub-agent invokes it), `triage` (its `AGENT-BRIEF.md` is the shape of every brief), and `retro` (a sub-agent reads it at the end of a session). Where one is missing, say so with the install lines from the loop's `skills/README.md`, and stop before the step that needs it.
 
 ## The flow
@@ -47,7 +49,7 @@ At the proposal, and at the checkpoints in session.md. Beyond them, only where t
 
 ## Hard limits
 
-- Write nothing to GitHub before the yes to the proposal, except a refresh of a tracking issue's rows (tracking.md), which records what is already so.
+- Write nothing to GitHub before the yes to the proposal, except a refresh of a tracking issue's rows (tracking.md), which records what is already so. In the scan session, the one proposal is the structural fix proposal, and its yes covers only the fixes it listed.
 - After that yes too, every write rests on a delegation in force in the ledger or on the maintainer's words in this turn. A write the yes did not cover (a brief, a comment, a review, an edge, a merge, a release, a restart), such as one for an issue found while building, waits for the maintainer to ask for it or delegate it; the refresh of a tracking issue's rows is the one exception.
 - Add `agent:implement`, `agent:fix` and `agent:merge` only where a delegation in force covers that task and that step. Add no other `agent:*` label but `agent:tracking`: `agent:allow-protected` is the maintainer's, named in a brief's text.
 - Settle no design and slice nothing: an issue that needs either goes to the maintainer as `/grill-with-docs #N` or `/to-tickets #N`, each in its own session.

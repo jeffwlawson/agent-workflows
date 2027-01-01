@@ -16,7 +16,7 @@ Keep a watch running in the background at the end of every turn, and say what it
 
 ## Pick the frontier
 
-Read what is in flight (any `agent:*` trigger label on, any loop run in progress) and the open pull requests. The **frontier** is the approved tasks the readiness check calls Ready, with no open native blocker, that conflict with nothing in flight (plan.md's *Group and order* defines a conflict), in the plan's order. Run the readiness check again on a task just before you queue it. A task whose brief names `agent:allow-protected` waits for the maintainer to add that label: list it, with the label, as waiting on them.
+Read what is in flight (any `agent:*` trigger label on, any loop run in progress) and the open pull requests. The **frontier** is the approved tasks the readiness check calls Ready, with no open native blocker, that conflict with nothing in flight (plan.md's *Group and order* defines a conflict), in the plan's order. Run the readiness check again on a task just before you queue it. A resumed delegation can reach this before *Check* does: read the readiness check at the pinned tag first, where this session has not yet (SKILL.md, *Loop docs, on demand*). A task whose brief names `agent:allow-protected` waits for the maintainer to add that label: list it, with the label, as waiting on them.
 
 Done when the next task to queue is named, or every approved task is built, running, or waiting with its reason.
 

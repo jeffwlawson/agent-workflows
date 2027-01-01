@@ -25,7 +25,7 @@ Done when every overlap is resolved in the proposal or asked as a question.
 1. **Brief the small ones.** An issue whose next step is `/triage` is briefed by [triage.md](triage.md), all of them in one parallel dispatch, posting nothing. One that turns out to hold an open design question, or to be too big for one pull request, takes that verdict instead. Choose each sub-agent's model and effort by risk (Opus for the risk list in session.md's *Hand-backs*, Sonnet otherwise; more effort where the brief decides a design), and say which you chose and why. Done when each has a draft brief or a changed verdict.
 2. **Batch the follow-ups** that verify.md calls batchable, as it says. Done when every batchable finding is in one batch.
 3. **Relate.** For each pair, record what ties them: a native link; a real dependency; a shared paid check; shared files, from the briefs' *Where things are*. Add the open PRs and PRDs touching those files. Done when every pair is classed independent, ordered (and which way), or must merge together.
-4. **Group and order**, by `ticket-shape.md`'s *When a set is a PRD* and `issue-tracker.md`'s *When to block, and which issue goes first*.
+4. **Group and order**, by `ticket-shape.md`'s *When a set is a PRD* and `issue-tracker.md`'s *When to block, and which issue goes first*. Read each at the pinned tag now, where this session has not yet (SKILL.md, *Loop docs, on demand*); *Write* below uses both. Where a set is a PRD, read the loop's `GLOSSARY.md` (`## Glossary`, then *The PRD chain*) the same way.
    - A PRD holds every open blocker of its members, since the chain refuses a sub-issue blocked from outside. It is created once every member is briefed; until then each member keeps its own row, naming the PRD it will join.
    - Order the items so that every edge points backwards, with what can go to the loop soonest first where nothing else decides it.
    - Two tasks **conflict** when they touch the same files (their briefs' *Where things are*, and open pull requests' files) or one would stale the other's brief: the later one waits until the first merges.
@@ -47,7 +47,7 @@ It ends on one question: write this plan and build it, one task at a time, in th
 
 ## Write
 
-On the yes, log the session entry (ledger.md), then write in this order:
+On the yes, log the session entry (ledger.md), and read `triage-labels.md` at the pinned tag where this session has not yet (SKILL.md, *Loop docs, on demand*): every label below and the PRDs' `ready-for-agent` follow it. Then write in this order:
 
 1. **The briefs and their labels**: each as an *Agent Brief* comment, by [triage.md](triage.md)'s step 4; each follow-up batch as a new issue, by verify.md.
 2. **The PRDs.** Create the parent, top-level and `ready-for-agent`, with a body that tells one slice's implementer what the set is, why these issues go together in this order, and a link to each. Attach the existing issues as its sub-issues one at a time, in execution order: each attach appends, and the list is the order the chain builds in. They are attached, never recreated, so their briefs and history stay.

@@ -1,6 +1,6 @@
 # Triage into Agent Briefs
 
-For an issue whose readiness check says `/triage`, from plan.md's *Brief the small ones*. The brief is the loop's contract: the review grades the PR against it. `issue-tracker.md` (*Before a brief*, *Criteria as behaviour*) and `triage-labels.md`, from the repo or the loop's release (SKILL.md, *Before the first action*), own the rules; `/triage`'s `AGENT-BRIEF.md` (`../triage/AGENT-BRIEF.md` from the `work` skill's folder) owns the writing, and each subagent reads it. Find its absolute path before dispatching, and fill it in below as `<agent-brief>`. Where it is missing, `/triage` is not installed: say so with the install line from the loop's `skills/README.md`, and stop.
+For an issue whose readiness check says `/triage`, from plan.md's *Brief the small ones*. The brief is the loop's contract: the review grades the PR against it. `issue-tracker.md` (*Before a brief*, *Criteria as behaviour*) and `triage-labels.md`, from the repo or the loop's release, own the rules; read each at the pinned tag before dispatching, where this session has not yet (SKILL.md, *Loop docs, on demand*); `/triage`'s `AGENT-BRIEF.md` (`../triage/AGENT-BRIEF.md` from the `work` skill's folder) owns the writing, and each subagent reads it. Find its absolute path before dispatching, and fill it in below as `<agent-brief>`. Where it is missing, `/triage` is not installed: say so with the install line from the loop's `skills/README.md`, and stop.
 
 ## 1. One subagent per issue, in parallel
 

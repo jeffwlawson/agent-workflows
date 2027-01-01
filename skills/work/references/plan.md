@@ -1,6 +1,6 @@
 # Plan: expand, brief, group, order, propose, write
 
-After *Check* (SKILL.md): every issue in the set has one readiness verdict and one next step, and every follow-up finding has its verdict (verify.md). You plan; you settle no design and slice nothing. An issue that needs either stays in the plan as a row naming the session that will do it: `/grill-with-docs #N` or `/to-tickets #N`.
+After *Check* (SKILL.md): every issue in the set has one readiness verdict and one next step, and every follow-up finding has its verdict (verify.md). You plan; you settle no design and slice nothing. An issue that needs either stays in the plan as a row naming the session that will do it: `/grill-with-docs #N` or `/to-tickets #N`. A grilling run in a child session before the proposal ([session.md](session.md#grillings-visible-child-sessions)) brings its decisions back; brief the issue from them here, as a triaged one.
 
 ## Expand
 
@@ -40,6 +40,7 @@ One message, in [briefs.md](briefs.md#the-proposal)'s shape:
 - each PRD: its title, its members in order, and why they must merge together; each new edge and label change, with its reason;
 - with follow-ups in the set, their verdicts, numbered, as verify.md's *The proposal* gives them, and the batches;
 - what expansion found, as recommendations, and "just what I gave you" as an option;
+- each doc change a grilling child session proposed (session.md's *Grillings*), as it came back, with the issue it came from;
 - the questions triage brought back, and any order no rule settles, each in the asking shape;
 - each issue left out, and why; what waits on the maintainer, each with its command (`/grill-with-docs #F`, `/to-tickets #G`), and which can run in parallel sessions.
 
@@ -54,6 +55,7 @@ On the yes, log the session entry (ledger.md), and read `triage-labels.md` at th
 3. **The edges.**
 4. **The tracking issue**, when the plan holds two or more tasks: created as `ticket-shape.md`'s *What a tracking issue holds* says. Hold its rows as native sub-issues where the pinned release's `ticket-shape.md` says *A row may be a sub-issue* and no row already has a parent; otherwise as links in its body. A plan of one task needs none.
 5. **The follow-up closes and comments**, in verify.md's order, so no issue closes pointing at a brief that does not exist yet.
+6. **The doc changes** a grilling proposed and the yes approved, each as the proposal showed it.
 
 The labels you add are triage ones, on what they approved, and `agent:tracking`. Ask first, each time, before closing an issue the proposal did not name, detaching a sub-issue, or removing an edge someone else set.
 

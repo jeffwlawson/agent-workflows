@@ -52,7 +52,8 @@ Where the plan is, or becomes, a tracking issue, the proposal offers two ways to
 - a row that needs grilling or triage;
 - a readiness failure you cannot resolve;
 - a **design-level finding**: one whose fix needs a decision the brief does not settle, a wrong or self-contradicting brief included;
-- a fix cycle that is not converging (github.md's *Findings and fix rounds*): the same finding back, a new finding each round, or a "no progress" park.
+- a fix cycle that is not converging (github.md's *Findings and fix rounds*): the same finding back, a new finding each round, or a "no progress" park;
+- findings, and no round you may add without asking (github.md's *Rounds this skill adds*: `AGENT_MAX_FIX_ROUNDS` is 0 or unreadable): ask at checkpoint 2 whether to run one.
 
 Everything else SKILL.md reserves to the maintainer stays theirs under the delegation: releases, service restarts, writes outside the maintainer's own repositories, spend on paid evals, *Before merge, by a human* items, and `agent:allow-protected`. A row whose check lists a *Before merge, by a human* item, or whose brief names `agent:allow-protected`, waits for the maintainer.
 

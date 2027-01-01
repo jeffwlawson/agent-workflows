@@ -17,7 +17,7 @@ A dated claim per line, **appended, never rewritten**. A later entry supersedes 
 - L4 2026-11-07 14:40Z lapses L3: a run started on #A.
 - L5 2026-11-07 15:31Z lapses L2 for #A: merged as #812.
 - L6 2026-11-07 15:40Z escape: #812, review/prompt.md:40, judgement; the review approved a criterion the diff left unmet. Proposal: a standards line on criteria a docs file carries.
-- L7 2026-11-08 09:20Z delegation tracking #T: implement+merge each row, in the order, stop on escalation (grilling or triage, unresolvable readiness, design-level finding, fix cycle not converging); the maintainer, "yes, delegate the rows".
+- L7 2026-11-08 09:20Z delegation tracking #T: implement+fix rounds+merge each row, in the order, stop on escalation (grilling or triage, unresolvable readiness, design-level finding, fix cycle not converging, findings with no round work may add); the maintainer, "yes, delegate the rows".
 - L8 2026-11-08 11:05Z fix-rounds: #820, 1 of 3 added by work (past a spent budget).
 - L9 2026-11-08 16:30Z lapses L7: withdrawn, "I'll decide the rest myself"; the remaining rows go back to a checkpoint each.
 ```

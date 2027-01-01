@@ -63,7 +63,7 @@ Each finding on a pull request the loop's review approved is an **escape**: the 
 
 Done when the check's result and the full head SHA are in hand.
 
-**Under a standing delegation** over a tracking issue's rows, the hand-back is checked the same way and then acted on, without asking: findings posted as one review and a fix round run, within github.md's cap of 3 added rounds; or, on a clean check, `agent:merge` armed at the checked head; then the next row queued once no build is running. Where the check finds what stops the delegation (tracking.md's list: a design-level finding, a fix cycle not converging, a *Before merge, by a human* item), brief that row at checkpoint 2, and carry on with the rows it does not block or conflict with.
+**Under a standing delegation** over a tracking issue's rows, the hand-back is checked the same way and then acted on, without asking: findings posted as one review and a fix round run, within github.md's cap of 3 added rounds; or, on a clean check, `agent:merge` armed at the checked head; then the next row queued once no build is running. Where the check finds what stops the delegation (tracking.md's list: a design-level finding, a fix cycle not converging, findings with no round you may add without asking, a *Before merge, by a human* item), brief that row at checkpoint 2, and carry on with the rows it does not block or conflict with.
 
 ## Checkpoint 2: decide a hand-back
 

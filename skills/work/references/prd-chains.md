@@ -4,6 +4,8 @@ The chain has no pause. When a slice round ends on an approval, review's **advan
 
 A PRD with one sub-issue needs no hold: its PRD PR is marked ready as soon as the slice is approved, and is an ordinary hand-back.
 
+Read the loop's `GLOSSARY.md` *The PRD chain* at the pinned tag before the steps, and `issue-tracker.md` for step 3, where this session has not yet (SKILL.md, *Loop docs, on demand*).
+
 ## The mechanism: a blocker on the parent
 
 `implement-prd`'s gate reads the **parent's open blockers before every slice it builds**, not only the first, and refuses while one is open: it takes `agent:implement` off, adds `agent:blocked`, and comments "It's blocked by #H, which is still open." So a blocker added to the parent after slice 1's run has passed its gate holds the chain at slice 2, and nothing is built.

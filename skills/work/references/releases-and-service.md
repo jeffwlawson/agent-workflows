@@ -18,7 +18,7 @@ Only where the repo runs on the self-hosted service, and only through the deploy
 The script waits for the worker to hold no job before restarting it, and takes `--now` to skip that. Prepare, then ask once:
 
 - **The version on both machines** (the dispatcher and the agent box), from the deployment's own check where it has one, against the release to move to. Without that output, say *not checked*; invent nothing.
-- **What a restart would drop**: with the wait, nothing that is held. With `--now`, every job the worker holds, running and queued; each keeps its trigger label, so the service's start scan dispatches it again (the loop's `docs/deploying-the-service.md`, *Restarts and outages*), and a running job's work so far is lost.
+- **What a restart would drop**: with the wait, nothing that is held. With `--now`, every job the worker holds, running and queued; each keeps its trigger label, so the service's start scan dispatches it again (the loop's `docs/deploying-the-service.md`, *Restarts and outages*, read at the pinned tag now, where this session has not yet: SKILL.md, *Loop docs, on demand*), and a running job's work so far is lost.
 - **The command**, with or without `--now`, and which you recommend.
 
 **Labels after a restart.** Since loop v0.9.4 the service re-queues labelled work at its start scan, so re-add nothing; say so. On an older release, look for trigger labels with no job behind them (no run, no start comment since the label went on) and toggle each, alone. Done when the maintainer has run the command or declined it, and, where they ran it, the deployment's check shows the new version on both machines.
